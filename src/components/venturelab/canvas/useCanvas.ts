@@ -139,6 +139,25 @@ export function useCanvas(ventureId: string) {
     }
   };
 
+  /**
+   * Undo a delete: re-create the note (the backend has no un-delete, so it gets a
+   * new row id) and put it back at its old position in the block.
+   */
+  const restoreNote = async (block: BmcBlockId, note: CanvasNote, index: number) => {
+    const back = await canvasService.addCanvasItem({
+      venture: ventureId,
+      block_name: state.names[block] ?? DEFAULT_BLOCK_NAME[block],
+      item_text: note.item_text,
+      is_assumption: note.is_assumption ? 1 : 0,
+    });
+    if (!back) return reload();
+    setNotes((n) => {
+      const list = n[block].filter((x) => x.row_id !== back.row_id);
+      list.splice(Math.min(Math.max(index, 0), list.length), 0, back);
+      return { ...n, [block]: list };
+    });
+  };
+
   /* ---------------- Versions ---------------- */
 
   const saveSnapshot = async (note: string) => {
@@ -183,6 +202,7 @@ export function useCanvas(ventureId: string) {
     addNote,
     updateNote,
     deleteNote,
+    restoreNote,
     saveSnapshot,
     viewVersion,
     restore,

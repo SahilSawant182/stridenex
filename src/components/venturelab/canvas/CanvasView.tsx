@@ -3,9 +3,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { format, parseISO } from "date-fns";
-import { AlertTriangle, ArrowRight, BadgeCheck, Camera, Check, ChevronDown, Download, Eye, FlaskConical, History, Loader2, Play, RotateCcw, Sparkles, StickyNote } from "lucide-react";
-import { BMC_STORY_ORDER, REVEAL_FLAG_KEY, stageBadge } from "@/lib/venturelab/constants";
-import type { CanvasVersionSummary } from "@/services/canvas.services";
+import { AlertTriangle, ArrowRight, BadgeCheck, Camera, Check, ChevronDown, Download, Eye, FlaskConical, History, Loader2, Play, RotateCcw, Sparkles, StickyNote, Trash2 } from "lucide-react";
+import { BMC_BLOCKS, BMC_STORY_ORDER, REVEAL_FLAG_KEY, stageBadge } from "@/lib/venturelab/constants";
+import type { CanvasNote, CanvasVersionSummary } from "@/services/canvas.services";
+import type { BmcBlockId } from "@/types/venturelab";
 import { cn } from "@/lib/utils";
 import { useToast } from "@/context/ToastContext";
 import { useVentureLab } from "../VentureLabProvider";
@@ -78,6 +79,9 @@ function CanvasBody() {
   const [snapshotNote, setSnapshotNote] = useState("");
   const [restoreOpen, setRestoreOpen] = useState(false);
   const [busy, setBusy] = useState(false);
+  /** The note waiting for the "Delete this note?" confirmation. */
+  const [pendingDelete, setPendingDelete] = useState<{ block: BmcBlockId; note: CanvasNote } | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
   /* ---- Reveal animation (plays once after Idea Discovery builds the canvas) ---- */
   const [revealCount, setRevealCount] = useState<number | null>(null);
@@ -175,6 +179,32 @@ function CanvasBody() {
       showToast(`Couldn’t restore: ${errMsg(err)}`, "error");
     } finally {
       setBusy(false);
+    }
+  };
+
+  const confirmDelete = async () => {
+    if (!pendingDelete) return;
+    const { block, note } = pendingDelete;
+    const index = c.notes[block].findIndex((x) => x.row_id === note.row_id);
+    setDeleting(true);
+    try {
+      await c.deleteNote(block, note);
+      setPendingDelete(null);
+      showToast("Note deleted", "success", {
+        duration: 8000,
+        action: {
+          label: "Undo",
+          onClick: () =>
+            void c
+              .restoreNote(block, note, index)
+              .then(() => showToast("Note restored", "success"))
+              .catch((err) => showToast(`Couldn’t restore the note: ${errMsg(err)}`, "error")),
+        },
+      });
+    } catch (err) {
+      showToast(`Couldn’t delete the note: ${errMsg(err)}`, "error");
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -313,7 +343,16 @@ function CanvasBody() {
           notes={shown}
           readOnly={!!viewing}
           revealCount={revealCount}
-          actions={viewing ? undefined : { onAdd: c.addNote, onUpdate: c.updateNote, onDelete: c.deleteNote }}
+          actions={
+            viewing
+              ? undefined
+              : {
+                  onAdd: c.addNote,
+                  onUpdate: c.updateNote,
+                  // Ask first; the actual delete happens in confirmDelete.
+                  onDelete: async (block, note) => setPendingDelete({ block, note }),
+                }
+          }
         />
       </div>
 
@@ -366,6 +405,37 @@ function CanvasBody() {
         }
       >
         <p className="text-sm text-slate-600">You’ll be able to edit it again straight away.</p>
+      </Modal>
+
+      <Modal
+        open={!!pendingDelete}
+        onOpenChange={(o) => !o && !deleting && setPendingDelete(null)}
+        size="sm"
+        title="Delete this note?"
+        description={pendingDelete ? `It will be removed from ${BMC_BLOCKS[pendingDelete.block].name}.` : undefined}
+        footer={
+          <>
+            <VLButton variant="outline" onClick={() => setPendingDelete(null)} disabled={deleting}>
+              Cancel
+            </VLButton>
+            <VLButton variant="danger" onClick={() => void confirmDelete()} disabled={deleting}>
+              {deleting ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <Trash2 className="h-4 w-4" aria-hidden />}
+              {deleting ? "Deleting…" : "Delete"}
+            </VLButton>
+          </>
+        }
+      >
+        {pendingDelete && (
+          <div
+            className={cn(
+              "rounded-xl border px-3.5 py-2.5 text-sm font-medium text-slate-800",
+              pendingDelete.note.is_assumption ? "border-amber-200 bg-amber-50" : "border-emerald-200 bg-emerald-50",
+            )}
+          >
+            “{pendingDelete.note.item_text}”
+          </div>
+        )}
+        <p className="mt-3 text-xs text-slate-500">You can undo this for a few seconds after deleting.</p>
       </Modal>
 
       <ExportCanvasModal
