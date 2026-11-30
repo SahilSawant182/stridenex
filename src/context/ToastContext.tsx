@@ -6,14 +6,22 @@ import { CheckCircle, AlertCircle, AlertTriangle, Info, X } from "lucide-react";
 
 type ToastType = "success" | "error" | "info" | "warning";
 
+export interface ToastOptions {
+  /** A button inside the toast, e.g. "Undo". Clicking it runs onClick and closes the toast. */
+  action?: { label: string; onClick: () => void };
+  /** How long the toast stays, in ms (default 5000). */
+  duration?: number;
+}
+
 interface ToastItem {
   id: string;
   message: string;
   type: ToastType;
+  action?: ToastOptions["action"];
 }
 
 interface ToastContextType {
-  showToast: (message: string, type: ToastType) => void;
+  showToast: (message: string, type: ToastType, options?: ToastOptions) => void;
 }
 
 const ToastContext = createContext<ToastContextType | undefined>(undefined);
@@ -24,14 +32,14 @@ export const ToastProvider: React.FC<{
 }> = ({ children, position = "bottom-right" }) => {
   const [toasts, setToasts] = useState<ToastItem[]>([]);
 
-  const showToast = useCallback((message: string, type: ToastType) => {
+  const showToast = useCallback((message: string, type: ToastType, options?: ToastOptions) => {
     const id = Math.random().toString(36).substring(2, 9);
-    setToasts((prev) => [...prev, { id, message, type }]);
-    
-    // Auto remove after 5 seconds
+    setToasts((prev) => [...prev, { id, message, type, action: options?.action }]);
+
+    // Auto remove after the given duration (5 seconds by default)
     setTimeout(() => {
       setToasts((prev) => prev.filter((t) => t.id !== id));
-    }, 5000);
+    }, options?.duration ?? 5000);
   }, []);
 
   const removeToast = useCallback((id: string) => {
@@ -92,6 +100,7 @@ export const ToastProvider: React.FC<{
                 animate={{ opacity: 1, y: 0, scale: 1 }}
                 exit={{ opacity: 0, y: 20, scale: 0.95 }}
                 transition={{ type: "spring", stiffness: 350, damping: 25 }}
+                role={toast.type === "error" ? "alert" : "status"}
                 className={`pointer-events-auto flex items-start gap-3 p-4 rounded-xl border backdrop-blur-md shadow-lg ${styles.bg} ${styles.borderColor} overflow-hidden`}
               >
                 <ToastIcon className={`w-5 h-5 mt-0.5 shrink-0 ${styles.iconColor}`} />
@@ -100,7 +109,21 @@ export const ToastProvider: React.FC<{
                     {toast.message}
                   </p>
                 </div>
+                {toast.action && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      toast.action?.onClick();
+                      removeToast(toast.id);
+                    }}
+                    className="-my-1 shrink-0 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-bold text-white transition hover:bg-slate-700 active:scale-95 dark:bg-white dark:text-slate-900"
+                  >
+                    {toast.action.label}
+                  </button>
+                )}
                 <button
+                  type="button"
+                  aria-label="Dismiss notification"
                   onClick={() => removeToast(toast.id)}
                   className="text-slate-400 hover:text-slate-600 dark:text-slate-500 dark:hover:text-slate-300 transition-colors shrink-0"
                 >
