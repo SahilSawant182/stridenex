@@ -33,9 +33,19 @@ function ChecklistRow({ row, onUpdate, onDelete }: { row: VentureTaskChecklist; 
   const { showToast } = useToast();
   const [editing, setEditing] = useState(false);
   const [text, setText] = useState(row.checklist_item);
+  const cancelled = useRef(false); // Escape: the blur that follows must not save
   const done = !!row.is_completed;
 
+  const startEdit = () => {
+    cancelled.current = false;
+    setEditing(true);
+  };
+
   const save = () => {
+    if (cancelled.current) {
+      cancelled.current = false;
+      return;
+    }
     const clean = text.trim();
     setEditing(false);
     if (!clean || clean === row.checklist_item) return setText(row.checklist_item);
@@ -69,6 +79,7 @@ function ChecklistRow({ row, onUpdate, onDelete }: { row: VentureTaskChecklist; 
             } else if (e.key === "Escape") {
               e.preventDefault();
               e.stopPropagation();
+              cancelled.current = true;
               setText(row.checklist_item);
               setEditing(false);
             }
@@ -78,7 +89,7 @@ function ChecklistRow({ row, onUpdate, onDelete }: { row: VentureTaskChecklist; 
       ) : (
         <button
           type="button"
-          onClick={() => setEditing(true)}
+          onClick={startEdit}
           className={cn("min-w-0 flex-1 break-words py-1 text-left text-sm transition", done ? "text-slate-400 line-through decoration-slate-300" : "text-slate-800 hover:text-[#0f0fbd]")}
         >
           {row.checklist_item}
@@ -86,7 +97,7 @@ function ChecklistRow({ row, onUpdate, onDelete }: { row: VentureTaskChecklist; 
       )}
       {!editing && (
         <span className="flex shrink-0 sm:opacity-0 sm:transition-opacity sm:focus-within:opacity-100 sm:group-hover/row:opacity-100">
-          <button type="button" onClick={() => setEditing(true)} aria-label={`Rename ${row.checklist_item}`} className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:bg-white hover:text-[#0f0fbd]">
+          <button type="button" onClick={startEdit} aria-label={`Rename ${row.checklist_item}`} className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:bg-white hover:text-[#0f0fbd]">
             <Pencil className="h-3.5 w-3.5" aria-hidden />
           </button>
           <button
@@ -190,6 +201,14 @@ export default function TaskDetailModal({
         <Dialog.Content
           aria-describedby={undefined}
           onOpenAutoFocus={(e) => e.preventDefault()}
+          onEscapeKeyDown={(e) => {
+            // Radix sees Escape before the field does. While an edit is in progress, Escape
+            // should undo that edit (the field's own handler) instead of closing the drawer.
+            const el = document.activeElement;
+            const editingTitle = el?.id === "vl-td-title" && title !== task.title;
+            const renaming = el?.getAttribute("aria-label") === "Rename subtask";
+            if (editingTitle || renaming) e.preventDefault();
+          }}
           className="vl-slide-in-right fixed inset-0 z-[81] flex flex-col bg-white shadow-2xl focus:outline-none md:inset-y-0 md:left-auto md:right-0 md:w-[min(560px,100vw)] md:rounded-l-3xl"
         >
           {/* Header */}
