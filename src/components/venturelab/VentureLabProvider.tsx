@@ -1,9 +1,10 @@
 "use client";
 
 // Global VentureLab state. The venture list (name, sector, stage, tagline,
-// status, progress) is owned by the backend; canvas, roadmap and team are still
+// status, progress) is owned by the backend. Canvas (cached copy) and team are
 // local-only extras keyed by the venture's document id and persisted to
-// localStorage until those tabs get their own APIs.
+// localStorage; the Execution Hub reads and writes the backend directly
+// (see execution/useExecution.ts).
 
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { useAuth } from "@/context/AuthContext";
@@ -17,17 +18,13 @@ import {
 import type {
   CanvasBlocks,
   MemberCategory,
-  Milestone,
-  RoadmapTask,
-  RoadmapTemplateId,
-  TaskStatus,
   TeamMember,
   Venture,
   VentureNotification,
 } from "@/types/venturelab";
-import { createBlankVenture, templateMilestones } from "@/lib/venturelab/mockData";
+import { createBlankVenture } from "@/lib/venturelab/mockData";
 import { ventureStore, type PersistedState } from "@/lib/venturelab/store";
-import { NEXT_STATUS, cloneBlocks, uid } from "@/lib/venturelab/utils";
+import { cloneBlocks, uid } from "@/lib/venturelab/utils";
 
 export interface VentureLabContextValue {
   ready: boolean;
@@ -51,24 +48,10 @@ export interface VentureLabContextValue {
   deleteVenture: (id: string) => Promise<void>;
   /** Fetch one venture's latest details from the backend. */
   syncVenture: (id: string) => Promise<void>;
-  /** Local-only working-title edit used by Idea Discovery (not sent to the backend yet). */
-  renameVenture: (id: string, name: string) => void;
-  updateVenture: (id: string, patch: Partial<Pick<Venture, "description" | "rawIdea" | "stage" | "sector">>) => void;
-
   // Canvas (active venture) — the server owns the canvas (see canvas/useCanvas.ts);
   // this local copy is only a cache for Overview progress and header search.
   /** Replace the cached canvas with the server's latest. */
   replaceCanvasBlocks: (blocks: CanvasBlocks) => void;
-
-  // Execution (active venture)
-  setActiveTemplate: (id: RoadmapTemplateId) => void;
-  resetTemplate: (id: RoadmapTemplateId) => void;
-  cycleTaskStatus: (milestoneId: string, taskId: string) => TaskStatus | null;
-  updateTask: (taskId: string, patch: Partial<Omit<RoadmapTask, "id">>) => void;
-  upsertMilestone: (milestone: Pick<Milestone, "title" | "description" | "startWeek" | "endWeek"> & { id?: string }) => void;
-  deleteMilestone: (milestoneId: string) => void;
-  upsertTask: (milestoneId: string, task: Omit<RoadmapTask, "id"> & { id?: string }) => void;
-  deleteTask: (milestoneId: string, taskId: string) => void;
 
   // Team (active venture)
   inviteMember: (input: { name: string; email: string; category: MemberCategory; canRead: boolean; canWrite: boolean }) => void;
@@ -197,11 +180,9 @@ export function VentureLabProvider({ children }: { children: React.ReactNode }) 
     });
   }, [setState]);
 
-  const mutateVenture = (id: string, fn: (draft: Venture) => void) => mutate(() => id, fn);
   const mutateActive = (fn: (draft: Venture) => void) => mutate((s) => resolveActive(s)?.id ?? null, fn);
 
   const activeVenture = useMemo(() => resolveActive(state), [state]);
-  const findActive = () => activeVenture;
   /** Current backend-shaped view of a venture, used to fill gaps in partial update responses. */
   const ventureFromStore = (id: string): ApiVenture | null => {
     const v = state.ventures.find((x) => x.id === id);
@@ -327,81 +308,11 @@ export function VentureLabProvider({ children }: { children: React.ReactNode }) 
       }
     },
 
-    renameVenture: (id, name) => mutateVenture(id, (v) => (v.name = name)),
-
-    updateVenture: (id, patch) => mutateVenture(id, (v) => Object.assign(v, patch)),
-
     /* ---------------- Canvas (cache) ---------------- */
     replaceCanvasBlocks: (blocks) =>
       mutateActive((v) => {
         v.canvas.blocks = cloneBlocks(blocks);
         v.canvas.dirty = false;
-      }),
-
-    /* ---------------- Execution ---------------- */
-    setActiveTemplate: (id) => mutateActive((v) => (v.execution.activeTemplate = id)),
-
-    resetTemplate: (id) =>
-      mutateActive((v) => {
-        const owner = v.team.find((m) => m.isOwner)?.id ?? null;
-        v.execution.roadmaps[id] = templateMilestones(id, v.execution.startDate, owner);
-      }),
-
-    cycleTaskStatus: (milestoneId, taskId) => {
-      const v = findActive();
-      const t = v?.execution.roadmaps[v.execution.activeTemplate].find((m) => m.id === milestoneId)?.tasks.find((x) => x.id === taskId);
-      if (!t) return null;
-      const next = NEXT_STATUS[t.status];
-      mutateActive((d) => {
-        const task = d.execution.roadmaps[d.execution.activeTemplate].find((m) => m.id === milestoneId)?.tasks.find((x) => x.id === taskId);
-        if (task) task.status = next;
-      });
-      return next;
-    },
-
-    updateTask: (taskId, patch) =>
-      mutateActive((v) => {
-        for (const m of v.execution.roadmaps[v.execution.activeTemplate]) {
-          const t = m.tasks.find((x) => x.id === taskId);
-          if (t) {
-            Object.assign(t, patch);
-            return;
-          }
-        }
-      }),
-
-    upsertMilestone: (input) =>
-      mutateActive((v) => {
-        const list = v.execution.roadmaps[v.execution.activeTemplate];
-        const existing = input.id ? list.find((m) => m.id === input.id) : undefined;
-        if (existing) Object.assign(existing, { ...input, id: existing.id });
-        else list.push({ ...input, id: uid("m"), tasks: [] });
-        list.sort((a, b) => a.startWeek - b.startWeek);
-      }),
-
-    deleteMilestone: (milestoneId) =>
-      mutateActive((v) => {
-        const key = v.execution.activeTemplate;
-        const removed = new Set(v.execution.roadmaps[key].find((m) => m.id === milestoneId)?.tasks.map((t) => t.id));
-        v.execution.roadmaps[key] = v.execution.roadmaps[key].filter((m) => m.id !== milestoneId);
-        v.execution.roadmaps[key].forEach((m) => m.tasks.forEach((t) => t.dependsOn && removed.has(t.dependsOn) && (t.dependsOn = null)));
-      }),
-
-    upsertTask: (milestoneId, input) =>
-      mutateActive((v) => {
-        const m = v.execution.roadmaps[v.execution.activeTemplate].find((x) => x.id === milestoneId);
-        if (!m) return;
-        const existing = input.id ? m.tasks.find((t) => t.id === input.id) : undefined;
-        if (existing) Object.assign(existing, { ...input, id: existing.id });
-        else m.tasks.push({ ...input, id: uid("t") });
-      }),
-
-    deleteTask: (milestoneId, taskId) =>
-      mutateActive((v) => {
-        const list = v.execution.roadmaps[v.execution.activeTemplate];
-        const m = list.find((x) => x.id === milestoneId);
-        if (m) m.tasks = m.tasks.filter((t) => t.id !== taskId);
-        list.forEach((ms) => ms.tasks.forEach((t) => t.dependsOn === taskId && (t.dependsOn = null)));
       }),
 
     /* ---------------- Team ---------------- */

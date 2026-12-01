@@ -114,12 +114,6 @@ export function nextVersionLabel(latest: string | undefined): string {
 /* Execution                                                           */
 /* ------------------------------------------------------------------ */
 
-export const NEXT_STATUS: Record<TaskStatus, TaskStatus> = {
-  "To Do": "In Progress",
-  "In Progress": "Completed",
-  Completed: "To Do",
-};
-
 export function allTasks(milestones: Milestone[]): RoadmapTask[] {
   return milestones.flatMap((m) => m.tasks);
 }
