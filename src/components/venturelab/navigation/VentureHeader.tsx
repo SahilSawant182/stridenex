@@ -3,10 +3,8 @@
 import { useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { formatDistanceToNow, parseISO } from "date-fns";
 import {
   ArrowLeft,
-  Bell,
   Check,
   ChevronDown,
   ChevronRight,
@@ -21,10 +19,12 @@ import {
   X,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import NotificationDropdown from "@/components/notifications/NotificationDropdown";
 import { BMC_BLOCKS, stageBadge, STRIDENEX_HOME, VENTURE_NAV } from "@/lib/venturelab/constants";
 import { allTasks, activeRoadmap, initials } from "@/lib/venturelab/utils";
 import type { BmcBlockId } from "@/types/venturelab";
 import { useVentureLab } from "../VentureLabProvider";
+import { useToast } from "@/context/ToastContext";
 import {
   Badge,
   Dropdown,
@@ -162,6 +162,7 @@ function GlobalSearch({ className, autoFocus, onDone }: { className?: string; au
 
 function VentureSwitcher({ onCreate }: { onCreate: () => void }) {
   const { ready, ventures, activeVenture, setActiveVenture } = useVentureLab();
+  const { showToast } = useToast();
   const live = ventures.filter((v) => !v.archived);
 
   return (
@@ -182,7 +183,14 @@ function VentureSwitcher({ onCreate }: { onCreate: () => void }) {
       <DropdownContent align="center" className="w-[300px]">
         <DropdownLabel>Your ventures</DropdownLabel>
         {live.map((v) => (
-          <DropdownItem key={v.id} onSelect={() => setActiveVenture(v.id)}>
+          <DropdownItem
+            key={v.id}
+            onSelect={() => {
+              if (activeVenture?.id === v.id) return;
+              setActiveVenture(v.id);
+              showToast(`Switched to ${v.name}`, "success");
+            }}
+          >
             <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-[11px] font-bold text-slate-700">
               {initials(v.name)}
             </span>
@@ -205,54 +213,7 @@ function VentureSwitcher({ onCreate }: { onCreate: () => void }) {
 }
 
 function Notifications() {
-  const { notifications, markNotificationRead, markAllNotificationsRead } = useVentureLab();
-  const router = useRouter();
-  const unread = notifications.filter((n) => !n.read).length;
-
-  return (
-    <Dropdown>
-      <DropdownTrigger asChild>
-        <IconButton label={unread ? `Notifications, ${unread} unread` : "Notifications"} className="relative">
-          <Bell className="h-5 w-5" />
-          {unread > 0 && (
-            <span className="absolute right-2 top-2 flex h-4 min-w-4 items-center justify-center rounded-full bg-[#ff6b00] px-1 text-[10px] font-bold text-white ring-2 ring-white">
-              {unread}
-            </span>
-          )}
-        </IconButton>
-      </DropdownTrigger>
-      <DropdownContent className="w-[340px] p-0">
-        <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3">
-          <p className="text-sm font-bold text-slate-900">Notifications</p>
-          {unread > 0 && (
-            <button onClick={markAllNotificationsRead} className="min-h-11 text-xs font-semibold text-[#0f0fbd] hover:underline">
-              Mark all as read
-            </button>
-          )}
-        </div>
-        <div className="max-h-[360px] overflow-y-auto p-1.5">
-          {notifications.length === 0 && <p className="px-4 py-8 text-center text-sm text-slate-500">You’re all caught up.</p>}
-          {notifications.map((n) => (
-            <DropdownItem
-              key={n.id}
-              onSelect={() => {
-                markNotificationRead(n.id);
-                if (n.href) router.push(n.href);
-              }}
-              className="items-start py-2.5"
-            >
-              <span className={cn("mt-1.5 h-2 w-2 shrink-0 rounded-full", n.read ? "bg-transparent" : "bg-[#ff6b00]")} aria-hidden />
-              <span className="min-w-0 flex-1">
-                <span className={cn("block text-sm", n.read ? "text-slate-700" : "font-semibold text-slate-900")}>{n.title}</span>
-                <span className="block text-xs text-slate-500">{n.body}</span>
-                <span className="mt-0.5 block text-[11px] text-slate-400">{formatDistanceToNow(parseISO(n.createdAt), { addSuffix: true })}</span>
-              </span>
-            </DropdownItem>
-          ))}
-        </div>
-      </DropdownContent>
-    </Dropdown>
-  );
+  return <NotificationDropdown bell="venturelab" />;
 }
 
 function UserMenu() {
