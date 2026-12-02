@@ -268,19 +268,19 @@ export const navigationConfig: Record<string, NavCategory> = {
         items: [
           {
             label: "Blogs",
-            href: "/blogs",
+            href: "/resources/blogs",
             icon: BookOpen,
             description: "Tips, trends, and SkillPath best practices",
           },
           {
             label: "All Newsletters",
-            href: "/newsletters",
+            href: "/resources/newsletters",
             icon: Mail,
             description: "Explore our latest newsletters, insights, and updates",
           },
           {
             label: "Resource Library",
-            href: "/resource-library",
+            href: "/resources/resource-library",
             icon: BookOpen,
             description: "Guides, templates, and toolkits",
           },
@@ -291,19 +291,19 @@ export const navigationConfig: Record<string, NavCategory> = {
         items: [
           {
             label: "Our Videos",
-            href: "/our-videos",
+            href: "/resources/our-videos",
             icon: Video,
             description: "Watch our latest videos and insights",
           },
           {
             label: "Webinar Library",
-            href: "/webinar-library",
+            href: "/resources/webinar-library",
             icon: Video,
             description: "On-demand webinars and events",
           },
           {
             label: "The Right Connection",
-            href: "/the-right-connection",
+            href: "/resources/the-right-connection",
             icon: Podcast,
             description: "Mentoring insights and conversations",
           },
@@ -314,19 +314,19 @@ export const navigationConfig: Record<string, NavCategory> = {
         items: [
           {
             label: "Events",
-            href: "/events",
+            href: "/resources/events",
             icon: Calendar,
             description: "Discover upcoming events and opportunities",
           },
           {
             label: "Mentor & Mentee Stories",
-            href: "/mentor-mentee-stories",
+            href: "/resources/mentor-mentee-stories",
             icon: Users,
             description: "Real stories from real mentoring relationships",
           },
           {
             label: "Case Studies",
-            href: "/case-studies",
+            href: "/resources/case-studies",
             icon: Briefcase,
             description: "See how organizations succeed with StrideNex",
           },
