@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   executionService,
   type MilestoneStatus,
@@ -8,7 +8,6 @@ import {
   type TaskPatch,
   type TaskStatus,
   type VentureTaskChecklist,
-  type RoadmapTemplate,
   type VentureMilestone,
   type VentureTask,
 } from "@/services/execution.services";
@@ -21,8 +20,6 @@ interface State {
   milestones: VentureMilestone[];
   tasks: VentureTask[];
 }
-
-type TemplatesState = { status: "idle" | "loading" | "ready" | "error"; list: RoadmapTemplate[]; error?: string };
 
 async function fetchAll(ventureId: string): Promise<State> {
   const [milestones, { tasks }] = await Promise.all([executionService.getMilestones(ventureId), executionService.getTasks({ venture: ventureId })]);
@@ -39,7 +36,6 @@ function percentFor(status: MilestoneStatus, current: number): number | undefine
 /** Execution Hub data for one venture. Mount it keyed by venture id. */
 export function useExecution(ventureId: string) {
   const [state, setState] = useState<State>({ loading: true, error: null, milestones: [], tasks: [] });
-  const [templates, setTemplates] = useState<TemplatesState>({ status: "idle", list: [] });
 
   const reload = () => fetchAll(ventureId).then(setState);
 
@@ -58,33 +54,19 @@ export function useExecution(ventureId: string) {
     reload().catch((e) => setState((p) => ({ ...p, loading: false, error: errMsg(e) })));
   };
 
-  /** Load the template library (once; called when the picker is shown). */
-  const loadTemplates = () => {
-    if (templates.status === "loading" || templates.status === "ready") return;
-    setTemplates({ status: "loading", list: [] });
-    executionService
-      .getRoadmapTemplates()
-      .then((list) => setTemplates({ status: "ready", list }))
-      .catch((e) => setTemplates({ status: "error", list: [], error: errMsg(e) }));
-  };
-
-  // The roadmap needs the library when nothing has been planned yet.
-  const needTemplates = !state.loading && !state.error && state.milestones.length === 0 && templates.status === "idle";
-  useEffect(() => {
-    if (!needTemplates) return;
-    let live = true;
-    executionService
-      .getRoadmapTemplates()
-      .then((list) => live && setTemplates({ status: "ready", list }))
-      .catch((e) => live && setTemplates({ status: "error", list: [], error: errMsg(e) }));
-    return () => {
-      live = false;
+  /**
+   * Start Execution Process: the backend picks the template from the venture's
+   * sector + archetype and creates milestones and starter tasks; then reload both.
+   */
+  const applyTemplate = async (archetype?: string) => {
+    const res = await executionService.applyRoadmapTemplate(ventureId, archetype);
+    const next = await fetchAll(ventureId);
+    setState(next);
+    return {
+      ...res,
+      total_milestones: res.total_milestones || next.milestones.length,
+      total_tasks: res.total_tasks || next.tasks.filter((t) => !t.is_custom).length,
     };
-  }, [needTemplates]);
-
-  const applyTemplate = async (templateName: string) => {
-    await executionService.applyRoadmapTemplate(ventureId, templateName);
-    await reload();
   };
 
   const createMilestone = async (title: string, targetDate: string) => {
@@ -126,6 +108,23 @@ export function useExecution(ventureId: string) {
 
   /* ---------------- Tasks ---------------- */
 
+  /*
+   * Writes to one task go to the server one at a time. Every task / checklist endpoint
+   * saves the whole Venture Task document, so two overlapping requests (e.g. ticking two
+   * subtasks quickly) make the second fail with HTTP 417 "has been modified after you
+   * have opened it". The UI still updates optimistically; only the requests are queued.
+   */
+  const queues = useRef(new Map<string, Promise<unknown>>());
+  const inOrder = <T,>(task: string, run: () => Promise<T>): Promise<T> => {
+    const prev = queues.current.get(task) ?? Promise.resolve();
+    const next = prev.catch(() => undefined).then(run);
+    queues.current.set(task, next);
+    void next.finally(() => {
+      if (queues.current.get(task) === next) queues.current.delete(task);
+    }).catch(() => undefined);
+    return next;
+  };
+
   const setTask = (name: string, fn: (t: VentureTask) => VentureTask) =>
     setState((p) => ({ ...p, tasks: p.tasks.map((t) => (t.name === name ? fn(t) : t)) }));
   const current = (name: string) => state.tasks.find((t) => t.name === name);
@@ -145,7 +144,7 @@ export function useExecution(ventureId: string) {
     const before = current(task.name) ?? task;
     setTask(task.name, (t) => ({ ...t, ...patch }));
     try {
-      const saved = await executionService.updateTask(task.name, patch);
+      const saved = await inOrder(task.name, () => executionService.updateTask(task.name, patch));
       // Keep the checklist we hold (it may have changed while the request was in flight).
       if (saved) setTask(task.name, (t) => ({ ...saved, checklist: t.checklist }));
     } catch (e) {
@@ -162,7 +161,7 @@ export function useExecution(ventureId: string) {
   };
 
   const deleteTask = async (task: VentureTask) => {
-    await executionService.deleteTask(task.name);
+    await inOrder(task.name, () => executionService.deleteTask(task.name));
     setState((p) => ({ ...p, tasks: p.tasks.filter((t) => t.name !== task.name) }));
   };
 
@@ -173,7 +172,7 @@ export function useExecution(ventureId: string) {
   const addChecklistItem = async (task: VentureTask, text: string) => {
     const clean = text.trim();
     if (!clean) return;
-    const rows = await executionService.addChecklistItem(task.name, clean);
+    const rows = await inOrder(task.name, () => executionService.addChecklistItem(task.name, clean));
     if (rows.length) setChecklist(task.name, () => rows);
     else await reload();
   };
@@ -183,7 +182,7 @@ export function useExecution(ventureId: string) {
     const put = (next: Partial<VentureTaskChecklist>) => setChecklist(task.name, (rows) => rows.map((r) => (r.name === row.name ? { ...r, ...next } : r)));
     put(patch);
     try {
-      await executionService.updateChecklistItem({ task: task.name, checklist_id: row.name, ...patch });
+      await inOrder(task.name, () => executionService.updateChecklistItem({ task: task.name, checklist_id: row.name, ...patch }));
     } catch (e) {
       put({ checklist_item: row.checklist_item, is_completed: row.is_completed });
       throw e;
@@ -194,7 +193,7 @@ export function useExecution(ventureId: string) {
     const index = (current(task.name)?.checklist ?? []).findIndex((r) => r.name === row.name);
     setChecklist(task.name, (rows) => rows.filter((r) => r.name !== row.name));
     try {
-      await executionService.deleteChecklistItem(task.name, row.name);
+      await inOrder(task.name, () => executionService.deleteChecklistItem(task.name, row.name));
     } catch (e) {
       setChecklist(task.name, (rows) => {
         const next = [...rows];
@@ -219,8 +218,6 @@ export function useExecution(ventureId: string) {
   return {
     ...state,
     stats,
-    templates,
-    loadTemplates,
     retry,
     applyTemplate,
     createMilestone,

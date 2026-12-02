@@ -38,6 +38,12 @@ const nextConfig = {
 
   async rewrites() {
     return [
+      // Keep the Resources URL prefix while serving the existing root-level pages.
+      {
+        source: "/resources/:path*",
+        destination: "/:path*",
+      },
+
       // 1. Direct LMS wildcard (MUST retain /lms in destination so Port 3004 does not redirect)
       {
         source: "/lms/:path*",

@@ -3,6 +3,8 @@
 import { useState } from "react";
 import {
   AlertTriangle,
+  ArrowRight,
+  Building2,
   CheckCircle2,
   Columns3,
   Flag,
@@ -19,7 +21,6 @@ import {
 } from "lucide-react";
 import type {
   MilestoneStatus,
-  RoadmapTemplate,
   TaskStatus,
   VentureMilestone,
   VentureTask,
@@ -30,7 +31,8 @@ import { useToast } from "@/context/ToastContext";
 import { useVentureLab } from "../VentureLabProvider";
 import { Badge, Card, EmptyState, Modal, VLButton } from "../shared/primitives";
 import { errMsg, useExecution } from "./useExecution";
-import TemplatePicker, { templateTaskCount } from "./TemplatePicker";
+import ArchetypePicker from "./ArchetypePicker";
+import { useVentureArchetypes } from "../shared/useVentureArchetypes";
 import MilestoneStrip from "./MilestoneStrip";
 import TaskKanbanBoard from "./TaskKanbanBoard";
 import TaskFormModal, { type TaskFormValues } from "./TaskFormModal";
@@ -115,10 +117,15 @@ function Metric({
 }
 
 function ExecutionBody() {
-  const { activeVenture } = useVentureLab();
+  const { activeVenture, syncVenture } = useVentureLab();
   const venture = activeVenture!;
   const { showToast } = useToast();
   const x = useExecution(venture.id);
+  // Solution types are needed straight away when the venture has no roadmap yet.
+  const archetypes = useVentureArchetypes({
+    auto: !x.loading && !x.error && x.milestones.length === 0,
+  });
+  const [choice, setChoice] = useState<string | null>(null);
 
   const [filter, setFilter] = useState<string | null>(null);
   const [form, setForm] = useState<{ milestone?: VentureMilestone } | null>(
@@ -126,7 +133,6 @@ function ExecutionBody() {
   );
   const [formKey, setFormKey] = useState(0);
   const [pickerOpen, setPickerOpen] = useState(false);
-  const [applying, setApplying] = useState<RoadmapTemplate | null>(null);
   const [applyBusy, setApplyBusy] = useState(false);
   const [deleting, setDeleting] = useState<VentureMilestone | null>(null);
   const [deleteBusy, setDeleteBusy] = useState(false);
@@ -213,8 +219,16 @@ function ExecutionBody() {
     ? x.tasks.find((t) => t.name === openTask)
     : undefined;
 
+  // The student's pick, else the archetype already saved on the venture.
+  const savedArchetype = archetypes.list.some(
+    (a) => a.name === venture.archetype,
+  )
+    ? (venture.archetype ?? null)
+    : null;
+  const selectedArchetype = choice ?? savedArchetype;
+
   const openPicker = () => {
-    x.loadTemplates();
+    archetypes.ensureLoaded();
     setPickerOpen(true);
   };
 
@@ -244,24 +258,66 @@ function ExecutionBody() {
         showToast(`Couldn’t update the milestone: ${errMsg(e)}`, "error"),
       );
 
-  const confirmApply = async () => {
-    if (!applying) return;
+  const startExecution = async () => {
+    if (!selectedArchetype || applyBusy) return;
     setApplyBusy(true);
     try {
-      await x.applyTemplate(applying.name);
+      const res = await x.applyTemplate(selectedArchetype);
       showToast(
-        `${applying.template_name || applying.name} applied: your roadmap is ready 🚀`,
+        `Roadmap ready: ${res.template || "your roadmap"} (${res.total_milestones} milestones, ${res.total_tasks} tasks)`,
         "success",
       );
-      setApplying(null);
       setPickerOpen(false);
       setFilter(null);
+      // Pick up the venture's saved archetype and active template.
+      void syncVenture(venture.id);
     } catch (e) {
-      showToast(`Couldn’t apply the template: ${errMsg(e)}`, "error");
+      // Keep the selection so the student can retry.
+      showToast(`Couldn’t start the execution process: ${errMsg(e)}`, "error");
     } finally {
       setApplyBusy(false);
     }
   };
+
+  const archetypeChooser = (labelId: string) => (
+    <div className="space-y-4">
+      <h3 id={labelId} className="text-sm font-extrabold text-slate-900">
+        What type of solution are you building?
+      </h3>
+      <ArchetypePicker
+        labelledBy={labelId}
+        status={archetypes.status === "idle" && archetypes.loading ? "loading" : archetypes.status}
+        archetypes={archetypes.list}
+        error={archetypes.error}
+        value={selectedArchetype}
+        onChange={setChoice}
+        onRetry={archetypes.retry}
+        disabled={applyBusy}
+      />
+      <div className="flex flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-end">
+        {!selectedArchetype && archetypes.status === "ready" && archetypes.list.length > 0 && (
+          <p className="text-xs font-medium text-slate-500 sm:mr-auto">
+            Pick the option closest to your idea. You can add your own milestones later.
+          </p>
+        )}
+        <VLButton
+          className="rounded-xl bg-gradient-to-r from-[#0f0fbd] to-[#4f46e5] px-5 shadow-md shadow-[#0f0fbd]/20 hover:opacity-95"
+          onClick={() => void startExecution()}
+          disabled={!selectedArchetype || applyBusy}
+        >
+          {applyBusy ? (
+            <>
+              <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> Generating roadmap…
+            </>
+          ) : (
+            <>
+              Start Execution Process <ArrowRight className="h-4 w-4" aria-hidden />
+            </>
+          )}
+        </VLButton>
+      </div>
+    </div>
+  );
 
   const confirmDelete = async () => {
     if (!deleting) return;
@@ -306,27 +362,29 @@ function ExecutionBody() {
             )}
           </div>
           <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:justify-end">
-            <VLButton
-              variant="outline"
-              className="rounded-xl"
-              onClick={openPicker}
-              disabled={stats.templateApplied}
-              title={
-                stats.templateApplied
-                  ? "A roadmap template is already applied to this venture"
-                  : undefined
-              }
-            >
-              {stats.templateApplied ? (
-                <CheckCircle2
-                  className="h-4 w-4 text-emerald-600"
-                  aria-hidden
-                />
-              ) : (
-                <MapIcon className="h-4 w-4" aria-hidden />
-              )}
-              {stats.templateApplied ? "Template applied" : "Apply Template"}
-            </VLButton>
+            {hasRoadmap && (
+              <VLButton
+                variant="outline"
+                className="rounded-xl"
+                onClick={openPicker}
+                disabled={stats.templateApplied}
+                title={
+                  stats.templateApplied
+                    ? "This venture's roadmap has already been generated"
+                    : undefined
+                }
+              >
+                {stats.templateApplied ? (
+                  <CheckCircle2
+                    className="h-4 w-4 text-emerald-600"
+                    aria-hidden
+                  />
+                ) : (
+                  <MapIcon className="h-4 w-4" aria-hidden />
+                )}
+                {stats.templateApplied ? "Roadmap generated" : "Generate Roadmap"}
+              </VLButton>
+            )}
             <VLButton
               variant="outline"
               className="rounded-xl"
@@ -405,40 +463,49 @@ function ExecutionBody() {
 
       {!hasRoadmap ? (
         /* State A: no roadmap yet */
-        <section aria-labelledby="vl-onboard" className="space-y-4">
-          <div className="flex flex-col gap-3 rounded-2xl border border-indigo-100 bg-gradient-to-r from-indigo-50 via-white to-orange-50 p-5 sm:flex-row sm:items-center sm:justify-between">
-            <div className="flex items-start gap-3">
+        <section
+          aria-labelledby="vl-onboard"
+          className="overflow-hidden rounded-2xl border border-indigo-100 bg-white shadow-sm"
+        >
+          <div className="flex flex-col gap-3 bg-gradient-to-r from-indigo-50 via-white to-orange-50 p-5 sm:flex-row sm:items-start sm:justify-between">
+            <div className="flex min-w-0 items-start gap-3">
               <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-white text-[#0f0fbd] shadow-sm ring-1 ring-indigo-100">
                 <Sparkles className="h-5 w-5" aria-hidden />
               </span>
-              <div>
+              <div className="min-w-0">
                 <h2
                   id="vl-onboard"
-                  className="text-base font-extrabold text-slate-900"
+                  className="text-base font-extrabold text-slate-900 sm:text-lg"
                 >
-                  No execution roadmap initialized for this venture.
+                  Initialize Your Execution Roadmap
                 </h2>
                 <p className="mt-0.5 text-sm text-slate-600">
-                  Pick a ready-made roadmap to get milestones and tasks
-                  instantly, or build your own from scratch.
+                  We’ll automatically generate tailored milestones and starter
+                  tasks for <strong className="text-slate-900">{venture.name}</strong>.
                 </p>
+                {venture.sector && (
+                  <span
+                    data-sector
+                    className="mt-2 inline-flex max-w-full items-center gap-1.5 rounded-full bg-white px-2.5 py-1 text-xs font-bold text-indigo-700 ring-1 ring-inset ring-indigo-200"
+                  >
+                    <Building2 className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                    <span className="truncate">{venture.sector}</span>
+                  </span>
+                )}
               </div>
             </div>
             <VLButton
-              variant="outline"
-              className="shrink-0 rounded-xl"
+              variant="ghost"
+              size="sm"
+              className="shrink-0 self-start rounded-xl"
               onClick={() => openForm()}
             >
               <Plus className="h-4 w-4" aria-hidden /> Start from scratch
             </VLButton>
           </div>
-          <TemplatePicker
-            status={x.templates.status}
-            templates={x.templates.list}
-            error={x.templates.error}
-            onRetry={x.loadTemplates}
-            onPick={setApplying}
-          />
+          <div className="border-t border-indigo-100 p-5">
+            {archetypeChooser("vl-archetype-q")}
+          </div>
         </section>
       ) : (
         /* State B: roadmap */
@@ -476,7 +543,7 @@ function ExecutionBody() {
                 Task Board
               </h2>
               <div className="flex flex-wrap items-center gap-2">
-                {selected ? (
+                {listView ? null : selected ? (
                   <button
                     type="button"
                     onClick={() => setFilter(null)}
@@ -531,6 +598,7 @@ function ExecutionBody() {
               onOpen={(t) => setOpenTask(t.name)}
               onMove={(t, s) => void moveTask(t, s)}
               onAdd={(s) => openTaskForm(s)}
+              onMilestoneFilter={setFilter}
             />
           </section>
         </>
@@ -577,74 +645,13 @@ function ExecutionBody() {
       )}
 
       <Modal
-        open={pickerOpen && !applying}
-        onOpenChange={(o) => !o && setPickerOpen(false)}
+        open={pickerOpen}
+        onOpenChange={(o) => !o && !applyBusy && setPickerOpen(false)}
         size="lg"
-        title="Apply a roadmap template"
-        description="Templates add milestones and tasks to your roadmap. A venture can use one template."
+        title="Generate your roadmap"
+        description={`We’ll add tailored milestones and starter tasks for ${venture.name}${venture.sector ? ` (${venture.sector})` : ""}. A venture's roadmap can be generated once.`}
       >
-        <TemplatePicker
-          status={x.templates.status}
-          templates={x.templates.list}
-          error={x.templates.error}
-          onRetry={x.loadTemplates}
-          onPick={setApplying}
-        />
-      </Modal>
-
-      <Modal
-        open={!!applying}
-        onOpenChange={(o) => !o && !applyBusy && setApplying(null)}
-        size="sm"
-        title={`Apply ${applying?.template_name || applying?.name || "template"}?`}
-        description={
-          applying
-            ? `This adds ${applying.milestones.length} milestones and ${templateTaskCount(applying)} tasks to ${venture.name}. You can only apply one template per venture.`
-            : undefined
-        }
-        footer={
-          <>
-            <VLButton
-              variant="outline"
-              onClick={() => setApplying(null)}
-              disabled={applyBusy}
-            >
-              Cancel
-            </VLButton>
-            <VLButton onClick={() => void confirmApply()} disabled={applyBusy}>
-              {applyBusy ? (
-                <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
-              ) : (
-                <Sparkles className="h-4 w-4" aria-hidden />
-              )}{" "}
-              {applyBusy ? "Applying…" : "Apply roadmap"}
-            </VLButton>
-          </>
-        }
-      >
-        {applying && (
-          <ol className="space-y-2">
-            {applying.milestones.map((m) => (
-              <li
-                key={m.milestone_key || m.sequence}
-                className="flex items-start gap-3 rounded-xl bg-slate-50 px-3 py-2 ring-1 ring-inset ring-slate-100"
-              >
-                <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[#0f0fbd] text-[11px] font-extrabold text-white">
-                  {m.sequence}
-                </span>
-                <span className="min-w-0">
-                  <span className="block text-sm font-bold text-slate-900">
-                    {m.title}
-                  </span>
-                  <span className="block text-xs text-slate-500">
-                    {m.phase_category} · {m.duration_days} days ·{" "}
-                    {m.tasks?.length ?? 0} tasks
-                  </span>
-                </span>
-              </li>
-            ))}
-          </ol>
-        )}
+        {archetypeChooser("vl-archetype-q-modal")}
       </Modal>
 
       <Modal

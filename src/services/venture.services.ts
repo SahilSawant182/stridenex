@@ -11,6 +11,8 @@ export interface ApiVenture {
   stage: string | null;
   status: string | null;
   industry_sector: string | null;
+  /** Solution type (Venture Archetype id, e.g. "Hardware_MedTech"); picks the roadmap template. */
+  archetype?: string | null;
   created_on?: string | null;
   overall_progress?: number | null;
   active_canvas?: string | null;
@@ -26,6 +28,7 @@ export interface CreateVenturePayload {
   stage?: string;
   status?: string;
   industry_sector?: string | null;
+  archetype?: string | null;
 }
 
 export interface UpdateVenturePayload extends Partial<CreateVenturePayload> {

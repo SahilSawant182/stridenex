@@ -5,9 +5,41 @@ import { useRouter } from "next/navigation";
 import { Loader2, Rocket } from "lucide-react";
 import type { Venture } from "@/types/venturelab";
 import { useIndustrySectors } from "./useIndustrySectors";
+import { useVentureArchetypes } from "./useVentureArchetypes";
 import { useVentureLab } from "../VentureLabProvider";
 import { FieldLabel, Modal, VLButton, inputClass } from "./primitives";
 import { useToast } from "@/context/ToastContext";
+
+/** Optional solution type (Venture Archetype), loaded when the dropdown is first opened. */
+function ArchetypeField({ id, value, onChange }: { id: string; value: string; onChange: (v: string) => void }) {
+  const a = useVentureArchetypes();
+  // Keep the venture's saved choice visible before the list has loaded.
+  const options = value && !a.list.some((x) => x.name === value) ? [{ name: value, title: a.titleOf(value) }, ...a.list] : a.list;
+  const hint = a.list.find((x) => x.name === value)?.description;
+  return (
+    <div>
+      <FieldLabel htmlFor={id}>Solution type (optional)</FieldLabel>
+      <select id={id} value={value} onChange={(e) => onChange(e.target.value)} onFocus={a.ensureLoaded} onMouseDown={a.ensureLoaded} className={inputClass}>
+        <option value="">{a.loading ? "Loading solution types…" : "Not sure yet"}</option>
+        {options.map((x) => (
+          <option key={x.name} value={x.name}>
+            {x.title}
+          </option>
+        ))}
+      </select>
+      {a.error ? (
+        <p className="mt-1 text-xs text-red-600">
+          {a.error}{" "}
+          <button type="button" onClick={a.retry} className="font-semibold underline">
+            Retry
+          </button>
+        </p>
+      ) : (
+        <p className="mt-1 text-xs text-slate-500">{hint || "Used with your sector to build a tailored execution roadmap."}</p>
+      )}
+    </div>
+  );
+}
 
 
 export function CreateVentureModal({ open, onOpenChange }: { open: boolean; onOpenChange: (o: boolean) => void }) {
@@ -17,6 +49,7 @@ export function CreateVentureModal({ open, onOpenChange }: { open: boolean; onOp
   const [name, setName] = useState("");
   const [sector, setSector] = useState("");
   const sectorsState = useIndustrySectors();
+  const [archetype, setArchetype] = useState("");
   const [description, setDescription] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -24,6 +57,7 @@ export function CreateVentureModal({ open, onOpenChange }: { open: boolean; onOp
   const reset = () => {
     setName("");
     setSector("");
+    setArchetype("");
     setDescription("");
     setError(null);
   };
@@ -34,7 +68,7 @@ export function CreateVentureModal({ open, onOpenChange }: { open: boolean; onOp
     setSaving(true);
     setError(null);
     try {
-      await createVenture({ name: name.trim(), sector, description: description.trim() });
+      await createVenture({ name: name.trim(), sector, archetype, description: description.trim() });
       showToast(`${name.trim()} created. Let’s discover the idea.`, "success");
       reset();
       onOpenChange(false);
@@ -97,6 +131,7 @@ export function CreateVentureModal({ open, onOpenChange }: { open: boolean; onOp
             </p>
           )}
         </div>
+        <ArchetypeField id="vl-venture-archetype" value={archetype} onChange={setArchetype} />
         <div>
           <FieldLabel htmlFor="vl-venture-desc">Tagline (optional)</FieldLabel>
           <textarea
@@ -131,6 +166,7 @@ export function EditVentureModal({
   const [name, setName] = useState("");
   const [sector, setSector] = useState("");
   const sectorsState = useIndustrySectors();
+  const [archetype, setArchetype] = useState("");
   const [description, setDescription] = useState("");
   const [prevId, setPrevId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -142,6 +178,7 @@ export function EditVentureModal({
     if (venture) {
       setName(venture.name);
       setSector(venture.sector);
+      setArchetype(venture.archetype ?? "");
       setDescription(venture.description);
       setError(null);
     }
@@ -149,7 +186,7 @@ export function EditVentureModal({
 
   // Keep a venture's current sector selectable even if it isn't in the loaded list.
   const sectors = venture?.sector && !sectorsState.sectors.includes(venture.sector) ? [venture.sector, ...sectorsState.sectors] : sectorsState.sectors;
-  const unchanged = !!venture && name.trim() === venture.name && sector === venture.sector && description.trim() === venture.description;
+  const unchanged = !!venture && name.trim() === venture.name && sector === venture.sector && archetype === (venture.archetype ?? "") && description.trim() === venture.description;
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -157,7 +194,7 @@ export function EditVentureModal({
     setSaving(true);
     setError(null);
     try {
-      await editVenture(venture.id, { name: name.trim(), sector, description: description.trim() });
+      await editVenture(venture.id, { name: name.trim(), sector, archetype, description: description.trim() });
       showToast("Venture updated", "success");
       onOpenChange(false);
     } catch (err) {
@@ -205,6 +242,7 @@ export function EditVentureModal({
             </p>
           )}
         </div>
+        <ArchetypeField id="vl-edit-archetype" value={archetype} onChange={setArchetype} />
         <div>
           <FieldLabel htmlFor="vl-edit-desc">Tagline</FieldLabel>
           <textarea id="vl-edit-desc" rows={3} maxLength={180} value={description} onChange={(e) => setDescription(e.target.value)} className={`${inputClass} py-2.5`} />

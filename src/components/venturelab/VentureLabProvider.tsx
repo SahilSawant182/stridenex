@@ -41,8 +41,8 @@ export interface VentureLabContextValue {
   // Ventures
   setActiveVenture: (id: string) => void;
   /** Resolves with the new venture's id; rejects with the backend's message. */
-  createVenture: (input: { name: string; sector: string; description: string }) => Promise<string>;
-  editVenture: (id: string, input: { name: string; sector: string; description: string }) => Promise<void>;
+  createVenture: (input: VentureInput) => Promise<string>;
+  editVenture: (id: string, input: VentureInput) => Promise<void>;
   setArchived: (id: string, archived: boolean) => Promise<void>;
   duplicateVenture: (id: string) => Promise<void>;
   deleteVenture: (id: string) => Promise<void>;
@@ -63,6 +63,14 @@ export interface VentureLabContextValue {
   markNotificationRead: (id: string) => void;
   markAllNotificationsRead: () => void;
 
+}
+
+/** Fields of the Create / Edit venture forms. `archetype` is the solution type id ("" = not chosen). */
+export interface VentureInput {
+  name: string;
+  sector: string;
+  description: string;
+  archetype?: string;
 }
 
 const VentureLabContext = createContext<VentureLabContextValue | null>(null);
@@ -86,6 +94,8 @@ function applyApi(local: Venture, api: ApiVenture): Venture {
     ...local,
     name: api.venture_name,
     sector: api.industry_sector || SECTOR_FALLBACK,
+    // Older responses may not carry the field yet; keep what we know then.
+    archetype: api.archetype !== undefined ? api.archetype || null : (local.archetype ?? null),
     stage: api.stage || VENTURE_DEFAULT_STAGE,
     description: api.tagline ?? "",
     archived: api.status === VENTURE_STATUS_ARCHIVED,
@@ -195,6 +205,7 @@ export function VentureLabProvider({ children }: { children: React.ReactNode }) 
           stage: v.stage,
           status: v.archived ? VENTURE_STATUS_ARCHIVED : VENTURE_STATUS_ACTIVE,
           industry_sector: v.sector || null,
+          archetype: v.archetype ?? null,
           overall_progress: v.overallProgress ?? null,
         }
       : null;
@@ -220,6 +231,7 @@ export function VentureLabProvider({ children }: { children: React.ReactNode }) 
         stage: VENTURE_DEFAULT_STAGE,
         status: VENTURE_STATUS_ACTIVE,
         industry_sector: input.sector || null,
+        archetype: input.archetype || null,
       });
       if (!created.name) throw new Error("The venture was created but the server did not return its id. Refresh to see it.");
       // Fill anything the response left out with what we sent.
@@ -229,6 +241,7 @@ export function VentureLabProvider({ children }: { children: React.ReactNode }) 
         status: VENTURE_STATUS_ACTIVE,
         tagline: input.description || null,
         industry_sector: input.sector || null,
+        archetype: input.archetype || null,
         venture_name: input.name,
         ...created,
         name: created.name,
@@ -243,6 +256,7 @@ export function VentureLabProvider({ children }: { children: React.ReactNode }) 
         venture_name: input.name,
         tagline: input.description || null,
         industry_sector: input.sector || null,
+        archetype: input.archetype || null,
       });
       upsertApi({
         ...(ventureFromStore(id) ?? ({} as ApiVenture)),
@@ -250,6 +264,7 @@ export function VentureLabProvider({ children }: { children: React.ReactNode }) 
         venture_name: input.name,
         tagline: input.description || null,
         industry_sector: input.sector || null,
+        archetype: input.archetype || null,
         ...updated,
       });
     },
@@ -276,6 +291,7 @@ export function VentureLabProvider({ children }: { children: React.ReactNode }) 
         stage: src.stage,
         status: VENTURE_STATUS_ACTIVE,
         industry_sector: src.sector || null,
+        archetype: src.archetype || null,
       });
       if (!created?.name) throw new Error("The copy was created but the server did not return its id. Refresh to see it.");
       upsertApi({
@@ -284,6 +300,7 @@ export function VentureLabProvider({ children }: { children: React.ReactNode }) 
         status: VENTURE_STATUS_ACTIVE,
         tagline: src.description || null,
         industry_sector: src.sector || null,
+        archetype: src.archetype || null,
         venture_name: `${src.name} (Copy)`,
         ...created,
         name: created.name,
@@ -297,7 +314,7 @@ export function VentureLabProvider({ children }: { children: React.ReactNode }) 
         const activeVentureId = s.activeVentureId === id ? ventures.find((v) => !v.archived)?.id ?? null : s.activeVentureId;
         return { ...s, ventures, activeVentureId };
       });
-    },
+    },                                                                                                                                                                                                                                                                                                                
 
     syncVenture: async (id) => {
       try {

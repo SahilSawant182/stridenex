@@ -14,6 +14,8 @@ export interface Venture {
   id: string;
   name: string;
   sector: string;
+  /** Solution type (Venture Archetype id); null until the student picks one. */
+  archetype?: string | null;
   stage: VentureStage;
   /** Tagline shown on venture cards. */
   description: string;
