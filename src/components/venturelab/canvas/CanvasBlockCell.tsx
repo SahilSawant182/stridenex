@@ -105,8 +105,15 @@ function Note({ block, note, readOnly, actions }: { block: BmcBlockId; note: Can
     }
   };
 
-  const toggle = () =>
-    actions?.onUpdate(block, note, { is_assumption: assumption ? 0 : 1 }).catch((err) => showToast(`Couldn’t update the note: ${errMsg(err)}`, "error"));
+  const toggle = async () => {
+    if (!actions) return;
+    try {
+      await actions.onUpdate(block, note, { is_assumption: assumption ? 0 : 1 });
+      if (assumption) showToast(`Note validated: ${note.item_text}`, "success");
+    } catch (err) {
+      showToast(`Couldn’t update the note: ${errMsg(err)}`, "error");
+    }
+  };
 
   const remove = () => actions?.onDelete(block, note).catch((err) => showToast(`Couldn’t delete the note: ${errMsg(err)}`, "error"));
 
