@@ -2,7 +2,7 @@
 
 import { useRef, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
-import { Check, Flag, Loader2, Lock, Pencil, Plus, Trash2, X } from "lucide-react";
+import { Check, Eye, Flag, Loader2, Lock, Pencil, Plus, Trash2, X } from "lucide-react";
 import {
   TASK_PRIORITIES,
   TASK_STATUSES,
@@ -18,9 +18,12 @@ import { Modal, VLButton, inputClass } from "../shared/primitives";
 import { PRIORITY_TONE, STATUS_TONE } from "./TaskKanbanBoard";
 import { errMsg } from "./useExecution";
 import { dueInfo } from "./dates";
+import { AssigneeChip, type AssigneeOption } from "./assignee";
 
 export interface TaskDetailActions {
   onUpdate: (patch: TaskPatch) => Promise<void>;
+  /** Assign to a student id, or null to unassign. */
+  onAssign: (student: string | null) => Promise<void>;
   onAddItem: (text: string) => Promise<void>;
   onUpdateItem: (row: VentureTaskChecklist, patch: { checklist_item?: string; is_completed?: 0 | 1 }) => Promise<void>;
   onDeleteItem: (row: VentureTaskChecklist) => Promise<void>;
@@ -29,7 +32,17 @@ export interface TaskDetailActions {
 
 const label = "text-[11px] font-bold uppercase tracking-wide text-slate-500";
 
-function ChecklistRow({ row, onUpdate, onDelete }: { row: VentureTaskChecklist; onUpdate: TaskDetailActions["onUpdateItem"]; onDelete: TaskDetailActions["onDeleteItem"] }) {
+function ChecklistRow({
+  row,
+  onUpdate,
+  onDelete,
+  readOnly,
+}: {
+  row: VentureTaskChecklist;
+  onUpdate: TaskDetailActions["onUpdateItem"];
+  onDelete: TaskDetailActions["onDeleteItem"];
+  readOnly?: boolean;
+}) {
   const { showToast } = useToast();
   const [editing, setEditing] = useState(false);
   const [text, setText] = useState(row.checklist_item);
@@ -60,11 +73,14 @@ function ChecklistRow({ row, onUpdate, onDelete }: { row: VentureTaskChecklist; 
       <input
         type="checkbox"
         checked={done}
+        disabled={readOnly}
         onChange={() => onUpdate(row, { is_completed: done ? 0 : 1 }).catch((e) => showToast(`Couldn’t update the subtask: ${errMsg(e)}`, "error"))}
         aria-label={`${done ? "Mark not done" : "Mark done"}: ${row.checklist_item}`}
-        className="h-5 w-5 shrink-0 cursor-pointer rounded-md accent-emerald-600"
+        className="h-5 w-5 shrink-0 cursor-pointer rounded-md accent-emerald-600 disabled:cursor-default"
       />
-      {editing ? (
+      {readOnly ? (
+        <span className={cn("min-w-0 flex-1 break-words py-1 text-sm", done ? "text-slate-400 line-through decoration-slate-300" : "text-slate-800")}>{row.checklist_item}</span>
+      ) : editing ? (
         <input
           autoFocus
           aria-label="Rename subtask"
@@ -95,7 +111,7 @@ function ChecklistRow({ row, onUpdate, onDelete }: { row: VentureTaskChecklist; 
           {row.checklist_item}
         </button>
       )}
-      {!editing && (
+      {!editing && !readOnly && (
         <span className="flex shrink-0 sm:opacity-0 sm:transition-opacity sm:focus-within:opacity-100 sm:group-hover/row:opacity-100">
           <button type="button" onClick={startEdit} aria-label={`Rename ${row.checklist_item}`} className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:bg-white hover:text-[#0f0fbd]">
             <Pencil className="h-3.5 w-3.5" aria-hidden />
@@ -120,11 +136,17 @@ export default function TaskDetailModal({
   milestone,
   onClose,
   actions,
+  assignees = [],
+  readOnly = false,
 }: {
   task: VentureTask;
   milestone?: VentureMilestone;
   onClose: () => void;
   actions: TaskDetailActions;
+  /** Who the task can be assigned to (Owner + accepted Editors). */
+  assignees?: AssigneeOption[];
+  /** Viewers see everything but can't change it. */
+  readOnly?: boolean;
 }) {
   const { showToast } = useToast();
   const [title, setTitle] = useState(task.title);
@@ -141,6 +163,9 @@ export default function TaskDetailModal({
   const pct = total ? Math.round((done / total) * 100) : 0;
   const due = dueInfo(task.due_date, task.status === "Done");
   const descDirty = desc.trim() !== (task.description ?? "").trim();
+
+  const assign = (student: string) =>
+    actions.onAssign(student || null).catch((e) => showToast(`Couldn’t change the assignee: ${errMsg(e)}`, "error"));
 
   const update = (patch: TaskPatch, what: string) => actions.onUpdate(patch).catch((e) => showToast(`Couldn’t update the ${what}: ${errMsg(e)}`, "error"));
 
@@ -239,6 +264,7 @@ export default function TaskDetailModal({
                 ref={titleRef}
                 rows={2}
                 value={title}
+                readOnly={readOnly}
                 maxLength={140}
                 onChange={(e) => setTitle(e.target.value.replace(/\n/g, " "))}
                 onBlur={saveTitle}
@@ -252,7 +278,10 @@ export default function TaskDetailModal({
                     setTitle(task.title);
                   }
                 }}
-                className="-mx-2 block w-[calc(100%+16px)] resize-none rounded-xl border border-transparent px-2 py-1 text-xl font-extrabold leading-snug tracking-tight text-slate-900 transition hover:border-slate-200 focus:border-[#0f0fbd] focus:outline-none focus:ring-4 focus:ring-[#0f0fbd]/10 sm:text-2xl"
+                className={cn(
+                  "-mx-2 block w-[calc(100%+16px)] resize-none rounded-xl border border-transparent px-2 py-1 text-xl font-extrabold leading-snug tracking-tight text-slate-900 transition focus:outline-none sm:text-2xl",
+                  !readOnly && "hover:border-slate-200 focus:border-[#0f0fbd] focus:ring-4 focus:ring-[#0f0fbd]/10",
+                )}
               />
               {milestone && (
                 <p className="mt-1 inline-flex items-center gap-1.5 text-xs font-semibold text-slate-500">
@@ -267,7 +296,7 @@ export default function TaskDetailModal({
                 <label htmlFor="vl-td-status" className={label}>
                   Status
                 </label>
-                <select id="vl-td-status" value={task.status} onChange={(e) => void update({ status: e.target.value as TaskStatus }, "status")} className={cn(inputClass, "mt-1.5")}>
+                <select id="vl-td-status" value={task.status} disabled={readOnly} onChange={(e) => void update({ status: e.target.value as TaskStatus }, "status")} className={cn(inputClass, "mt-1.5")}>
                   {TASK_STATUSES.map((s) => (
                     <option key={s}>{s}</option>
                   ))}
@@ -278,8 +307,8 @@ export default function TaskDetailModal({
                   Due date
                 </label>
                 <div className="mt-1.5 flex gap-1.5">
-                  <input id="vl-td-due" type="date" value={task.due_date?.slice(0, 10) ?? ""} onChange={(e) => void update({ due_date: e.target.value || null }, "due date")} className={inputClass} />
-                  {task.due_date && (
+                  <input id="vl-td-due" type="date" value={task.due_date?.slice(0, 10) ?? ""} disabled={readOnly} onChange={(e) => void update({ due_date: e.target.value || null }, "due date")} className={inputClass} />
+                  {task.due_date && !readOnly && (
                     <button type="button" onClick={() => void update({ due_date: null }, "due date")} aria-label="Clear due date" className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-slate-200 text-slate-400 hover:text-slate-700">
                       <X className="h-4 w-4" aria-hidden />
                     </button>
@@ -287,7 +316,27 @@ export default function TaskDetailModal({
                 </div>
                 {task.due_date && <p className={cn("mt-1 text-[11px] font-semibold", due.tone)}>{due.overdue ? "Overdue" : due.label}</p>}
               </div>
-              <fieldset className="sm:col-span-2">
+              <div className="sm:col-span-2">
+                <label htmlFor="vl-td-assignee" className={label}>
+                  Assigned to
+                </label>
+                {readOnly ? (
+                  <p className="mt-1.5 flex min-h-11 items-center text-sm text-slate-700">
+                    {task.assigned_to ? <AssigneeChip task={task} className="text-sm" /> : <span className="text-slate-400">Unassigned</span>}
+                  </p>
+                ) : (
+                  <select id="vl-td-assignee" value={task.assigned_to ?? ""} onChange={(e) => void assign(e.target.value)} className={cn(inputClass, "mt-1.5")}>
+                    <option value="">Unassigned</option>
+                    {assignees.map((o) => (
+                      <option key={o.student} value={o.student} disabled={!o.assignable}>
+                        {o.label}
+                        {o.assignable ? "" : " — can no longer be assigned"}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </div>
+              <fieldset className="sm:col-span-2" disabled={readOnly}>
                 <legend className={label}>Priority</legend>
                 <div className="mt-1.5 grid grid-cols-4 gap-1.5">
                   {TASK_PRIORITIES.map((p) => (
@@ -298,7 +347,8 @@ export default function TaskDetailModal({
                       onClick={() => task.priority !== p && void update({ priority: p }, "priority")}
                       className={cn(
                         "min-h-10 rounded-xl text-xs font-bold ring-1 ring-inset transition active:scale-95",
-                        task.priority === p ? cn(PRIORITY_TONE[p], "ring-2 shadow-sm") : "bg-white text-slate-500 ring-slate-200 hover:bg-slate-50",
+                        task.priority === p ? cn(PRIORITY_TONE[p], "ring-2 shadow-sm") : "bg-white text-slate-500 ring-slate-200 enabled:hover:bg-slate-50",
+                        "disabled:cursor-default disabled:active:scale-100",
                       )}
                     >
                       {p}
@@ -318,8 +368,9 @@ export default function TaskDetailModal({
                 rows={4}
                 maxLength={2000}
                 value={desc}
+                readOnly={readOnly}
                 onChange={(e) => setDesc(e.target.value)}
-                placeholder="Add details, links or what “done” looks like…"
+                placeholder={readOnly ? "No description" : "Add details, links or what “done” looks like…"}
                 className={cn(inputClass, "mt-1.5 min-h-[100px] py-2")}
               />
               {descDirty && (
@@ -350,25 +401,31 @@ export default function TaskDetailModal({
               {total > 0 && (
                 <ul className="mt-2 space-y-0.5">
                   {task.checklist.map((row) => (
-                    <ChecklistRow key={row.name} row={row} onUpdate={actions.onUpdateItem} onDelete={actions.onDeleteItem} />
+                    <ChecklistRow key={row.name} row={row} onUpdate={actions.onUpdateItem} onDelete={actions.onDeleteItem} readOnly={readOnly} />
                   ))}
                 </ul>
               )}
-              <form onSubmit={addItem} className="mt-2 flex gap-2">
-                <label htmlFor="vl-td-new" className="sr-only">
-                  New subtask
-                </label>
-                <input id="vl-td-new" value={newItem} maxLength={200} onChange={(e) => setNewItem(e.target.value)} placeholder="Add a subtask and press Enter…" className={inputClass} />
-                <VLButton type="submit" variant="outline" disabled={!newItem.trim() || adding} className="shrink-0">
-                  {adding ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <Plus className="h-4 w-4" aria-hidden />} Add
-                </VLButton>
-              </form>
+              {!readOnly && (
+                <form onSubmit={addItem} className="mt-2 flex gap-2">
+                  <label htmlFor="vl-td-new" className="sr-only">
+                    New subtask
+                  </label>
+                  <input id="vl-td-new" value={newItem} maxLength={200} onChange={(e) => setNewItem(e.target.value)} placeholder="Add a subtask and press Enter…" className={inputClass} />
+                  <VLButton type="submit" variant="outline" disabled={!newItem.trim() || adding} className="shrink-0">
+                    {adding ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <Plus className="h-4 w-4" aria-hidden />} Add
+                  </VLButton>
+                </form>
+              )}
             </section>
           </div>
 
           {/* Footer */}
           <div className="flex items-center justify-between gap-3 border-t border-slate-100 px-4 py-3 sm:px-6">
-            {task.is_custom ? (
+            {readOnly ? (
+              <p className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-500">
+                <Eye className="h-3.5 w-3.5" aria-hidden /> View only
+              </p>
+            ) : task.is_custom ? (
               <VLButton variant="outline" onClick={() => setConfirmDelete(true)} className="border-red-200 text-red-700 hover:border-red-300 hover:bg-red-50">
                 <Trash2 className="h-4 w-4" aria-hidden /> Delete Task
               </VLButton>

@@ -19,6 +19,10 @@ export interface ApiVenture {
   active_template?: string | null;
   creation?: string | null;
   modified?: string | null;
+  /** The signed-in student's access: "Owner" | "Editor" | "Viewer". */
+  my_permission?: string | null;
+  /** 1 when the venture is owned by someone else and shared with this student. */
+  is_shared?: number | boolean | null;
 }
 
 export interface CreateVenturePayload {
@@ -51,7 +55,7 @@ function unwrap<T>(res: unknown): T {
 const PAGE = 100;
 
 export const ventureService = {
-  /** Every venture the student owns (pages through the list). */
+  /** Every venture the student owns or has joined as a collaborator (pages through the list). */
   async list(): Promise<ApiVenture[]> {
     const all: ApiVenture[] = [];
     let start = 0;

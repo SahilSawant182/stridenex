@@ -11,6 +11,7 @@ import {
   type VentureMilestone,
   type VentureTask,
 } from "@/services/execution.services";
+import { teamService, type AssignableMember } from "@/services/team.services";
 
 export const errMsg = (e: unknown) => (e instanceof Error && e.message ? e.message : "Something went wrong. Please try again.");
 
@@ -134,10 +135,35 @@ export function useExecution(ventureId: string) {
     // New tasks go to the bottom of their column.
     const order = state.tasks.filter((t) => t.status === status).reduce((max, t) => Math.max(max, t.order_in_column + 1), 0);
     const t = await executionService.createTask({ ...payload, venture: ventureId, status, order_in_column: order });
+    // Older responses may leave out the assignee's display name.
+    if (t.assigned_to && !t.assigned_to_name) t.assigned_to_name = assignable.find((m) => m.student === t.assigned_to)?.student_name ?? null;
     if (t.name) setState((p) => ({ ...p, tasks: [...p.tasks, t] }));
     else await reload();
     return t;
   };
+
+  /*
+   * People a task can be assigned to: the Owner + accepted Editors (the backend leaves
+   * Viewers out). Loaded beside the roadmap; if it fails the hub still works, only the
+   * assignee pickers are empty.
+   */
+  const [assignable, setAssignable] = useState<AssignableMember[]>([]);
+  useEffect(() => {
+    let live = true;
+    teamService
+      .getTeamMembers(ventureId)
+      .then((t) => {
+        if (!live) return;
+        const list = [...t.assignable_members];
+        // Make sure the owner is offered even if the backend lists them only under `owner`.
+        if (t.owner && !list.some((m) => m.student === t.owner!.student)) list.unshift(t.owner);
+        setAssignable(list);
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [ventureId]);
 
   /** Optimistic field update; rolls back and rethrows if the server refuses. */
   const updateTask = async (task: VentureTask, patch: TaskPatch) => {
@@ -149,6 +175,20 @@ export function useExecution(ventureId: string) {
       if (saved) setTask(task.name, (t) => ({ ...saved, checklist: t.checklist }));
     } catch (e) {
       setTask(task.name, (t) => ({ ...t, ...Object.fromEntries(Object.keys(patch).map((k) => [k, before[k as keyof VentureTask]])) }));
+      throw e;
+    }
+  };
+
+  /** Assign (student id) or unassign (null) a task; optimistic, rolls back on failure. */
+  const assignTask = async (task: VentureTask, student: string | null) => {
+    const before = current(task.name) ?? task;
+    const name = student ? (assignable.find((m) => m.student === student)?.student_name ?? student) : null;
+    setTask(task.name, (t) => ({ ...t, assigned_to: student, assigned_to_name: name }));
+    try {
+      const saved = await inOrder(task.name, () => executionService.updateTask(task.name, { assigned_to: student }));
+      if (saved) setTask(task.name, (t) => ({ ...saved, assigned_to_name: saved.assigned_to_name ?? name, checklist: t.checklist }));
+    } catch (e) {
+      setTask(task.name, (t) => ({ ...t, assigned_to: before.assigned_to, assigned_to_name: before.assigned_to_name }));
       throw e;
     }
   };
@@ -217,6 +257,7 @@ export function useExecution(ventureId: string) {
 
   return {
     ...state,
+    assignable,
     stats,
     retry,
     applyTemplate,
@@ -225,6 +266,7 @@ export function useExecution(ventureId: string) {
     deleteMilestone,
     createTask,
     updateTask,
+    assignTask,
     moveTask,
     deleteTask,
     addChecklistItem,

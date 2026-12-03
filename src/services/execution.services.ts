@@ -1,4 +1,5 @@
 import { apiService } from "./api.services";
+import { request } from "./frappe";
 
 /*
  * Execution Hub — solution types (archetypes), the auto-selected roadmap,
@@ -7,7 +8,7 @@ import { apiService } from "./api.services";
  * Behaviour checked against the live backend:
  *  - Errors come back as HTTP 200 with message.status = "error"; the useful reason
  *    ("A roadmap template has already been applied…")
- *    is inside `_server_messages`, so unwrap() reads it from there.
+ *    is inside `_server_messages`; request() (./frappe) reads it from there.
  *  - update_milestone / delete_milestone only accept POST (PUT returns 403).
  *  - create_milestone used to fail with a max(sequence) SQL error unless `sequence`
  *    was sent; that is fixed, but we still send the next number explicitly.
@@ -81,7 +82,10 @@ export interface VentureTask {
   title: string;
   status: TaskStatus;
   priority: TaskPriority;
+  /** Student id of the assignee (Owner or an accepted Editor), or null. */
   assigned_to: string | null;
+  /** Display name of the assignee, or null. */
+  assigned_to_name: string | null;
   due_date: string | null;
   description: string | null;
   order_in_column: number;
@@ -104,43 +108,6 @@ export interface NewTaskPayload {
 }
 
 export type TaskPatch = Partial<Pick<VentureTask, "title" | "status" | "priority" | "assigned_to" | "due_date" | "description" | "order_in_column">>;
-
-type Envelope<T> = { message?: { status?: string; message?: string; data?: T }; _server_messages?: string };
-
-/** Pull the human message out of Frappe's `_server_messages` (a JSON list of JSON strings). */
-function serverMessage(raw?: string): string | null {
-  if (!raw) return null;
-  try {
-    const list = JSON.parse(raw) as string[];
-    for (const item of list) {
-      const msg = (JSON.parse(item) as { message?: string }).message;
-      if (msg) return msg.replace(/<[^>]+>/g, "");
-    }
-  } catch {
-    /* not the usual shape */
-  }
-  return null;
-}
-
-function unwrap<T>(res: unknown): T {
-  const env = res as Envelope<T> | null;
-  const m = env?.message;
-  if (!m || (m.status && m.status !== "success")) {
-    throw new Error(serverMessage(env?._server_messages) || m?.message || "Something went wrong. Please try again.");
-  }
-  return m.data as T;
-}
-
-/** Same for a request that failed with an HTTP error (axios-style error with a response body). */
-async function request<T>(p: Promise<unknown>): Promise<T> {
-  try {
-    return unwrap<T>(await p);
-  } catch (e) {
-    const body = (e as { response?: { data?: Envelope<T> } })?.response?.data;
-    if (body) throw new Error(serverMessage(body._server_messages) || body.message?.message || (e as Error).message);
-    throw e;
-  }
-}
 
 const num = (v: unknown, d = 0) => (typeof v === "number" && Number.isFinite(v) ? v : Number(v) || d);
 
@@ -170,7 +137,8 @@ const toTask = (t: Partial<VentureTask>): VentureTask => ({
   title: t.title ?? "Untitled task",
   status: (TASK_STATUSES as readonly string[]).includes(t.status as string) ? (t.status as TaskStatus) : "Backlog",
   priority: (TASK_PRIORITIES as readonly string[]).includes(t.priority as string) ? (t.priority as TaskPriority) : "Medium",
-  assigned_to: t.assigned_to ?? null,
+  assigned_to: t.assigned_to || null,
+  assigned_to_name: t.assigned_to_name || null,
   due_date: t.due_date ?? null,
   description: t.description ?? null,
   order_in_column: num(t.order_in_column),

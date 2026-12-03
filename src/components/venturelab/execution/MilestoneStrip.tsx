@@ -31,6 +31,7 @@ function MilestoneCard({
   onStatus,
   onEdit,
   onDelete,
+  readOnly,
 }: {
   m: VentureMilestone;
   taskCount: number;
@@ -39,6 +40,7 @@ function MilestoneCard({
   onStatus: (s: MilestoneStatus) => void;
   onEdit: () => void;
   onDelete: () => void;
+  readOnly?: boolean;
 }) {
   const s = MILESTONE_STATUS_META[m.status];
   const due = dueInfo(m.target_date, m.status === "Completed");
@@ -67,36 +69,38 @@ function MilestoneCard({
             <span className="block text-[11px] font-bold uppercase tracking-wide text-slate-400">Milestone {m.sequence}</span>
             <span className="mt-0.5 line-clamp-2 block text-sm font-extrabold leading-snug text-slate-900">{m.title}</span>
           </button>
-          <Dropdown>
-            <DropdownTrigger asChild>
-              <button
-                type="button"
-                aria-label={`Actions for ${m.title}`}
-                className="relative z-10 -mr-1 -mt-1 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-slate-500 transition hover:bg-slate-100 hover:text-slate-900"
-              >
-                <MoreHorizontal className="h-5 w-5" aria-hidden />
-              </button>
-            </DropdownTrigger>
-            <DropdownContent align="end" className="w-56">
-              <DropdownLabel>Set status</DropdownLabel>
-              {MILESTONE_STATUSES.map((st) => {
-                const I = MILESTONE_STATUS_META[st].icon;
-                return (
-                  <DropdownItem key={st} onSelect={() => st !== m.status && onStatus(st)}>
-                    <I className="h-4 w-4" aria-hidden /> {st}
-                    {st === m.status && <span className="ml-auto text-[11px] font-semibold text-slate-400">Current</span>}
-                  </DropdownItem>
-                );
-              })}
-              <DropdownSeparator />
-              <DropdownItem onSelect={onEdit}>
-                <Pencil className="h-4 w-4" aria-hidden /> Edit milestone
-              </DropdownItem>
-              <DropdownItem tone="danger" onSelect={onDelete}>
-                <Trash2 className="h-4 w-4" aria-hidden /> Delete milestone
-              </DropdownItem>
-            </DropdownContent>
-          </Dropdown>
+          {!readOnly && (
+            <Dropdown>
+              <DropdownTrigger asChild>
+                <button
+                  type="button"
+                  aria-label={`Actions for ${m.title}`}
+                  className="relative z-10 -mr-1 -mt-1 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-slate-500 transition hover:bg-slate-100 hover:text-slate-900"
+                >
+                  <MoreHorizontal className="h-5 w-5" aria-hidden />
+                </button>
+              </DropdownTrigger>
+              <DropdownContent align="end" className="w-56">
+                <DropdownLabel>Set status</DropdownLabel>
+                {MILESTONE_STATUSES.map((st) => {
+                  const I = MILESTONE_STATUS_META[st].icon;
+                  return (
+                    <DropdownItem key={st} onSelect={() => st !== m.status && onStatus(st)}>
+                      <I className="h-4 w-4" aria-hidden /> {st}
+                      {st === m.status && <span className="ml-auto text-[11px] font-semibold text-slate-400">Current</span>}
+                    </DropdownItem>
+                  );
+                })}
+                <DropdownSeparator />
+                <DropdownItem onSelect={onEdit}>
+                  <Pencil className="h-4 w-4" aria-hidden /> Edit milestone
+                </DropdownItem>
+                <DropdownItem tone="danger" onSelect={onDelete}>
+                  <Trash2 className="h-4 w-4" aria-hidden /> Delete milestone
+                </DropdownItem>
+              </DropdownContent>
+            </Dropdown>
+          )}
         </div>
 
         <div className="mt-3 flex flex-wrap items-center gap-1.5">
@@ -120,7 +124,7 @@ function MilestoneCard({
           </div>
         </div>
 
-        {next && (
+        {next && !readOnly && (
           <button
             type="button"
             onClick={() => onStatus(next)}
@@ -147,6 +151,7 @@ export default function MilestoneStrip({
   onStatus,
   onEdit,
   onDelete,
+  readOnly = false,
 }: {
   milestones: VentureMilestone[];
   taskCounts: Record<string, number>;
@@ -156,6 +161,8 @@ export default function MilestoneStrip({
   onStatus: (m: VentureMilestone, s: MilestoneStatus) => void;
   onEdit: (m: VentureMilestone) => void;
   onDelete: (m: VentureMilestone) => void;
+  /** Viewers: no status menu, edit, delete or quick status button. */
+  readOnly?: boolean;
 }) {
   return (
     <ol aria-label="Milestones" className="vl-scrollbar-none -mx-4 flex snap-x snap-mandatory gap-3 overflow-x-auto px-4 pb-2 sm:mx-0 sm:px-0">
@@ -190,6 +197,7 @@ export default function MilestoneStrip({
           onStatus={(s) => onStatus(m, s)}
           onEdit={() => onEdit(m)}
           onDelete={() => onDelete(m)}
+          readOnly={readOnly}
         />
       ))}
       {milestones.length === 0 && (

@@ -80,9 +80,9 @@ export const IconButton = React.forwardRef<
 /* Display                                                             */
 /* ------------------------------------------------------------------ */
 
-export function Badge({ className, children }: { className?: string; children: React.ReactNode }) {
+export function Badge({ className, children, ...rest }: React.HTMLAttributes<HTMLSpanElement> & { children: React.ReactNode }) {
   return (
-    <span className={cn("inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold ring-1 ring-inset", className)}>
+    <span {...rest} className={cn("inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold ring-1 ring-inset", className)}>
       {children}
     </span>
   );
@@ -97,23 +97,6 @@ export function Avatar({ name, size = "md", className }: { name: string; size?: 
     >
       {initials(name)}
     </span>
-  );
-}
-
-export function AvatarStack({ names, max = 4 }: { names: string[]; max?: number }) {
-  const shown = names.slice(0, max);
-  const extra = names.length - shown.length;
-  return (
-    <div className="flex -space-x-2" aria-label={`Team: ${names.join(", ")}`}>
-      {shown.map((n) => (
-        <Avatar key={n} name={n} size="sm" className="ring-2 ring-white" />
-      ))}
-      {extra > 0 && (
-        <span className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-slate-200 text-[10px] font-bold text-slate-700 ring-2 ring-white">
-          +{extra}
-        </span>
-      )}
-    </div>
   );
 }
 

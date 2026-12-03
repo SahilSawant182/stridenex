@@ -20,7 +20,6 @@ import {
 import type {
   BmcBlockId,
   BmcBlockMeta,
-  MemberCategory,
   RoadmapTemplateId,
   RoadmapTemplateMeta,
   TaskPriority,
@@ -305,15 +304,6 @@ export const PRIORITY_BADGE: Record<TaskPriority, string> = {
   Urgent: "bg-red-50 text-red-700 ring-red-200",
 };
 
-export const CATEGORY_BADGE: Record<MemberCategory, string> = {
-  Founder: "bg-[#0f0fbd] text-white ring-[#0f0fbd]",
-  "Co-founder": "bg-indigo-50 text-indigo-800 ring-indigo-200",
-  "Finance Lead": "bg-sky-50 text-sky-800 ring-sky-200",
-  "Product & Tech": "bg-blue-50 text-[#0f0fbd] ring-blue-200",
-  "Marketing & Outreach": "bg-orange-50 text-orange-800 ring-orange-200",
-  "Research Lead": "bg-violet-50 text-violet-800 ring-violet-200",
-  "Advisor / Mentor": "bg-emerald-50 text-emerald-800 ring-emerald-200",
-};
 
 /** Gantt bar fills per status. */
 export const STATUS_FILL: Record<TaskStatus, string> = {
@@ -322,16 +312,6 @@ export const STATUS_FILL: Record<TaskStatus, string> = {
   Completed: "#10b981",
 };
 
-/** One-line description shown in the invite dialog (from the prototype). */
-export const CATEGORY_HINT: Record<MemberCategory, string> = {
-  Founder: "Owns the venture and manages access.",
-  "Co-founder": "Shares ownership and full day-to-day work.",
-  "Research Lead": "Owns customer and market research.",
-  "Product & Tech": "Builds the MVP and manages execution tasks.",
-  "Finance Lead": "Owns budgets, pricing and projections.",
-  "Marketing & Outreach": "Runs outreach, interviews and campaigns.",
-  "Advisor / Mentor": "Gives guidance and feedback — read only by default.",
-};
 
 /** sessionStorage flag: Discovery's "Build canvas" asks the canvas page to play the reveal. */
 export const REVEAL_FLAG_KEY = "stridenex:venturelab:play-reveal";

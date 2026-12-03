@@ -163,7 +163,7 @@ export function ventureProgress(v: Venture): number {
   const discovery = discoveryDone(v) ? 100 : 0;
   const canvas = canvasCompleteness(v.canvas.blocks);
   const roadmap = roadmapCompletion(activeRoadmap(v));
-  const team = v.team.filter((m) => m.status === "Active").length >= 2 ? 100 : 0;
+  const team = (v.collaborators ?? 0) >= 1 ? 100 : 0;
   return Math.round(discovery * 0.1 + canvas * 0.4 + roadmap * 0.4 + team * 0.1);
 }
 
@@ -174,8 +174,7 @@ export function journeySteps(v: Venture | null): JourneyStep[] {
         discoveryDone(v),
         canvasCompleteness(v.canvas.blocks) === 100,
         roadmapCompletion(activeRoadmap(v)) === 100,
-        v.team.filter((m) => m.status === "Active" && m.canWrite).length >= 2 &&
-          v.team.every((m) => m.status === "Active"),
+        (v.collaborators ?? 0) >= 1,
       ]
     : [false, false, false, false];
 

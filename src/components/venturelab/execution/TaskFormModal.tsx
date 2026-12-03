@@ -12,6 +12,7 @@ import {
 } from "@/services/execution.services";
 import { cn } from "@/lib/utils";
 import { FieldLabel, Modal, VLButton, inputClass } from "../shared/primitives";
+import type { AssignableMember } from "@/services/team.services";
 import { PRIORITY_TONE } from "./TaskKanbanBoard";
 
 export type TaskFormValues = Omit<NewTaskPayload, "venture">;
@@ -22,11 +23,14 @@ export default function TaskFormModal({
   milestones,
   defaultMilestone,
   defaultStatus,
+  assignable = [],
   onClose,
   onSubmit,
 }: {
   open: boolean;
   milestones: VentureMilestone[];
+  /** Owner + accepted Editors — who the task can be assigned to. */
+  assignable?: AssignableMember[];
   defaultMilestone?: string | null;
   defaultStatus?: TaskStatus;
   onClose: () => void;
@@ -37,6 +41,7 @@ export default function TaskFormModal({
   const [status, setStatus] = useState<TaskStatus>(defaultStatus ?? "To Do");
   const [priority, setPriority] = useState<TaskPriority>("Medium");
   const [due, setDue] = useState("");
+  const [assignee, setAssignee] = useState("");
   const [description, setDescription] = useState("");
   const [items, setItems] = useState<string[]>([]);
   const [draft, setDraft] = useState("");
@@ -64,6 +69,7 @@ export default function TaskFormModal({
         status,
         priority,
         due_date: due || null,
+        assigned_to: assignee || null,
         description: description.trim() || null,
         checklist: pending.length ? pending.map((checklist_item) => ({ checklist_item, is_completed: 0 })) : undefined,
       });
@@ -105,6 +111,20 @@ export default function TaskFormModal({
               </option>
             ))}
           </select>
+        </div>
+
+        <div>
+          <FieldLabel htmlFor="vl-task-assignee">Assign to</FieldLabel>
+          <select id="vl-task-assignee" value={assignee} onChange={(e) => setAssignee(e.target.value)} className={inputClass}>
+            <option value="">Unassigned</option>
+            {assignable.map((m) => (
+              <option key={m.student} value={m.student}>
+                {m.student_name}
+                {m.role_title ? ` (${m.role_title})` : ""}
+              </option>
+            ))}
+          </select>
+          <p className="mt-1 text-xs text-slate-500">Only the owner and editors can be assigned tasks.</p>
         </div>
 
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">

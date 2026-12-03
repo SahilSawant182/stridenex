@@ -6,6 +6,7 @@ import * as Dialog from "@radix-ui/react-dialog";
 import { ChevronsLeft, ChevronsRight, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { VENTURE_NAV } from "@/lib/venturelab/constants";
+import { useAuth } from "@/context/AuthContext";
 import { useVentureLab } from "../VentureLabProvider";
 import { Avatar, IconButton, Tip } from "../shared/primitives";
 
@@ -34,8 +35,10 @@ function Brand({ collapsed }: { collapsed: boolean }) {
 
 function SidebarBody({ collapsed, onNavigate }: { collapsed: boolean; onNavigate?: () => void }) {
   const pathname = usePathname();
-  const { activeVenture } = useVentureLab();
-  const owner = activeVenture?.team.find((m) => m.isOwner);
+  const { activeVenture, myPermission, invitations } = useVentureLab();
+  const { fullName, currentUser } = useAuth();
+  const me = fullName || currentUser?.split("@")[0] || "";
+  const role = !activeVenture ? "Student" : myPermission === "Owner" ? "Founder" : myPermission === "Editor" ? "Editor" : "Viewer";
 
   return (
     <>
@@ -44,13 +47,16 @@ function SidebarBody({ collapsed, onNavigate }: { collapsed: boolean; onNavigate
         {VENTURE_NAV.map((item) => {
           const active = pathname === item.href || pathname?.startsWith(`${item.href}/`);
           const Icon = item.icon;
+          // Invitations are answered on Team & Collaboration.
+          const badge = item.key === "team" ? invitations.length : 0;
+          const label = badge ? `${item.label} (${badge} pending invitation${badge === 1 ? "" : "s"})` : item.label;
           return (
-            <Tip key={item.key} content={item.label} disabled={!collapsed}>
+            <Tip key={item.key} content={label} disabled={!collapsed}>
               <Link
                 href={item.href}
                 onClick={onNavigate}
                 aria-current={active ? "page" : undefined}
-                aria-label={collapsed ? item.label : undefined}
+                aria-label={collapsed || badge ? label : undefined}
                 className={cn(
                   "relative flex min-h-11 items-center gap-3 rounded-lg text-sm font-medium transition-colors",
                   collapsed ? "justify-center" : "px-3",
@@ -60,22 +66,37 @@ function SidebarBody({ collapsed, onNavigate }: { collapsed: boolean; onNavigate
                 {active && <span className="absolute left-0 top-2 bottom-2 w-1 rounded-r bg-[#ff6b00]" aria-hidden />}
                 <Icon className="h-[18px] w-[18px] shrink-0" aria-hidden />
                 {!collapsed && <span className="truncate">{item.label}</span>}
+                {badge > 0 && (
+                  <span
+                    aria-hidden
+                    data-nav-badge={item.key}
+                    className={cn(
+                      "flex h-5 min-w-5 items-center justify-center rounded-full bg-[#ff6b00] px-1.5 text-[11px] font-bold tabular-nums text-white",
+                      collapsed ? "absolute right-1 top-1 h-4 min-w-4 px-1 text-[10px]" : "ml-auto",
+                    )}
+                  >
+                    {badge}
+                  </span>
+                )}
               </Link>
             </Tip>
           );
         })}
       </nav>
 
-      {/* Founder profile */}
-      {owner && (
+      {/* Signed-in student and their access to the active venture */}
+      {me && (
         <div className={cn("border-t border-slate-100 p-3", collapsed && "flex justify-center")}>
-          <Tip content={`${owner.name} · Founder`} disabled={!collapsed}>
+          <Tip content={`${me} · ${role}`} disabled={!collapsed}>
             <div className={cn("flex items-center gap-3 rounded-xl", !collapsed && "bg-slate-50 p-2.5")}>
-              <Avatar name={owner.name} />
+              <Avatar name={me} />
               {!collapsed && (
                 <div className="min-w-0">
-                  <p className="truncate text-sm font-semibold text-slate-900">{owner.name}</p>
-                  <p className="truncate text-xs text-slate-600">Founder · {activeVenture?.name}</p>
+                  <p className="truncate text-sm font-semibold text-slate-900">{me}</p>
+                  <p className="truncate text-xs text-slate-600">
+                    {role}
+                    {activeVenture ? ` · ${activeVenture.name}` : ""}
+                  </p>
                 </div>
               )}
             </div>

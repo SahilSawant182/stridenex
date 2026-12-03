@@ -1,5 +1,6 @@
 // types/venturelab.ts
 // Type definitions for the StrideNex VentureLab (Entrepreneurship) module — Stage 1 Foundation.
+import type { VenturePermission } from "@/services/team.services";
 
 /* ------------------------------------------------------------------ */
 /* Ventures                                                            */
@@ -28,7 +29,12 @@ export interface Venture {
   updatedAt: string; // ISO
   canvas: BusinessModelCanvas;
   execution: ExecutionPlan;
-  team: TeamMember[];
+  /** The signed-in student's access to this venture (backend `my_permission`). */
+  myPermission: VenturePermission;
+  /** True when someone else owns the venture and shared it with this student. */
+  isShared: boolean;
+  /** Accepted collaborators (owner excluded), once the Team tab has loaded them. */
+  collaborators?: number;
 }
 
 /* ------------------------------------------------------------------ */
@@ -126,35 +132,6 @@ export interface ExecutionPlan {
   /** Monday the roadmap starts on (ISO date). Week 1 begins here. */
   startDate: string;
   roadmaps: Record<RoadmapTemplateId, Milestone[]>;
-}
-
-/* ------------------------------------------------------------------ */
-/* Team & Collaboration                                                */
-/* ------------------------------------------------------------------ */
-
-export const MEMBER_CATEGORIES = [
-  "Founder",
-  "Co-founder",
-  "Research Lead",
-  "Product & Tech",
-  "Finance Lead",
-  "Marketing & Outreach",
-  "Advisor / Mentor",
-] as const;
-export type MemberCategory = (typeof MEMBER_CATEGORIES)[number];
-
-export type MemberStatus = "Active" | "Invited";
-
-export interface TeamMember {
-  id: string;
-  name: string;
-  email: string;
-  title: string;
-  category: MemberCategory;
-  status: MemberStatus;
-  isOwner: boolean;
-  canRead: boolean;
-  canWrite: boolean;
 }
 
 /* ------------------------------------------------------------------ */
