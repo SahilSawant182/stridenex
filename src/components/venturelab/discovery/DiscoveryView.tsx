@@ -15,13 +15,13 @@ import DiscoveryWizard, { reachableStep, summaryStep } from "./DiscoveryWizard";
 import { errMsg, isAnswered, useDiscoveryStory } from "./useDiscoveryStory";
 
 export default function DiscoveryView() {
-  const { activeVenture } = useVentureLab();
+  const { activeVenture, isReadOnly } = useVentureLab();
   if (!activeVenture) return null;
   // Keyed so switching ventures loads that venture's own story.
-  return <DiscoveryBody key={activeVenture.id} ventureId={activeVenture.id} ventureName={activeVenture.name} />;
+  return <DiscoveryBody key={activeVenture.id} ventureId={activeVenture.id} ventureName={activeVenture.name} readOnly={isReadOnly} />;
 }
 
-function DiscoveryBody({ ventureId, ventureName }: { ventureId: string; ventureName: string }) {
+function DiscoveryBody({ ventureId, ventureName, readOnly }: { ventureId: string; ventureName: string; readOnly: boolean }) {
   const router = useRouter();
   const { showToast } = useToast();
   const story = useDiscoveryStory(ventureId);
@@ -96,6 +96,7 @@ function DiscoveryBody({ ventureId, ventureName }: { ventureId: string; ventureN
   };
 
   const generate = async () => {
+    if (readOnly) return;
     setGenerating(true);
     try {
       // Every answer point becomes its own canvas item.
@@ -136,9 +137,17 @@ function DiscoveryBody({ ventureId, ventureName }: { ventureId: string; ventureN
   return (
     <div className="space-y-6">
       {header(
-        <VLButton variant="accent" onClick={() => openAt(started ? reach : 0)}>
-          {started ? "Continue discovery" : "Start guided discovery"} <ArrowRight className="h-4 w-4" aria-hidden />
-        </VLButton>,
+        readOnly ? (
+          started ? (
+            <VLButton variant="outline" onClick={() => openAt(0)}>
+              View story <ArrowRight className="h-4 w-4" aria-hidden />
+            </VLButton>
+          ) : undefined
+        ) : (
+          <VLButton variant="accent" onClick={() => openAt(started ? reach : 0)}>
+            {started ? "Continue discovery" : "Start guided discovery"} <ArrowRight className="h-4 w-4" aria-hidden />
+          </VLButton>
+        ),
       )}
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]">
@@ -212,6 +221,7 @@ function DiscoveryBody({ ventureId, ventureName }: { ventureId: string; ventureN
         onClose={() => setOpen(false)}
         onGenerate={() => void generate()}
         generating={generating}
+        readOnly={readOnly}
       />
     </div>
   );

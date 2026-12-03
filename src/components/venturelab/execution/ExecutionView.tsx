@@ -6,6 +6,7 @@ import {
   ArrowRight,
   Building2,
   CheckCircle2,
+  Eye,
   Columns3,
   Flag,
   List,
@@ -28,13 +29,15 @@ import type {
 import { stageBadge } from "@/lib/venturelab/constants";
 import { cn } from "@/lib/utils";
 import { useToast } from "@/context/ToastContext";
+import { useAuth } from "@/context/AuthContext";
 import { useVentureLab } from "../VentureLabProvider";
 import { Badge, Card, EmptyState, Modal, VLButton } from "../shared/primitives";
 import { errMsg, useExecution } from "./useExecution";
 import ArchetypePicker from "./ArchetypePicker";
 import { useVentureArchetypes } from "../shared/useVentureArchetypes";
 import MilestoneStrip from "./MilestoneStrip";
-import TaskKanbanBoard from "./TaskKanbanBoard";
+import TaskKanbanBoard, { FilterSelect } from "./TaskKanbanBoard";
+import { assigneeOptions } from "./assignee";
 import TaskFormModal, { type TaskFormValues } from "./TaskFormModal";
 import TaskDetailModal from "./TaskDetailModal";
 import { useLocalFlag } from "../shared/useLocalFlag";
@@ -117,14 +120,17 @@ function Metric({
 }
 
 function ExecutionBody() {
-  const { activeVenture, syncVenture } = useVentureLab();
+  const { activeVenture, syncVenture, canEdit } = useVentureLab();
+  const { currentUser } = useAuth();
   const venture = activeVenture!;
   const { showToast } = useToast();
   const x = useExecution(venture.id);
   // Solution types are needed straight away when the venture has no roadmap yet.
   const archetypes = useVentureArchetypes({
-    auto: !x.loading && !x.error && x.milestones.length === 0,
+    auto: canEdit && !x.loading && !x.error && x.milestones.length === 0,
   });
+  /** "" all · "__me" · "__none" unassigned · a student id. */
+  const [assignee, setAssignee] = useState("");
   const [choice, setChoice] = useState<string | null>(null);
 
   const [filter, setFilter] = useState<string | null>(null);
@@ -176,9 +182,23 @@ function ExecutionBody() {
   const selected = filter
     ? (x.milestones.find((m) => m.name === filter) ?? null)
     : null;
-  const shownTasks = selected
-    ? x.tasks.filter((t) => t.milestone === selected.name)
-    : x.tasks;
+  const me = currentUser
+    ? x.assignable.find(
+        (m) =>
+          m.student_email.toLowerCase() === currentUser.toLowerCase() ||
+          m.student === currentUser,
+      )
+    : undefined;
+  const people = assigneeOptions(x.assignable, x.tasks);
+  const assigneeOf = (t: VentureTask) =>
+    assignee === ""
+      ? true
+      : assignee === "__none"
+        ? !t.assigned_to
+        : t.assigned_to === (assignee === "__me" ? me?.student : assignee);
+  const shownTasks = x.tasks.filter(
+    (t) => (!selected || t.milestone === selected.name) && assigneeOf(t),
+  );
   const taskCounts = x.tasks.reduce<Record<string, number>>(
     (acc, t) =>
       t.milestone
@@ -361,46 +381,48 @@ function ExecutionBody() {
               </p>
             )}
           </div>
-          <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:justify-end">
-            {hasRoadmap && (
+          {canEdit && (
+            <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:justify-end">
+              {hasRoadmap && (
+                <VLButton
+                  variant="outline"
+                  className="rounded-xl"
+                  onClick={openPicker}
+                  disabled={stats.templateApplied}
+                  title={
+                    stats.templateApplied
+                      ? "This venture's roadmap has already been generated"
+                      : undefined
+                  }
+                >
+                  {stats.templateApplied ? (
+                    <CheckCircle2
+                      className="h-4 w-4 text-emerald-600"
+                      aria-hidden
+                    />
+                  ) : (
+                    <MapIcon className="h-4 w-4" aria-hidden />
+                  )}
+                  {stats.templateApplied ? "Roadmap generated" : "Generate Roadmap"}
+                </VLButton>
+              )}
               <VLButton
                 variant="outline"
                 className="rounded-xl"
-                onClick={openPicker}
-                disabled={stats.templateApplied}
-                title={
-                  stats.templateApplied
-                    ? "This venture's roadmap has already been generated"
-                    : undefined
-                }
+                onClick={() => openForm()}
               >
-                {stats.templateApplied ? (
-                  <CheckCircle2
-                    className="h-4 w-4 text-emerald-600"
-                    aria-hidden
-                  />
-                ) : (
-                  <MapIcon className="h-4 w-4" aria-hidden />
-                )}
-                {stats.templateApplied ? "Roadmap generated" : "Generate Roadmap"}
+                <Plus className="h-4 w-4" aria-hidden /> Custom Milestone
               </VLButton>
-            )}
-            <VLButton
-              variant="outline"
-              className="rounded-xl"
-              onClick={() => openForm()}
-            >
-              <Plus className="h-4 w-4" aria-hidden /> Custom Milestone
-            </VLButton>
-            {hasRoadmap && (
-              <VLButton
-                className="col-span-2 rounded-xl bg-gradient-to-r from-[#0f0fbd] to-[#4f46e5] shadow-md shadow-[#0f0fbd]/20 hover:opacity-95"
-                onClick={() => openTaskForm()}
-              >
-                <ListPlus className="h-4 w-4" aria-hidden /> New Task
-              </VLButton>
-            )}
-          </div>
+              {hasRoadmap && (
+                <VLButton
+                  className="col-span-2 rounded-xl bg-gradient-to-r from-[#0f0fbd] to-[#4f46e5] shadow-md shadow-[#0f0fbd]/20 hover:opacity-95"
+                  onClick={() => openTaskForm()}
+                >
+                  <ListPlus className="h-4 w-4" aria-hidden /> New Task
+                </VLButton>
+              )}
+            </div>
+          )}
         </div>
       </Card>
 
@@ -461,7 +483,14 @@ function ExecutionBody() {
         />
       </div>
 
-      {!hasRoadmap ? (
+      {!hasRoadmap && !canEdit ? (
+        /* Viewer, no roadmap yet */
+        <EmptyState
+          icon={<Eye className="h-7 w-7" />}
+          title="No roadmap yet"
+          body={`The owner or an editor hasn’t started the execution roadmap for ${venture.name}. You’ll see milestones and tasks here once they do.`}
+        />
+      ) : !hasRoadmap ? (
         /* State A: no roadmap yet */
         <section
           aria-labelledby="vl-onboard"
@@ -531,6 +560,7 @@ function ExecutionBody() {
               onStatus={(m, s) => void setStatus(m, s)}
               onEdit={(m) => openForm(m)}
               onDelete={setDeleting}
+              readOnly={!canEdit}
             />
           </section>
 
@@ -560,6 +590,22 @@ function ExecutionBody() {
                     All milestones · {x.tasks.length} tasks
                   </span>
                 )}
+                <div className="w-44" data-assignee-filter>
+                  <FilterSelect
+                    label="Assignee"
+                    value={assignee}
+                    onChange={setAssignee}
+                  >
+                    <option value="">All assignees</option>
+                    {me && <option value="__me">Assigned to me</option>}
+                    <option value="__none">Unassigned</option>
+                    {people.map((p) => (
+                      <option key={p.student} value={p.student}>
+                        {p.label}
+                      </option>
+                    ))}
+                  </FilterSelect>
+                </div>
                 <div
                   role="radiogroup"
                   aria-label="Task view"
@@ -599,18 +645,20 @@ function ExecutionBody() {
               onMove={(t, s) => void moveTask(t, s)}
               onAdd={(s) => openTaskForm(s)}
               onMilestoneFilter={setFilter}
+              readOnly={!canEdit}
             />
           </section>
         </>
       )}
 
-      {taskForm && (
+      {taskForm && canEdit && (
         <TaskFormModal
           key={taskForm.key}
           open
           milestones={x.milestones}
           defaultMilestone={filter}
           defaultStatus={taskForm.status}
+          assignable={x.assignable}
           onClose={() => setTaskForm(null)}
           onSubmit={submitTask}
         />
@@ -622,8 +670,11 @@ function ExecutionBody() {
           task={detailTask}
           milestone={x.milestones.find((m) => m.name === detailTask.milestone)}
           onClose={() => setOpenTask(null)}
+          readOnly={!canEdit}
+          assignees={people}
           actions={{
             onUpdate: (patch) => x.updateTask(detailTask, patch),
+            onAssign: (student) => x.assignTask(detailTask, student),
             onAddItem: (text) => x.addChecklistItem(detailTask, text),
             onUpdateItem: (row, patch) =>
               x.updateChecklistItem(detailTask, row, patch),
@@ -633,7 +684,7 @@ function ExecutionBody() {
         />
       )}
 
-      {form && (
+      {form && canEdit && (
         <MilestoneFormModal
           key={formKey}
           open
@@ -645,7 +696,7 @@ function ExecutionBody() {
       )}
 
       <Modal
-        open={pickerOpen}
+        open={pickerOpen && canEdit}
         onOpenChange={(o) => !o && !applyBusy && setPickerOpen(false)}
         size="lg"
         title="Generate your roadmap"

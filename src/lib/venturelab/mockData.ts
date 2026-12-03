@@ -8,7 +8,6 @@ import type {
   RoadmapTemplateId,
   TaskPriority,
   TaskStatus,
-  TeamMember,
   Venture,
 } from "@/types/venturelab";
 import { emptyCanvas, mondayOf, toISODate, uid, weekRange } from "./utils";
@@ -137,36 +136,19 @@ function executionPlan(
   return { activeTemplate: active, startDate: start, roadmaps };
 }
 
-function ownerMember(name: string, email: string): TeamMember {
-  return {
-    id: uid("tm"),
-    name,
-    email,
-    title: "Founder & CEO",
-    category: "Founder",
-    status: "Active",
-    isOwner: true,
-    canRead: true,
-    canWrite: true,
-  };
-}
-
 /* ------------------------------------------------------------------ */
 /* Blank venture scaffold                                              */
 /* ------------------------------------------------------------------ */
 
 /**
- * Local scaffold for a venture whose summary comes from the backend. Canvas,
- * roadmap and team stay local until those tabs get their own APIs.
+ * Local scaffold for a venture whose summary comes from the backend. Canvas
+ * and roadmap stay local until those tabs get their own APIs.
  */
 export function createBlankVenture(
   input: { id?: string; name: string; sector: string; stage: string; description: string; archived?: boolean; createdAt?: string; updatedAt?: string },
-  ownerName: string,
-  ownerEmail: string,
 ): Venture {
   const now = new Date();
   const start = toISODate(mondayOf(now)); // roadmap starts this week
-  const owner = ownerMember(ownerName, ownerEmail);
   return {
     id: input.id ?? uid("v"),
     name: input.name,
@@ -178,7 +160,8 @@ export function createBlankVenture(
     createdAt: input.createdAt ?? now.toISOString(),
     updatedAt: input.updatedAt ?? now.toISOString(),
     canvas: { blocks: emptyCanvas(), versions: [], lastSavedAt: null, dirty: false },
-    execution: executionPlan(start, "validation-sprint", owner.id),
-    team: [owner],
+    execution: executionPlan(start, "validation-sprint", null),
+    myPermission: "Owner",
+    isShared: false,
   };
 }

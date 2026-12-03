@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { CheckCircle2, Gauge, Lightbulb, Plus, Rocket, Sparkles } from "lucide-react";
 import type { Venture } from "@/types/venturelab";
 import { completedMilestones, journeySteps, ventureProgress } from "@/lib/venturelab/utils";
+import { useAuth } from "@/context/AuthContext";
 import { useVentureLab } from "../VentureLabProvider";
 import { PageHeader, VLButton } from "../shared/primitives";
 import { CreateVentureModal } from "../shared/VentureFormModals";
@@ -21,8 +22,8 @@ export default function OverviewView() {
   const ordered = [...live].sort((a, b) => (a.id === activeVenture?.id ? -1 : b.id === activeVenture?.id ? 1 : 0));
   const milestonesDone = live.reduce((n, v) => n + completedMilestones(v), 0);
   const avgProgress = live.length ? Math.round(live.reduce((n, v) => n + ventureProgress(v), 0) / live.length) : 0;
-  const owner = activeVenture?.team.find((m) => m.isOwner);
-  const firstName = owner?.name.split(" ")[0] ?? "Founder";
+  const { fullName } = useAuth();
+  const firstName = fullName?.split(" ")[0] || "Founder";
 
   const openVenture = (v: Venture) => {
     setActiveVenture(v.id);

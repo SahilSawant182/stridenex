@@ -6,6 +6,7 @@ import { TASK_PRIORITIES, TASK_STATUSES, type TaskPriority, type TaskStatus, typ
 import { cn } from "@/lib/utils";
 import { Dropdown, DropdownContent, DropdownItem, DropdownLabel, DropdownTrigger, VLButton } from "../shared/primitives";
 import { dueInfo } from "./dates";
+import { AssigneeChip, Unassigned } from "./assignee";
 
 export const PRIORITY_TONE: Record<TaskPriority, string> = {
   Low: "bg-slate-100 text-slate-700 ring-slate-200",
@@ -81,6 +82,7 @@ function TaskCard({
   onDragStart,
   onDragEnd,
   dragging,
+  readOnly,
 }: {
   t: VentureTask;
   milestone?: VentureMilestone;
@@ -89,13 +91,15 @@ function TaskCard({
   onDragStart: () => void;
   onDragEnd: () => void;
   dragging: boolean;
+  readOnly?: boolean;
 }) {
   const done = t.status === "Done";
   const due = dueInfo(t.due_date, done);
   return (
     <li
-      draggable
+      draggable={!readOnly}
       onDragStart={(e) => {
+        if (readOnly) return;
         e.dataTransfer.setData("text/plain", t.name);
         e.dataTransfer.effectAllowed = "move";
         onDragStart();
@@ -103,7 +107,8 @@ function TaskCard({
       onDragEnd={onDragEnd}
       data-task={t.name}
       className={cn(
-        "group relative cursor-grab rounded-xl border bg-white p-3 shadow-[0_1px_2px_rgba(15,23,42,0.05)] transition hover:-translate-y-px hover:shadow-md active:cursor-grabbing",
+        "group relative rounded-xl border bg-white p-3 shadow-[0_1px_2px_rgba(15,23,42,0.05)] transition hover:-translate-y-px hover:shadow-md",
+        !readOnly && "cursor-grab active:cursor-grabbing",
         done ? "border-emerald-200" : "border-slate-200",
         dragging && "rotate-1 opacity-50",
       )}
@@ -111,8 +116,12 @@ function TaskCard({
       <div className="flex items-center gap-1.5">
         <PriorityBadge priority={t.priority} />
         {!t.is_custom && <span className="rounded-full bg-indigo-50 px-1.5 py-0.5 text-[10px] font-bold text-indigo-700">Template</span>}
-        <GripVertical className="ml-auto hidden h-4 w-4 text-slate-300 lg:block" aria-hidden />
-        <MoveMenu task={t} onMove={onMove} className="-my-1 -mr-1.5" />
+        {!readOnly && (
+          <>
+            <GripVertical className="ml-auto hidden h-4 w-4 text-slate-300 lg:block" aria-hidden />
+            <MoveMenu task={t} onMove={onMove} className="-my-1 -mr-1.5" />
+          </>
+        )}
       </div>
       <button
         type="button"
@@ -130,7 +139,7 @@ function TaskCard({
           </span>
         </p>
       )}
-      {(t.due_date || t.checklist.length > 0) && (
+      {(t.due_date || t.checklist.length > 0 || t.assigned_to) && (
         <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-semibold">
           {t.due_date && (
             <span className={cn("inline-flex items-center gap-1", due.tone)}>
@@ -138,17 +147,18 @@ function TaskCard({
             </span>
           )}
           <ChecklistPill t={t} />
+          <AssigneeChip task={t} className="ml-auto max-w-[55%]" />
         </div>
       )}
     </li>
   );
 }
 
-/** Desktop table columns: status mark · task · [milestone] · priority · due · subtasks · move. */
+/** Desktop table columns: status mark · task · status · [milestone] · priority · assignee · due · subtasks · move. */
 const listCols = (withMilestone: boolean) =>
   withMilestone
-    ? "md:grid-cols-[20px_minmax(0,1fr)_112px_84px_32px] xl:grid-cols-[20px_minmax(0,1fr)_112px_minmax(0,180px)_84px_176px_64px_32px]"
-    : "md:grid-cols-[20px_minmax(0,1fr)_112px_84px_32px] xl:grid-cols-[20px_minmax(0,1fr)_112px_84px_176px_64px_32px]";
+    ? "md:grid-cols-[20px_minmax(0,1fr)_112px_84px_32px] xl:grid-cols-[20px_minmax(0,1fr)_112px_minmax(0,150px)_84px_minmax(0,132px)_124px_64px_32px]"
+    : "md:grid-cols-[20px_minmax(0,1fr)_112px_84px_32px] xl:grid-cols-[20px_minmax(0,1fr)_112px_84px_minmax(0,132px)_124px_64px_32px]";
 
 export function StatusPill({ status }: { status: TaskStatus }) {
   return (
@@ -184,12 +194,14 @@ function ListRow({
   showMilestone,
   onOpen,
   onMove,
+  readOnly,
 }: {
   t: VentureTask;
   milestone?: VentureMilestone;
   showMilestone: boolean;
   onOpen: () => void;
   onMove: (s: TaskStatus) => void;
+  readOnly?: boolean;
 }) {
   const done = t.status === "Done";
   const due = dueInfo(t.due_date, done);
@@ -242,6 +254,7 @@ function ListRow({
           )}
           {dueText}
           <ChecklistPill t={t} />
+          <AssigneeChip task={t} />
         </div>
       </div>
 
@@ -264,17 +277,18 @@ function ListRow({
       <div className="hidden md:block">
         <PriorityBadge priority={t.priority} />
       </div>
+      <div className="hidden min-w-0 xl:block">{t.assigned_to ? <AssigneeChip task={t} /> : <Unassigned />}</div>
       <div className="hidden whitespace-nowrap text-[11px] font-semibold xl:block">{dueText ?? <span className="text-slate-300">—</span>}</div>
       <div className="hidden xl:block">{t.checklist.length ? <ChecklistPill t={t} /> : <span className="text-[11px] text-slate-300">—</span>}</div>
 
-      <MoveMenu task={t} onMove={onMove} className="-my-1 md:my-0" />
+      {readOnly ? <span aria-hidden /> : <MoveMenu task={t} onMove={onMove} className="-my-1 md:my-0" />}
     </li>
   );
 }
 
 type TypeFilter = "" | "template" | "custom";
 
-function FilterSelect({ label, value, onChange, children }: { label: string; value: string; onChange: (v: string) => void; children: React.ReactNode }) {
+export function FilterSelect({ label, value, onChange, children }: { label: string; value: string; onChange: (v: string) => void; children: React.ReactNode }) {
   const active = value !== "";
   return (
     <label className="relative min-w-0">
@@ -305,6 +319,7 @@ function TaskList({
   onOpen,
   onMove,
   onAdd,
+  readOnly,
 }: {
   tasks: VentureTask[];
   milestones: VentureMilestone[];
@@ -314,6 +329,7 @@ function TaskList({
   onOpen: (t: VentureTask) => void;
   onMove: (t: VentureTask, s: TaskStatus) => void;
   onAdd: (s: TaskStatus) => void;
+  readOnly?: boolean;
 }) {
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState<TaskStatus | "">("");
@@ -401,13 +417,15 @@ function TaskList({
               <X className="h-3.5 w-3.5" aria-hidden /> Clear filters
             </button>
           )}
-          <button
-            type="button"
-            onClick={() => onAdd(status || "To Do")}
-            className="ml-auto inline-flex min-h-8 items-center gap-1 rounded-lg px-2 font-bold text-slate-600 transition hover:bg-white hover:text-[#0f0fbd]"
-          >
-            <Plus className="h-3.5 w-3.5" aria-hidden /> Add task
-          </button>
+          {!readOnly && (
+            <button
+              type="button"
+              onClick={() => onAdd(status || "To Do")}
+              className="ml-auto inline-flex min-h-8 items-center gap-1 rounded-lg px-2 font-bold text-slate-600 transition hover:bg-white hover:text-[#0f0fbd]"
+            >
+              <Plus className="h-3.5 w-3.5" aria-hidden /> Add task
+            </button>
+          )}
         </div>
       </div>
 
@@ -421,6 +439,7 @@ function TaskList({
         <span>Status</span>
         {showMilestone && <span className="hidden xl:block">Milestone</span>}
         <span>Priority</span>
+        <span className="hidden xl:block">Assignee</span>
         <span className="hidden xl:block">Due</span>
         <span className="hidden xl:block">Subtasks</span>
         <span />
@@ -435,7 +454,7 @@ function TaskList({
             <VLButton size="sm" variant="outline" onClick={clear}>
               Clear filters
             </VLButton>
-          ) : (
+          ) : readOnly ? null : (
             <VLButton size="sm" onClick={() => onAdd("To Do")}>
               <Plus className="h-3.5 w-3.5" aria-hidden /> Add a task
             </VLButton>
@@ -444,7 +463,7 @@ function TaskList({
       ) : (
         <ul aria-label="Tasks" className="divide-y divide-slate-100">
           {rows.map((t) => (
-            <ListRow key={t.name} t={t} milestone={msOf(t)} showMilestone={showMilestone} onOpen={() => onOpen(t)} onMove={(s) => onMove(t, s)} />
+            <ListRow key={t.name} t={t} milestone={msOf(t)} showMilestone={showMilestone} onOpen={() => onOpen(t)} onMove={(s) => onMove(t, s)} readOnly={readOnly} />
           ))}
         </ul>
       )}
@@ -461,6 +480,7 @@ export default function TaskKanbanBoard({
   onMove,
   onAdd,
   onMilestoneFilter,
+  readOnly = false,
 }: {
   tasks: VentureTask[];
   milestones: VentureMilestone[];
@@ -471,6 +491,8 @@ export default function TaskKanbanBoard({
   onAdd: (s: TaskStatus) => void;
   /** List view's milestone filter (shared with the roadmap strip). */
   onMilestoneFilter: (name: string | null) => void;
+  /** Viewers: no drag-and-drop, "Move to" or add buttons. */
+  readOnly?: boolean;
 }) {
   const [dragging, setDragging] = useState<string | null>(null);
   const [over, setOver] = useState<TaskStatus | null>(null);
@@ -499,13 +521,14 @@ export default function TaskKanbanBoard({
         onOpen={onOpen}
         onMove={onMove}
         onAdd={onAdd}
+        readOnly={readOnly}
       />
     );
   }
 
   return (
     <>
-      {tasks.length === 0 && <EmptyBoard filteredBy={filteredBy} onAdd={() => onAdd("To Do")} compact />}
+      {tasks.length === 0 && <EmptyBoard filteredBy={filteredBy} onAdd={readOnly ? undefined : () => onAdd("To Do")} compact />}
       <div className="vl-scrollbar-none -mx-4 flex snap-x snap-mandatory gap-3 overflow-x-auto px-4 pb-2 sm:mx-0 sm:px-0 xl:grid xl:grid-cols-5 xl:overflow-visible">
         {columns.map(({ status, items }) => (
           <section
@@ -553,18 +576,21 @@ export default function TaskKanbanBoard({
                       setOver(null);
                     }}
                     dragging={dragging === t.name}
+                    readOnly={readOnly}
                   />
                 ))}
               </ul>
             )}
-            <button
-              type="button"
-              onClick={() => onAdd(status)}
-              aria-label={`Add task to ${status}`}
-              className="mt-2 inline-flex min-h-9 items-center justify-center gap-1 rounded-xl text-xs font-bold text-slate-500 transition hover:bg-white hover:text-[#0f0fbd]"
-            >
-              <Plus className="h-3.5 w-3.5" aria-hidden /> Add
-            </button>
+            {!readOnly && (
+              <button
+                type="button"
+                onClick={() => onAdd(status)}
+                aria-label={`Add task to ${status}`}
+                className="mt-2 inline-flex min-h-9 items-center justify-center gap-1 rounded-xl text-xs font-bold text-slate-500 transition hover:bg-white hover:text-[#0f0fbd]"
+              >
+                <Plus className="h-3.5 w-3.5" aria-hidden /> Add
+              </button>
+            )}
           </section>
         ))}
       </div>
@@ -572,7 +598,7 @@ export default function TaskKanbanBoard({
   );
 }
 
-function EmptyBoard({ filteredBy, onAdd, compact }: { filteredBy: VentureMilestone | null; onAdd: () => void; compact?: boolean }) {
+function EmptyBoard({ filteredBy, onAdd, compact }: { filteredBy: VentureMilestone | null; onAdd?: () => void; compact?: boolean }) {
   return (
     <div className={cn("mb-3 flex flex-col items-center gap-2 rounded-2xl border-2 border-dashed border-slate-200 bg-white px-6 text-center", compact ? "py-6" : "py-10")}>
       <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-slate-100 text-slate-500">
@@ -580,9 +606,11 @@ function EmptyBoard({ filteredBy, onAdd, compact }: { filteredBy: VentureMilesto
       </span>
       <p className="text-sm font-bold text-slate-900">{filteredBy ? `No tasks in “${filteredBy.title}” yet` : "No tasks yet"}</p>
       <p className="max-w-sm text-xs text-slate-500">Break your milestones into small, doable tasks and move them across the board as you go.</p>
-      <button type="button" onClick={onAdd} className="mt-1 inline-flex min-h-9 items-center gap-1 rounded-xl bg-[#0f0fbd] px-3 text-xs font-bold text-white hover:bg-[#2e2ed9]">
-        <Plus className="h-3.5 w-3.5" aria-hidden /> Add a task
-      </button>
+      {onAdd && (
+        <button type="button" onClick={onAdd} className="mt-1 inline-flex min-h-9 items-center gap-1 rounded-xl bg-[#0f0fbd] px-3 text-xs font-bold text-white hover:bg-[#2e2ed9]">
+          <Plus className="h-3.5 w-3.5" aria-hidden /> Add a task
+        </button>
+      )}
     </div>
   );
 }

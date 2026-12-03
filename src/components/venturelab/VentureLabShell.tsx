@@ -1,10 +1,11 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useAuth } from "@/context/AuthContext";
 import { ToastProvider } from "@/context/ToastContext";
-import { Loader2, Rocket } from "lucide-react";
+import { ArrowRight, Eye, Loader2, MailOpen, Rocket } from "lucide-react";
 import { VentureLabProvider, useVentureLab } from "./VentureLabProvider";
 import VentureSidebar from "./navigation/VentureSidebar";
 import VentureHeader from "./navigation/VentureHeader";
@@ -15,10 +16,15 @@ import { useLocalFlag } from "./shared/useLocalFlag";
 const COLLAPSE_KEY = "stridenex:venturelab:sidebar-collapsed";
 
 function ShellContent({ children }: { children: React.ReactNode }) {
-  const { ready, loading, loadError, refresh, activeVenture } = useVentureLab();
+  const { ready, loading, loadError, refresh, activeVenture, isReadOnly, invitations } = useVentureLab();
   const pathname = usePathname();
-  // My Ventures manages its own empty/loading/error states (and must stay reachable with zero ventures).
-  const selfManaged = pathname.startsWith("/venturelab/ventures");
+  const onTeam = pathname.startsWith("/venturelab/team");
+  const onVentures = pathname.startsWith("/venturelab/ventures");
+  // My Ventures and Team manage their own empty/loading/error states: both must stay
+  // reachable with zero ventures (Team shows the student's invitations there).
+  const selfManaged = onVentures || onTeam;
+  // Invitations are answered on the Team tab, which opens with them, so the banner shows everywhere else.
+  const showInviteBanner = ready && invitations.length > 0 && !onTeam;
   const [collapsed, setCollapsed] = useLocalFlag(COLLAPSE_KEY);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
@@ -42,6 +48,26 @@ function ShellContent({ children }: { children: React.ReactNode }) {
       <div className="flex min-w-0 flex-1 flex-col">
         <VentureHeader onOpenMobileNav={() => setMobileOpen(true)} />
         <main id="vl-main" className="mx-auto w-full max-w-[1440px] flex-1 px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
+          {showInviteBanner && (
+            <div
+              role="status"
+              data-invite-banner
+              className="mb-5 flex flex-col gap-2 rounded-2xl border border-indigo-200 bg-gradient-to-r from-indigo-50 to-white px-4 py-2.5 text-sm text-slate-800 sm:flex-row sm:items-center sm:justify-between"
+            >
+              <span className="flex items-center gap-2">
+                <MailOpen className="h-4 w-4 shrink-0 text-[#0f0fbd]" aria-hidden />
+                <span>
+                  You have <strong>{invitations.length}</strong> pending venture invitation{invitations.length === 1 ? "" : "s"}
+                </span>
+              </span>
+              <Link
+                href="/venturelab/team"
+                className="inline-flex min-h-9 items-center gap-1 self-start rounded-lg px-2 font-bold text-[#0f0fbd] hover:bg-[#0f0fbd]/5 sm:self-auto"
+              >
+                View &amp; Respond <ArrowRight className="h-4 w-4" aria-hidden />
+              </Link>
+            </div>
+          )}
           {!ready || (loading && !activeVenture && !selfManaged) ? (
             <div className="flex h-[60vh] items-center justify-center text-slate-500" role="status">
               <Loader2 className="mr-2 h-5 w-5 animate-spin" aria-hidden /> Loading your ventures…
@@ -71,7 +97,21 @@ function ShellContent({ children }: { children: React.ReactNode }) {
               }
             />
           ) : (
-            children
+            <>
+              {isReadOnly && (
+                <p
+                  role="status"
+                  data-readonly-banner
+                  className="mb-5 flex items-start gap-2.5 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900"
+                >
+                  <Eye className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
+                  <span>
+                    <strong>Read-Only Access</strong> — You can view all tabs for this venture, but only the Owner and Editors can make changes.
+                  </span>
+                </p>
+              )}
+              {children}
+            </>
           )}
         </main>
       </div>

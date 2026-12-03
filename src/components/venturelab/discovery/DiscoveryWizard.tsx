@@ -96,6 +96,7 @@ export default function DiscoveryWizard({
   onClose,
   onGenerate,
   generating,
+  readOnly = false,
 }: {
   story: DiscoveryStory;
   ventureName: string;
@@ -105,6 +106,8 @@ export default function DiscoveryWizard({
   onClose: () => void;
   onGenerate: () => void;
   generating: boolean;
+  /** Viewers can page through the story but not change it. */
+  readOnly?: boolean;
 }) {
   const { showToast } = useToast();
   const [dir, setDir] = useState<"fwd" | "back">("fwd");
@@ -117,7 +120,7 @@ export default function DiscoveryWizard({
   const chips = chapter ? parseChips(chapter.default_choice_chips) : [];
   const blockId = chapter ? bmcBlockIdByName(chapter.mapped_bmc_block) : null;
   const BlockIcon = blockId ? BMC_ICONS[blockId] : null;
-  const canAdvance = !chapter || isAnswered(draft ?? undefined);
+  const canAdvance = readOnly || !chapter || isAnswered(draft ?? undefined);
   const busy = story.saving || generating;
 
   /** Save pending edits, then turn the page. Stays put if the save fails. */
@@ -186,7 +189,7 @@ export default function DiscoveryWizard({
                     key={s}
                     type="button"
                     onClick={() => void goTo(s)}
-                    disabled={s > reach || busy}
+                    disabled={(!readOnly && s > reach) || busy}
                     aria-current={s === step ? "step" : undefined}
                     aria-label={`${ch ? `Chapter ${s + 1}: ${ch.title}` : "Your startup story"}${done ? " (done)" : s > reach ? " (locked)" : ""}`}
                     className="group flex h-11 items-center disabled:cursor-not-allowed"
@@ -228,7 +231,21 @@ export default function DiscoveryWizard({
               </p>
 
               <div className="mt-5 space-y-5">
-                {chapter && draft && (
+                {chapter && draft && readOnly && (
+                  draft.points.length === 0 ? (
+                    <p className="text-sm text-slate-500">No answers in this chapter yet.</p>
+                  ) : (
+                    <ul className="flex flex-wrap gap-2" aria-label="Answers">
+                      {draft.points.map((point) => (
+                        <li key={point} className="inline-flex max-w-full items-center rounded-full bg-blue-50 px-3.5 py-1.5 text-sm font-medium text-[#0f0fbd]">
+                          <span className="min-w-0 break-words">{point}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  )
+                )}
+
+                {chapter && draft && !readOnly && (
                   <>
                     <form
                       onSubmit={(e) => {
@@ -316,7 +333,7 @@ export default function DiscoveryWizard({
                       </span>
                     )}
                   </span>
-                  {chapter && (
+                  {chapter && !readOnly && (
                     <VLButton variant="ghost" size="sm" onClick={() => void saveNow()} disabled={busy}>
                       <Save className="h-4 w-4" aria-hidden /> Save progress
                     </VLButton>
@@ -326,6 +343,10 @@ export default function DiscoveryWizard({
                 {chapter ? (
                   <VLButton onClick={() => void goTo(step + 1)} disabled={!canAdvance || busy}>
                     {step === last - 1 ? "See my story" : "Next chapter"} <ArrowRight className="h-4 w-4" aria-hidden />
+                  </VLButton>
+                ) : readOnly ? (
+                  <VLButton variant="outline" onClick={onClose}>
+                    Close
                   </VLButton>
                 ) : (
                   <VLButton variant="accent" onClick={onGenerate} disabled={busy || missingChapters(story).length > 0}>

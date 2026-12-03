@@ -70,7 +70,7 @@ export default function CanvasView() {
 function CanvasBody() {
   const router = useRouter();
   const { showToast } = useToast();
-  const { activeVenture, replaceCanvasBlocks } = useVentureLab();
+  const { activeVenture, replaceCanvasBlocks, canEdit } = useVentureLab();
   const venture = activeVenture!;
   const c = useCanvas(venture.id);
 
@@ -230,18 +230,20 @@ function CanvasBody() {
               {venture.description && <p className="mt-1 max-w-2xl text-sm text-slate-600">{venture.description}</p>}
             </div>
 
-            <div className="vl-no-print grid grid-cols-3 gap-2 sm:flex sm:flex-wrap sm:items-center xl:justify-end">
-              <VLButton variant="outline" onClick={() => setSnapshotOpen(true)} disabled={!!viewing} className="rounded-xl" aria-label="Save Snapshot">
-                <Camera className="h-4 w-4" aria-hidden /> <span className="hidden sm:inline">Save Snapshot</span><span className="sm:hidden">Snapshot</span>
-              </VLButton>
+            <div className={cn("vl-no-print grid gap-2 sm:flex sm:flex-wrap sm:items-center xl:justify-end", canEdit ? "grid-cols-3" : "grid-cols-2")}>
+              {canEdit && (
+                <VLButton variant="outline" onClick={() => setSnapshotOpen(true)} disabled={!!viewing} className="rounded-xl" aria-label="Save Snapshot">
+                  <Camera className="h-4 w-4" aria-hidden /> <span className="hidden sm:inline">Save Snapshot</span><span className="sm:hidden">Snapshot</span>
+                </VLButton>
+              )}
               <VLButton variant="outline" onClick={() => setExportOpen(true)} className="rounded-xl">
                 <Download className="h-4 w-4" aria-hidden /> Export
               </VLButton>
               <VLButton variant="outline" onClick={replay} disabled={revealCount !== null} className="rounded-xl">
                 <Play className="h-4 w-4" aria-hidden /> Replay
               </VLButton>
-              <VLButton onClick={() => router.push("/venturelab/discovery")} className="col-span-3 rounded-xl bg-gradient-to-r from-[#0f0fbd] to-[#4f46e5] shadow-md shadow-[#0f0fbd]/20 hover:opacity-95">
-                Refine in Idea Discovery <ArrowRight className="h-4 w-4" aria-hidden />
+              <VLButton onClick={() => router.push("/venturelab/discovery")} className="col-span-full rounded-xl bg-gradient-to-r from-[#0f0fbd] to-[#4f46e5] shadow-md shadow-[#0f0fbd]/20 hover:opacity-95">
+                {canEdit ? "Refine in Idea Discovery" : "View Idea Discovery"} <ArrowRight className="h-4 w-4" aria-hidden />
               </VLButton>
             </div>
           </div>
@@ -331,9 +333,11 @@ function CanvasBody() {
             <VLButton size="sm" variant="outline" onClick={c.closeVersion}>
               Back to Active Canvas
             </VLButton>
-            <VLButton size="sm" onClick={() => setRestoreOpen(true)}>
-              <RotateCcw className="h-4 w-4" aria-hidden /> Restore as Active Canvas
-            </VLButton>
+            {canEdit && (
+              <VLButton size="sm" onClick={() => setRestoreOpen(true)}>
+                <RotateCcw className="h-4 w-4" aria-hidden /> Restore as Active Canvas
+              </VLButton>
+            )}
           </div>
         </div>
       )}
@@ -341,10 +345,10 @@ function CanvasBody() {
       <div className={cn(c.viewLoading && "pointer-events-none opacity-60")}>
         <CanvasGrid
           notes={shown}
-          readOnly={!!viewing}
+          readOnly={!!viewing || !canEdit}
           revealCount={revealCount}
           actions={
-            viewing
+            viewing || !canEdit
               ? undefined
               : {
                   onAdd: c.addNote,

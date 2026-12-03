@@ -1,10 +1,10 @@
 "use client";
 
 // Global VentureLab state. The venture list (name, sector, stage, tagline,
-// status, progress) is owned by the backend. Canvas (cached copy) and team are
-// local-only extras keyed by the venture's document id and persisted to
-// localStorage; the Execution Hub reads and writes the backend directly
-// (see execution/useExecution.ts).
+// status, progress, and the student's permission on each venture) is owned by
+// the backend. The canvas cache is a local extra keyed by the venture's
+// document id and persisted to localStorage; the Execution Hub and the Team tab
+// read and write the backend directly.
 
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { useAuth } from "@/context/AuthContext";
@@ -15,16 +15,11 @@ import {
   ventureService,
   type ApiVenture,
 } from "@/services/venture.services";
-import type {
-  CanvasBlocks,
-  MemberCategory,
-  TeamMember,
-  Venture,
-  VentureNotification,
-} from "@/types/venturelab";
+import { teamService, toPermission, type PendingInvitation, type VenturePermission } from "@/services/team.services";
+import type { CanvasBlocks, Venture, VentureNotification } from "@/types/venturelab";
 import { createBlankVenture } from "@/lib/venturelab/mockData";
 import { ventureStore, type PersistedState } from "@/lib/venturelab/store";
-import { cloneBlocks, uid } from "@/lib/venturelab/utils";
+import { cloneBlocks } from "@/lib/venturelab/utils";
 
 export interface VentureLabContextValue {
   ready: boolean;
@@ -37,6 +32,15 @@ export interface VentureLabContextValue {
   ventures: Venture[];
   activeVenture: Venture | null;
   notifications: VentureNotification[];
+
+  // Access to the active venture ("Owner" when there is none).
+  myPermission: VenturePermission;
+  /** Owner only: invite / change / remove members, delete the venture. */
+  isOwner: boolean;
+  /** Owner or Editor: create and edit content. */
+  canEdit: boolean;
+  /** Viewer: read only. */
+  isReadOnly: boolean;
 
   // Ventures
   setActiveVenture: (id: string) => void;
@@ -53,11 +57,16 @@ export interface VentureLabContextValue {
   /** Replace the cached canvas with the server's latest. */
   replaceCanvasBlocks: (blocks: CanvasBlocks) => void;
 
-  // Team (active venture)
-  inviteMember: (input: { name: string; email: string; category: MemberCategory; canRead: boolean; canWrite: boolean }) => void;
-  setPermission: (memberId: string, perm: "read" | "write", value: boolean) => void;
-  setMemberCategory: (memberId: string, category: MemberCategory) => void;
-  removeMember: (memberId: string) => void;
+  // Team
+  /** Record how many accepted collaborators a venture has (from the Team tab). */
+  setCollaboratorCount: (id: string, count: number) => void;
+  /** Invitations waiting for the signed-in student (shared by the sidebar badge, banner and cards). */
+  invitations: PendingInvitation[];
+  /**
+   * Accept or decline an invitation. Accepting re-fetches the venture list and makes the
+   * joined venture active. Rejects with the backend's message.
+   */
+  respondInvitation: (inv: PendingInvitation, response: "Accepted" | "Declined") => Promise<void>;
 
   // Notifications
   markNotificationRead: (id: string) => void;
@@ -88,10 +97,13 @@ const touch = (v: Venture) => {
 
 const SECTOR_FALLBACK = ""; // venture has no sector yet
 
-/** Fold a backend row into a local venture, keeping local canvas/roadmap/team extras. */
+/** Fold a backend row into a local venture, keeping local canvas/roadmap extras. */
 function applyApi(local: Venture, api: ApiVenture): Venture {
   return {
     ...local,
+    // Older responses may not carry the access fields; a venture you can see without them is yours.
+    myPermission: toPermission(api.my_permission) ?? local.myPermission ?? "Owner",
+    isShared: api.is_shared !== undefined && api.is_shared !== null ? !!Number(api.is_shared) : (local.isShared ?? false),
     name: api.venture_name,
     sector: api.industry_sector || SECTOR_FALLBACK,
     // Older responses may not carry the field yet; keep what we know then.
@@ -114,21 +126,14 @@ export function VentureLabProvider({ children }: { children: React.ReactNode }) 
   const state = snapshot ?? EMPTY_STATE;
   const setState = ventureStore.update;
 
-  const { currentUser, fullName } = useAuth();
+  const { currentUser } = useAuth();
   const [sync, setSync] = useState<{ loading: boolean; error: string | null }>({ loading: true, error: null });
 
-  /** Create the local scaffold for a backend row (owner = the signed-in student). */
+  /** Create the local scaffold for a backend row. */
   const scaffold = useCallback(
-    (api: ApiVenture): Venture => {
-      const email = api.student_owner || currentUser || "";
-      const base = createBlankVenture(
-        { id: api.name, name: api.venture_name, sector: SECTOR_FALLBACK, stage: VENTURE_DEFAULT_STAGE, description: "" },
-        fullName || email.split("@")[0] || "Founder",
-        email,
-      );
-      return applyApi(base, api);
-    },
-    [currentUser, fullName],
+    (api: ApiVenture): Venture =>
+      applyApi(createBlankVenture({ id: api.name, name: api.venture_name, sector: SECTOR_FALLBACK, stage: VENTURE_DEFAULT_STAGE, description: "" }), api),
+    [],
   );
 
   /** Replace the venture list with the backend's, keeping local extras for ids we already know. */
@@ -154,10 +159,25 @@ export function VentureLabProvider({ children }: { children: React.ReactNode }) 
     void reload();
   }, [reload]);
 
+  /* Pending invitations: an extra, so a failed fetch just shows none. */
+  const [invitations, setInvitations] = useState<PendingInvitation[]>([]);
+  const loadInvitations = useCallback(
+    () =>
+      teamService.getMyInvitations().then(
+        (list) => setInvitations(list),
+        () => undefined,
+      ),
+    [],
+  );
+  useEffect(() => {
+    if (currentUser) void loadInvitations();
+  }, [currentUser, loadInvitations]);
+
   const refresh = useCallback(() => {
     setSync({ loading: true, error: null });
+    void loadInvitations();
     return reload();
-  }, [reload]);
+  }, [reload, loadInvitations]);
 
   /** Upsert one backend row into the store. */
   const upsertApi = useCallback(
@@ -192,7 +212,18 @@ export function VentureLabProvider({ children }: { children: React.ReactNode }) 
 
   const mutateActive = (fn: (draft: Venture) => void) => mutate((s) => resolveActive(s)?.id ?? null, fn);
 
+  const setCollaboratorCount = useCallback(
+    (id: string, count: number) =>
+      setState((s) =>
+        s.ventures.some((v) => v.id === id && v.collaborators !== count)
+          ? { ...s, ventures: s.ventures.map((v) => (v.id === id ? { ...v, collaborators: count } : v)) }
+          : s,
+      ),
+    [setState],
+  );
+
   const activeVenture = useMemo(() => resolveActive(state), [state]);
+  const myPermission: VenturePermission = activeVenture?.myPermission ?? "Owner";
   /** Current backend-shaped view of a venture, used to fill gaps in partial update responses. */
   const ventureFromStore = (id: string): ApiVenture | null => {
     const v = state.ventures.find((x) => x.id === id);
@@ -219,6 +250,11 @@ export function VentureLabProvider({ children }: { children: React.ReactNode }) 
     ventures: state.ventures,
     activeVenture,
     notifications: state.notifications,
+
+    myPermission,
+    isOwner: myPermission === "Owner",
+    canEdit: myPermission !== "Viewer",
+    isReadOnly: myPermission === "Viewer",
 
     /* ---------------- Ventures ---------------- */
     setActiveVenture: (id) => setState((s) => ({ ...s, activeVentureId: id })),
@@ -333,49 +369,16 @@ export function VentureLabProvider({ children }: { children: React.ReactNode }) 
       }),
 
     /* ---------------- Team ---------------- */
-    inviteMember: (input) =>
-      mutateActive((v) => {
-        const member: TeamMember = {
-          id: uid("tm"),
-          name: input.name.trim(),
-          email: input.email.trim().toLowerCase(),
-          title: input.category,
-          category: input.category,
-          status: "Invited",
-          isOwner: false,
-          canRead: input.canRead || input.canWrite,
-          canWrite: input.canWrite,
-        };
-        v.team.push(member);
-      }),
-
-    setPermission: (memberId, perm, value) =>
-      mutateActive((v) => {
-        const m = v.team.find((x) => x.id === memberId);
-        if (!m || m.isOwner) return;
-        if (perm === "write") {
-          m.canWrite = value;
-          if (value) m.canRead = true; // write implies read
-        } else {
-          m.canRead = value;
-          if (!value) m.canWrite = false; // no read ⇒ no write
-        }
-      }),
-
-    setMemberCategory: (memberId, category) =>
-      mutateActive((v) => {
-        const m = v.team.find((x) => x.id === memberId);
-        if (m && !m.isOwner) m.category = category;
-      }),
-
-    removeMember: (memberId) =>
-      mutateActive((v) => {
-        if (v.team.find((m) => m.id === memberId)?.isOwner) return;
-        v.team = v.team.filter((m) => m.id !== memberId);
-        Object.values(v.execution.roadmaps).forEach((ms) =>
-          ms.forEach((m) => m.tasks.forEach((t) => t.assigneeId === memberId && (t.assigneeId = null))),
-        );
-      }),
+    setCollaboratorCount,
+    invitations,
+    respondInvitation: async (inv, response) => {
+      await teamService.respondInvitation(inv.name, response);
+      setInvitations((xs) => xs.filter((x) => x.name !== inv.name));
+      if (response !== "Accepted") return;
+      await reload();
+      // Open the venture they just joined.
+      setState((s) => (s.ventures.some((v) => v.id === inv.venture) ? { ...s, activeVentureId: inv.venture } : s));
+    },
 
     /* ---------------- Notifications ---------------- */
     markNotificationRead: (id) =>

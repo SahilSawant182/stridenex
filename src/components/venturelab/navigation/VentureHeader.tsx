@@ -23,6 +23,7 @@ import NotificationDropdown from "@/components/notifications/NotificationDropdow
 import { BMC_BLOCKS, stageBadge, STRIDENEX_HOME, VENTURE_NAV } from "@/lib/venturelab/constants";
 import { allTasks, activeRoadmap, initials } from "@/lib/venturelab/utils";
 import type { BmcBlockId } from "@/types/venturelab";
+import { useAuth } from "@/context/AuthContext";
 import { useVentureLab } from "../VentureLabProvider";
 import { useToast } from "@/context/ToastContext";
 import {
@@ -197,7 +198,7 @@ function VentureSwitcher({ onCreate }: { onCreate: () => void }) {
             <span className="min-w-0 flex-1">
               <span className="block truncate font-semibold text-slate-900">{v.name}</span>
               <span className="block truncate text-xs text-slate-500">
-                {[v.sector, v.stage].filter(Boolean).join(" · ")}
+                {[v.isShared ? (v.myPermission === "Viewer" ? "Shared · Read Only" : "Shared · Editor") : null, v.sector, v.stage].filter(Boolean).join(" · ")}
               </span>
             </span>
             {v.id === activeVenture?.id && <Check className="h-4 w-4 text-[#0f0fbd]" aria-label="Active" />}
@@ -217,10 +218,10 @@ function Notifications() {
 }
 
 function UserMenu() {
-  const { activeVenture, refresh } = useVentureLab();
+  const { refresh } = useVentureLab();
+  const { fullName, currentUser } = useAuth();
   const router = useRouter();
-  const owner = activeVenture?.team.find((m) => m.isOwner);
-  const name = owner?.name ?? "Founder";
+  const name = fullName || currentUser?.split("@")[0] || "Founder";
 
   return (
     <Dropdown>
@@ -237,7 +238,7 @@ function UserMenu() {
       <DropdownContent className="w-[240px]">
         <div className="px-3 py-2">
           <p className="text-sm font-bold text-slate-900">{name}</p>
-          <p className="truncate text-xs text-slate-500">{owner?.email}</p>
+          <p className="truncate text-xs text-slate-500">{currentUser}</p>
         </div>
         <DropdownSeparator />
         <DropdownItem onSelect={() => void refresh()}>

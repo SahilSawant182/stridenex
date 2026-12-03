@@ -1,13 +1,12 @@
 "use client";
 
 import { formatDistanceToNow, parseISO } from "date-fns";
-import { Archive, ArchiveRestore, ArrowRight, Calendar, Copy, MoreVertical, Pencil, Flag, Trash2 } from "lucide-react";
+import { Archive, ArchiveRestore, ArrowRight, Calendar, Copy, Eye, MoreVertical, Pencil, PenLine, Flag, Trash2, Users } from "lucide-react";
 import type { Venture } from "@/types/venturelab";
 import { stageBadge } from "@/lib/venturelab/constants";
 import { initials, nextMilestone, ventureProgress, weekLabel } from "@/lib/venturelab/utils";
 import { cn } from "@/lib/utils";
 import {
-  AvatarStack,
   Badge,
   Card,
   Dropdown,
@@ -27,6 +26,18 @@ export interface VentureCardActions {
   onDuplicate: (v: Venture) => void;
 }
 
+/** "Shared · Editor" / "Shared · Read Only" pill for ventures someone else owns. */
+export function SharedBadge({ venture }: { venture: Venture }) {
+  if (!venture.isShared) return null;
+  const editor = venture.myPermission === "Editor";
+  return (
+    <Badge data-shared={venture.myPermission} className={editor ? "bg-indigo-50 text-indigo-800 ring-indigo-200" : "bg-amber-50 text-amber-800 ring-amber-200"}>
+      {editor ? <PenLine className="h-3 w-3" aria-hidden /> : <Eye className="h-3 w-3" aria-hidden />}
+      Shared · {editor ? "Editor" : "Read Only"}
+    </Badge>
+  );
+}
+
 export default function VentureCard({
   venture,
   isActive,
@@ -42,6 +53,8 @@ export default function VentureCard({
 }) {
   const progress = venture.overallProgress ?? ventureProgress(venture);
   const next = nextMilestone(venture);
+  const isOwner = venture.myPermission === "Owner";
+  const canEdit = venture.myPermission !== "Viewer";
 
   return (
     <Card
@@ -64,6 +77,7 @@ export default function VentureCard({
             {venture.sector && <Badge className="bg-slate-100 text-slate-700 ring-slate-200">{venture.sector}</Badge>}
             <Badge className={stageBadge(venture.stage)}>{venture.stage}</Badge>
             {venture.archived && <Badge className="bg-slate-800 text-white ring-slate-800">Archived</Badge>}
+            <SharedBadge venture={venture} />
           </div>
         </div>
         {actions && (
@@ -74,20 +88,28 @@ export default function VentureCard({
               </IconButton>
             </DropdownTrigger>
             <DropdownContent>
-              <DropdownItem onSelect={() => actions.onEdit(venture)}>
-                <Pencil className="h-4 w-4" aria-hidden /> Edit details
-              </DropdownItem>
+              {canEdit && (
+                <DropdownItem onSelect={() => actions.onEdit(venture)}>
+                  <Pencil className="h-4 w-4" aria-hidden /> Edit details
+                </DropdownItem>
+              )}
               <DropdownItem onSelect={() => actions.onDuplicate(venture)}>
                 <Copy className="h-4 w-4" aria-hidden /> Duplicate
               </DropdownItem>
-              <DropdownSeparator />
-              <DropdownItem onSelect={() => actions.onArchiveToggle(venture)} tone={venture.archived ? "default" : "danger"}>
-                {venture.archived ? <ArchiveRestore className="h-4 w-4" aria-hidden /> : <Archive className="h-4 w-4" aria-hidden />}
-                {venture.archived ? "Restore" : "Archive"}
-              </DropdownItem>
-              <DropdownItem onSelect={() => actions.onDelete(venture)} tone="danger">
-                <Trash2 className="h-4 w-4" aria-hidden /> Delete
-              </DropdownItem>
+              {canEdit && (
+                <>
+                  <DropdownSeparator />
+                  <DropdownItem onSelect={() => actions.onArchiveToggle(venture)} tone={venture.archived ? "default" : "danger"}>
+                    {venture.archived ? <ArchiveRestore className="h-4 w-4" aria-hidden /> : <Archive className="h-4 w-4" aria-hidden />}
+                    {venture.archived ? "Restore" : "Archive"}
+                  </DropdownItem>
+                </>
+              )}
+              {isOwner && (
+                <DropdownItem onSelect={() => actions.onDelete(venture)} tone="danger">
+                  <Trash2 className="h-4 w-4" aria-hidden /> Delete
+                </DropdownItem>
+              )}
             </DropdownContent>
           </Dropdown>
         )}
@@ -123,9 +145,18 @@ export default function VentureCard({
       </p>
 
       <div className="mt-auto flex items-center justify-between gap-3 pt-3">
-        <div className="flex min-w-0 items-center gap-3">
-          <AvatarStack names={venture.team.map((m) => m.name)} />
-        </div>
+        <p className="flex min-w-0 items-center gap-1.5 text-xs font-medium text-slate-500">
+          <Users className="h-3.5 w-3.5 shrink-0" aria-hidden />
+          <span className="truncate">
+            {isOwner
+              ? venture.collaborators
+                ? `You + ${venture.collaborators} collaborator${venture.collaborators === 1 ? "" : "s"}`
+                : "You own this venture"
+              : venture.myPermission === "Editor"
+                ? "You can edit"
+                : "You can view"}
+          </span>
+        </p>
         <VLButton size="sm" variant={isActive ? "primary" : "outline"} onClick={() => onOpen(venture)}>
           Open Venture <ArrowRight className="h-4 w-4" aria-hidden />
         </VLButton>
