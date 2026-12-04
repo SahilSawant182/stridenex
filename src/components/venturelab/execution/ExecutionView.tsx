@@ -223,10 +223,22 @@ function ExecutionBody() {
   const openTaskForm = (status?: TaskStatus) =>
     setTaskForm({ key: Date.now(), status });
 
+  const showAssignmentToast = (task: VentureTask, student: string) => {
+    const assignee = x.assignable.find((member) => member.student === student);
+    const assignedToSelf =
+      me?.student === student ||
+      (assignee?.student_email.toLowerCase() === currentUser?.toLowerCase());
+    showToast(
+      `“${task.title}” assigned to ${assignedToSelf ? "you" : assignee?.student_name ?? student}`,
+      "success",
+    );
+  };
+
   const submitTask = async (v: TaskFormValues) => {
     const t = await x.createTask(v);
     setTaskForm(null);
-    showToast(`Task “${t.title}” created`, "success");
+    if (t.assigned_to) showAssignmentToast(t, t.assigned_to);
+    else showToast(`Task “${t.title}” created`, "success");
   };
 
   const moveTask = (t: VentureTask, s: TaskStatus) =>
@@ -238,6 +250,12 @@ function ExecutionBody() {
   const detailTask = openTask
     ? x.tasks.find((t) => t.name === openTask)
     : undefined;
+
+  const assignTask = async (student: string | null) => {
+    if (!detailTask) return;
+    await x.assignTask(detailTask, student);
+    if (student) showAssignmentToast(detailTask, student);
+  };
 
   // The student's pick, else the archetype already saved on the venture.
   const savedArchetype = archetypes.list.some(
@@ -674,7 +692,7 @@ function ExecutionBody() {
           assignees={people}
           actions={{
             onUpdate: (patch) => x.updateTask(detailTask, patch),
-            onAssign: (student) => x.assignTask(detailTask, student),
+            onAssign: assignTask,
             onAddItem: (text) => x.addChecklistItem(detailTask, text),
             onUpdateItem: (row, patch) =>
               x.updateChecklistItem(detailTask, row, patch),
