@@ -6,7 +6,7 @@
 // document id and persisted to localStorage; the Execution Hub and the Team tab
 // read and write the backend directly.
 
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useAuth } from "@/context/AuthContext";
 import {
   VENTURE_DEFAULT_STAGE,
@@ -16,10 +16,11 @@ import {
   type ApiVenture,
 } from "@/services/venture.services";
 import { teamService, toPermission, type PendingInvitation, type VenturePermission } from "@/services/team.services";
-import type { CanvasBlocks, Venture, VentureNotification } from "@/types/venturelab";
+import { executionService } from "@/services/execution.services";
+import type { CanvasBlocks, RoadmapSummary, Venture, VentureNotification } from "@/types/venturelab";
 import { createBlankVenture } from "@/lib/venturelab/mockData";
 import { ventureStore, type PersistedState } from "@/lib/venturelab/store";
-import { cloneBlocks } from "@/lib/venturelab/utils";
+import { cloneBlocks, sameRoadmap, summarizeRoadmap } from "@/lib/venturelab/utils";
 
 export interface VentureLabContextValue {
   ready: boolean;
@@ -56,6 +57,10 @@ export interface VentureLabContextValue {
   // this local copy is only a cache for Overview progress and header search.
   /** Replace the cached canvas with the server's latest. */
   replaceCanvasBlocks: (blocks: CanvasBlocks) => void;
+
+  // Execution
+  /** Record a venture's live roadmap totals (the Execution Hub calls this on every change). */
+  setRoadmap: (id: string, roadmap: RoadmapSummary) => void;
 
   // Team
   /** Record how many accepted collaborators a venture has (from the Team tab). */
@@ -222,6 +227,53 @@ export function VentureLabProvider({ children }: { children: React.ReactNode }) 
     [setState],
   );
 
+  /** Re-read one venture (stage, overall_progress…) after an action the backend may have advanced it on. */
+  const syncVenture = useCallback(
+    async (id: string) => {
+      try {
+        const api = await ventureService.details(id);
+        if (api?.name) upsertApi(api);
+      } catch {
+        /* the list data is still good enough to show the venture */
+      }
+    },
+    [upsertApi],
+  );
+
+  const setRoadmap = useCallback(
+    (id: string, roadmap: RoadmapSummary) =>
+      setState((s) =>
+        s.ventures.some((v) => v.id === id && !sameRoadmap(v.roadmap, roadmap))
+          ? { ...s, ventures: s.ventures.map((v) => (v.id === id ? { ...v, roadmap } : v)) }
+          : s,
+      ),
+    [setState],
+  );
+
+  /*
+   * Live roadmap totals + team size for Overview / cards: fetched once per venture per session
+   * (after that the Execution Hub keeps the open venture current). Failures leave the
+   * venture without totals, which shows as 0 / "No roadmap yet".
+   */
+  const roadmapLoaded = useRef(new Set<string>());
+  const ventureIds = state.ventures.filter((v) => !v.archived).map((v) => v.id).join(",");
+  useEffect(() => {
+    if (sync.loading || sync.error || !ventureIds) return;
+    for (const id of ventureIds.split(",")) {
+      if (roadmapLoaded.current.has(id)) continue;
+      roadmapLoaded.current.add(id);
+      Promise.all([executionService.getMilestones(id), executionService.getTasks({ venture: id })]).then(
+        ([milestones, { tasks }]) => setRoadmap(id, summarizeRoadmap(milestones, tasks)),
+        () => roadmapLoaded.current.delete(id),
+      );
+      // Accepted collaborators, for the journey's Team step (also kept current by the Team tab).
+      teamService.getTeamMembers(id).then(
+        (team) => setCollaboratorCount(id, team.data.filter((m) => m.invitation_status === "Accepted").length),
+        () => undefined,
+      );
+    }
+  }, [ventureIds, sync.loading, sync.error, setRoadmap, setCollaboratorCount]);
+
   const activeVenture = useMemo(() => resolveActive(state), [state]);
   const myPermission: VenturePermission = activeVenture?.myPermission ?? "Owner";
   /** Current backend-shaped view of a venture, used to fill gaps in partial update responses. */
@@ -352,14 +404,7 @@ export function VentureLabProvider({ children }: { children: React.ReactNode }) 
       });
     },                                                                                                                                                                                                                                                                                                                
 
-    syncVenture: async (id) => {
-      try {
-        const api = await ventureService.details(id);
-        if (api?.name) upsertApi(api);
-      } catch {
-        /* the list data is still good enough to open the venture */
-      }
-    },
+    syncVenture,
 
     /* ---------------- Canvas (cache) ---------------- */
     replaceCanvasBlocks: (blocks) =>
@@ -367,6 +412,9 @@ export function VentureLabProvider({ children }: { children: React.ReactNode }) 
         v.canvas.blocks = cloneBlocks(blocks);
         v.canvas.dirty = false;
       }),
+
+    /* ---------------- Execution ---------------- */
+    setRoadmap,
 
     /* ---------------- Team ---------------- */
     setCollaboratorCount,

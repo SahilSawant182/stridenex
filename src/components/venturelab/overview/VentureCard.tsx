@@ -1,10 +1,10 @@
 "use client";
 
-import { formatDistanceToNow, parseISO } from "date-fns";
+import { format, formatDistanceToNow, parseISO } from "date-fns";
 import { Archive, ArchiveRestore, ArrowRight, Calendar, Copy, Eye, MoreVertical, Pencil, PenLine, Flag, Trash2, Users } from "lucide-react";
 import type { Venture } from "@/types/venturelab";
 import { stageBadge } from "@/lib/venturelab/constants";
-import { initials, nextMilestone, ventureProgress, weekLabel } from "@/lib/venturelab/utils";
+import { initials, nextMilestone, ventureProgress } from "@/lib/venturelab/utils";
 import { cn } from "@/lib/utils";
 import {
   Badge,
@@ -132,10 +132,12 @@ export default function VentureCard({
             <p className="min-w-0 text-slate-700">
               <span className="text-slate-500">Next: </span>
               <span className="font-semibold">{next.title}</span>
-              <span className="text-slate-500"> · {weekLabel(next.startWeek, next.endWeek)}</span>
+              {next.targetDate && <span className="text-slate-500"> · due {format(parseISO(next.targetDate), "d MMM")}</span>}
             </p>
-          ) : (
+          ) : venture.roadmap?.milestonesTotal ? (
             <p className="text-slate-700">All milestones complete 🎉</p>
+          ) : (
+            <p className="text-slate-500">No roadmap yet — start one in the Execution Hub.</p>
           )}
         </div>
       )}

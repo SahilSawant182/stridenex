@@ -35,6 +35,18 @@ export interface Venture {
   isShared: boolean;
   /** Accepted collaborators (owner excluded), once the Team tab has loaded them. */
   collaborators?: number;
+  /** Live Execution Hub totals from the backend; absent until they have been loaded. */
+  roadmap?: RoadmapSummary;
+}
+
+/** Backend roadmap (milestones + tasks) boiled down for Overview, cards and the journey. */
+export interface RoadmapSummary {
+  milestonesDone: number;
+  milestonesTotal: number;
+  tasksDone: number;
+  tasksTotal: number;
+  /** First milestone that isn't Completed, in sequence order. */
+  next: { title: string; targetDate: string | null } | null;
 }
 
 /* ------------------------------------------------------------------ */

@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import type { BmcBlockId, CanvasBlocks } from "@/types/venturelab";
 import { BMC_BLOCKS, bmcBlockIdByName } from "@/lib/venturelab/constants";
 import { emptyCanvas } from "@/lib/venturelab/utils";
+import { useVentureLab } from "../VentureLabProvider";
 import {
   canvasService,
   type ActiveCanvasData,
@@ -65,6 +66,9 @@ export function useCanvas(ventureId: string) {
   const [state, setState] = useState<State>({ canvas: null, notes: emptyNotes(), names: {}, versions: [], loading: true, error: null });
   const [viewing, setViewing] = useState<Viewing>(null);
   const [viewLoading, setViewLoading] = useState(false);
+  const { syncVenture } = useVentureLab();
+  /** Canvas events (creating the canvas, adding items) can move the venture to the Canvas stage. */
+  const syncStage = () => void syncVenture(ventureId);
 
   const fetchAll = () =>
     Promise.all([canvasService.getActiveCanvas(ventureId), canvasService.getCanvasVersions(ventureId)]).then(([canvas, versions]) => {
@@ -75,7 +79,12 @@ export function useCanvas(ventureId: string) {
   useEffect(() => {
     let cancelled = false;
     fetchAll().then(
-      (s) => !cancelled && setState(s),
+      (s) => {
+        if (cancelled) return;
+        setState(s);
+        // get_active_canvas creates the canvas for a brand-new venture.
+        void syncVenture(ventureId);
+      },
       (e) => !cancelled && setState((p) => ({ ...p, loading: false, error: errMsg(e) })),
     );
     return () => {
@@ -108,6 +117,7 @@ export function useCanvas(ventureId: string) {
     });
     if (note) setNotes((n) => ({ ...n, [block]: [...n[block], note] }));
     else await reload(); // the backend didn't echo the row, so read it back to get its id
+    syncStage();
   };
 
   /** Optimistic edit; rolls back and rethrows if the server refuses. */

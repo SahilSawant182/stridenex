@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { useVentureLab } from "../VentureLabProvider";
 import { discoveryStoryService, parseChips, type StoryAnswer, type StoryChapter } from "@/services/discoveryStory.services";
 
 export interface ChapterDraft {
@@ -60,6 +61,7 @@ type State = {
 export function useDiscoveryStory(ventureId: string) {
   const [state, setState] = useState<State>({ chapters: [], drafts: {}, saved: {}, loading: true, error: null });
   const [saving, setSaving] = useState(false);
+  const { syncVenture } = useVentureLab();
 
   const fetchAll = () =>
     Promise.all([discoveryStoryService.getChapters(), discoveryStoryService.getAnswers(ventureId)]).then(([chapters, rows]) => {
@@ -136,6 +138,8 @@ export function useDiscoveryStory(ventureId: string) {
           p.chapters.map((ch) => [ch.name, { ...(p.drafts[ch.name] ?? EMPTY), rowName: confirmed[ch.name]?.rowName ?? p.drafts[ch.name]?.rowName }]),
         ),
       }));
+      // Saving the story can move the venture to the Story stage.
+      void syncVenture(ventureId);
       return true;
     } finally {
       setSaving(false);
