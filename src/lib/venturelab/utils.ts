@@ -6,6 +6,7 @@ import type {
   CanvasBlocks,
   JourneyStep,
   Milestone,
+  RoadmapSummary,
   RoadmapTask,
   TaskStatus,
   Venture,
@@ -140,20 +141,64 @@ export function activeRoadmap(v: Venture): Milestone[] {
   return v.execution.roadmaps[v.execution.activeTemplate];
 }
 
-export function nextMilestone(v: Venture): Milestone | null {
-  return activeRoadmap(v).find((m) => milestoneStatus(m) !== "Completed") ?? null;
+/** Summary of backend milestones + tasks (field names as the Execution Hub API returns them). */
+export function summarizeRoadmap(
+  milestones: { title: string; status: string; sequence: number; target_date: string | null }[],
+  tasks: { status: string }[],
+): RoadmapSummary {
+  const next = [...milestones].sort((a, b) => a.sequence - b.sequence).find((m) => m.status !== "Completed");
+  return {
+    milestonesDone: milestones.filter((m) => m.status === "Completed").length,
+    milestonesTotal: milestones.length,
+    tasksDone: tasks.filter((t) => t.status === "Done").length,
+    tasksTotal: tasks.length,
+    next: next ? { title: next.title, targetDate: next.target_date } : null,
+  };
+}
+
+export const sameRoadmap = (a: RoadmapSummary | undefined, b: RoadmapSummary) => !!a && JSON.stringify(a) === JSON.stringify(b);
+
+/** Next unfinished backend milestone (null before the roadmap is loaded or when all are done). */
+export function nextMilestone(v: Venture): RoadmapSummary["next"] {
+  return v.roadmap?.next ?? null;
 }
 
 export function completedMilestones(v: Venture): number {
-  return activeRoadmap(v).filter((m) => m.tasks.length > 0 && milestoneStatus(m) === "Completed").length;
+  return v.roadmap?.milestonesDone ?? 0;
+}
+
+/** Share of the venture's backend tasks that are Done (0 until the roadmap is loaded). */
+export function executionCompletion(v: Venture): number {
+  const r = v.roadmap;
+  return r && r.tasksTotal > 0 ? Math.round((r.tasksDone / r.tasksTotal) * 100) : 0;
 }
 
 /* ------------------------------------------------------------------ */
 /* Venture-level progress & journey                                    */
 /* ------------------------------------------------------------------ */
 
-/** Discovery is done once the generated canvas has customers and a value proposition. */
-const discoveryDone = (v: Venture) => v.canvas.blocks.cs.length > 0 && v.canvas.blocks.vp.length > 0;
+/** Backend pipeline; `Venture.stage` only ever moves forward through it. */
+const STAGE_ORDER = ["Discovery", "Story", "Canvas", "Execution", "Launched"];
+/** True once the venture's backend stage is at or past `stage` (unknown stages count as not reached). */
+export const stageReached = (v: Venture, stage: string) => {
+  const at = STAGE_ORDER.indexOf(v.stage);
+  return at >= 0 && at >= STAGE_ORDER.indexOf(stage);
+};
+
+/**
+ * Discovery is done once the story is saved (stage Story+), or — from the local canvas
+ * cache — once the canvas has customers and a value proposition.
+ */
+const discoveryDone = (v: Venture) => stageReached(v, "Story") || (v.canvas.blocks.cs.length > 0 && v.canvas.blocks.vp.length > 0);
+
+/**
+ * Canvas completeness: the cached canvas, or 100 once the venture has moved on to
+ * Execution (the backend only gets there after the canvas stage).
+ */
+const canvasDone = (v: Venture) => (stageReached(v, "Execution") ? 100 : canvasCompleteness(v.canvas.blocks));
+
+/** Roadmap completion; a Launched venture has finished all its milestones. */
+const roadmapDone = (v: Venture) => (stageReached(v, "Launched") ? 100 : executionCompletion(v));
 
 /**
  * Weighted progress: discovery 10%, canvas 40%, roadmap 40%, team 10%.
@@ -161,8 +206,8 @@ const discoveryDone = (v: Venture) => v.canvas.blocks.cs.length > 0 && v.canvas.
  */
 export function ventureProgress(v: Venture): number {
   const discovery = discoveryDone(v) ? 100 : 0;
-  const canvas = canvasCompleteness(v.canvas.blocks);
-  const roadmap = roadmapCompletion(activeRoadmap(v));
+  const canvas = canvasDone(v);
+  const roadmap = roadmapDone(v);
   const team = (v.collaborators ?? 0) >= 1 ? 100 : 0;
   return Math.round(discovery * 0.1 + canvas * 0.4 + roadmap * 0.4 + team * 0.1);
 }
@@ -170,12 +215,7 @@ export function ventureProgress(v: Venture): number {
 /** Sequential journey: the first unfinished step is "In Progress", later ones "Upcoming". */
 export function journeySteps(v: Venture | null): JourneyStep[] {
   const done = v
-    ? [
-        discoveryDone(v),
-        canvasCompleteness(v.canvas.blocks) === 100,
-        roadmapCompletion(activeRoadmap(v)) === 100,
-        (v.collaborators ?? 0) >= 1,
-      ]
+    ? [discoveryDone(v), canvasDone(v) === 100, roadmapDone(v) === 100, (v.collaborators ?? 0) >= 1]
     : [false, false, false, false];
 
   const base: Omit<JourneyStep, "status">[] = [

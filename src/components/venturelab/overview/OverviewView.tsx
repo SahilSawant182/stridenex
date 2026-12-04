@@ -21,7 +21,7 @@ export default function OverviewView() {
   const live = ventures.filter((v) => !v.archived);
   const ordered = [...live].sort((a, b) => (a.id === activeVenture?.id ? -1 : b.id === activeVenture?.id ? 1 : 0));
   const milestonesDone = live.reduce((n, v) => n + completedMilestones(v), 0);
-  const avgProgress = live.length ? Math.round(live.reduce((n, v) => n + ventureProgress(v), 0) / live.length) : 0;
+  const avgProgress = live.length ? Math.round(live.reduce((n, v) => n + (v.overallProgress ?? ventureProgress(v)), 0) / live.length) : 0;
   const { fullName } = useAuth();
   const firstName = fullName?.split(" ")[0] || "Founder";
 

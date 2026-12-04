@@ -12,6 +12,8 @@ import {
   type VentureTask,
 } from "@/services/execution.services";
 import { teamService, type AssignableMember } from "@/services/team.services";
+import { summarizeRoadmap } from "@/lib/venturelab/utils";
+import { useVentureLab } from "../VentureLabProvider";
 
 export const errMsg = (e: unknown) => (e instanceof Error && e.message ? e.message : "Something went wrong. Please try again.");
 
@@ -34,9 +36,51 @@ function percentFor(status: MilestoneStatus, current: number): number | undefine
   return current >= 100 ? 50 : undefined; // reopening a finished milestone
 }
 
+/**
+ * Mirror of the backend's milestone rule, applied optimistically: completion is the share
+ * of the milestone's tasks that are Done; a Pending milestone becomes In Progress once a
+ * task is Done, a Completed one reopens to In Progress when it no longer is 100%.
+ * A milestone without tasks keeps its values.
+ */
+export function recomputeMilestone(milestoneName: string | null, tasksList: VentureTask[], milestonesList: VentureMilestone[]): VentureMilestone[] {
+  if (!milestoneName) return milestonesList;
+  return milestonesList.map((m) => {
+    if (m.name !== milestoneName) return m;
+    const msTasks = tasksList.filter((t) => t.milestone === milestoneName);
+    if (!msTasks.length) return m;
+    const doneCount = msTasks.filter((t) => t.status === "Done").length;
+    const pct = Math.round((doneCount / msTasks.length) * 100);
+    const status: MilestoneStatus =
+      pct === 100
+        ? "Completed"
+        : doneCount > 0 && m.status === "Pending"
+          ? "In Progress"
+          : m.status === "Completed"
+            ? "In Progress"
+            : m.status;
+    return pct === m.completion_percent && status === m.status ? m : { ...m, completion_percent: pct, status };
+  });
+}
+
 /** Execution Hub data for one venture. Mount it keyed by venture id. */
 export function useExecution(ventureId: string) {
   const [state, setState] = useState<State>({ loading: true, error: null, milestones: [], tasks: [] });
+  const { setRoadmap, syncVenture } = useVentureLab();
+
+  // Keep Overview, venture cards and the journey in step with every change made here.
+  useEffect(() => {
+    if (!state.loading && !state.error) setRoadmap(ventureId, summarizeRoadmap(state.milestones, state.tasks));
+  }, [ventureId, state.loading, state.error, state.milestones, state.tasks, setRoadmap]);
+
+  /** Re-read milestones so the server's own completion / status values win. */
+  const syncMilestones = () =>
+    executionService
+      .getMilestones(ventureId)
+      .then((milestones) => setState((p) => ({ ...p, milestones })))
+      .catch(() => undefined);
+
+  /** The backend may have moved the venture's stage forward (Execution / Launched). */
+  const syncStage = () => void syncVenture(ventureId);
 
   const reload = () => fetchAll(ventureId).then(setState);
 
@@ -63,6 +107,7 @@ export function useExecution(ventureId: string) {
     const res = await executionService.applyRoadmapTemplate(ventureId, archetype);
     const next = await fetchAll(ventureId);
     setState(next);
+    syncStage();
     return {
       ...res,
       total_milestones: res.total_milestones || next.milestones.length,
@@ -76,6 +121,7 @@ export function useExecution(ventureId: string) {
     const m = await executionService.createMilestone({ venture: ventureId, title: title.trim(), target_date: targetDate, sequence });
     if (m.name) setState((p) => ({ ...p, milestones: [...p.milestones, m].sort((a, b) => a.sequence - b.sequence) }));
     else await reload();
+    syncStage();
   };
 
   /** Optimistic update; rolls back and rethrows if the server refuses. */
@@ -91,6 +137,7 @@ export function useExecution(ventureId: string) {
     try {
       const saved = await executionService.updateMilestone({ name: m.name, ...body });
       if (saved) put(saved);
+      if (body.status === "Completed") syncStage();
     } catch (e) {
       put(m);
       throw e;
@@ -105,6 +152,7 @@ export function useExecution(ventureId: string) {
       .getTasks({ venture: ventureId })
       .then(({ tasks }) => setState((p) => ({ ...p, tasks })))
       .catch(() => {});
+    syncStage();
   };
 
   /* ---------------- Tasks ---------------- */
@@ -137,8 +185,14 @@ export function useExecution(ventureId: string) {
     const t = await executionService.createTask({ ...payload, venture: ventureId, status, order_in_column: order });
     // Older responses may leave out the assignee's display name.
     if (t.assigned_to && !t.assigned_to_name) t.assigned_to_name = assignable.find((m) => m.student === t.assigned_to)?.student_name ?? null;
-    if (t.name) setState((p) => ({ ...p, tasks: [...p.tasks, t] }));
-    else await reload();
+    if (t.name) {
+      setState((p) => {
+        const tasks = [...p.tasks, t];
+        return { ...p, tasks, milestones: recomputeMilestone(t.milestone, tasks, p.milestones) };
+      });
+    } else await reload();
+    void syncMilestones();
+    syncStage();
     return t;
   };
 
@@ -168,13 +222,32 @@ export function useExecution(ventureId: string) {
   /** Optimistic field update; rolls back and rethrows if the server refuses. */
   const updateTask = async (task: VentureTask, patch: TaskPatch) => {
     const before = current(task.name) ?? task;
-    setTask(task.name, (t) => ({ ...t, ...patch }));
+    const statusChanged = patch.status !== undefined && patch.status !== before.status;
+    const milestonesBefore = state.milestones;
+    // Task and its milestone's progress move in the same render.
+    setState((p) => {
+      const tasks = p.tasks.map((t) => (t.name === task.name ? { ...t, ...patch } : t));
+      return { ...p, tasks, milestones: statusChanged ? recomputeMilestone(before.milestone, tasks, p.milestones) : p.milestones };
+    });
     try {
       const saved = await inOrder(task.name, () => executionService.updateTask(task.name, patch));
       // Keep the checklist we hold (it may have changed while the request was in flight).
       if (saved) setTask(task.name, (t) => ({ ...saved, checklist: t.checklist }));
+      if (statusChanged) {
+        // Server values win; finishing the last milestone can also move the venture to Launched.
+        void syncMilestones();
+        syncStage();
+      }
     } catch (e) {
-      setTask(task.name, (t) => ({ ...t, ...Object.fromEntries(Object.keys(patch).map((k) => [k, before[k as keyof VentureTask]])) }));
+      setState((p) => {
+        const tasks = p.tasks.map((t) =>
+          t.name === task.name ? { ...t, ...Object.fromEntries(Object.keys(patch).map((k) => [k, before[k as keyof VentureTask]])) } : t,
+        );
+        // Put back the milestone values we replaced (only that milestone, so other changes survive).
+        const old = milestonesBefore.find((m) => m.name === before.milestone);
+        const milestones = statusChanged && old ? p.milestones.map((m) => (m.name === old.name ? old : m)) : p.milestones;
+        return { ...p, tasks, milestones };
+      });
       throw e;
     }
   };
@@ -200,9 +273,28 @@ export function useExecution(ventureId: string) {
     return updateTask(task, { status, order_in_column: order });
   };
 
+  /** Optimistic; the task and its milestone's progress come back if the server refuses. */
   const deleteTask = async (task: VentureTask) => {
-    await inOrder(task.name, () => executionService.deleteTask(task.name));
-    setState((p) => ({ ...p, tasks: p.tasks.filter((t) => t.name !== task.name) }));
+    const index = state.tasks.findIndex((t) => t.name === task.name);
+    const removed = current(task.name) ?? task;
+    const oldMilestone = state.milestones.find((m) => m.name === removed.milestone);
+    setState((p) => {
+      const tasks = p.tasks.filter((t) => t.name !== task.name);
+      return { ...p, tasks, milestones: recomputeMilestone(removed.milestone, tasks, p.milestones) };
+    });
+    try {
+      await inOrder(task.name, () => executionService.deleteTask(task.name));
+    } catch (e) {
+      setState((p) => {
+        const tasks = [...p.tasks];
+        tasks.splice(index < 0 ? tasks.length : index, 0, removed);
+        const milestones = oldMilestone ? p.milestones.map((m) => (m.name === oldMilestone.name ? oldMilestone : m)) : p.milestones;
+        return { ...p, tasks, milestones };
+      });
+      throw e;
+    }
+    void syncMilestones();
+    syncStage();
   };
 
   /* ---------------- Checklist ---------------- */
