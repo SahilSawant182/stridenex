@@ -37,7 +37,12 @@ function printableHtml(name: string, version: string, blocks: CanvasBlocks) {
     h3 span { background:#0f0fbd; color:#fff; border-radius: 4px; padding: 0 5px; font-size: 10px; }
     ul { margin: 0; padding-left: 14px; font-size: 10px; line-height: 1.35; } em { color: #b45309; }
     footer { margin-top: 6px; font-size: 9px; color:#64748b; text-align:right; }
+    /* Faint diagonal brand mark behind the canvas; position:fixed repeats it on every printed page. */
+    .watermark { position: fixed; inset: 0; display:flex; align-items:center; justify-content:center; pointer-events:none; z-index: 0; }
+    .watermark span { transform: rotate(-30deg); font-size: 140px; font-weight: 800; letter-spacing: 8px; color: #0f0fbd; opacity: 0.05; white-space: nowrap; user-select: none; }
+    header, .grid, footer { position: relative; z-index: 1; }
   </style></head><body>
+  <div class="watermark" aria-hidden="true"><span>StrideNex</span></div>
   <header><h1>${escapeHtml(name)} — Business Model Canvas</h1><p>${escapeHtml(version)} · ${new Date().toLocaleDateString()}</p></header>
   <div class="grid">${BMC_STORY_ORDER.map(cell).join("")}</div>
   <footer>Generated with StrideNex VentureLab</footer>
