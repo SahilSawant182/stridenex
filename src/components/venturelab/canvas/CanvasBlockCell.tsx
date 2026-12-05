@@ -1,13 +1,14 @@
 "use client";
 
 import { useState } from "react";
-import { BadgeCheck, Check, FlaskConical, Loader2, Pencil, Plus, Trash2, X } from "lucide-react";
+import Link from "next/link";
+import { ArrowRight, BadgeCheck, Check, CheckCircle2, Circle, FlaskConical, Loader2, Pencil, PlayCircle, Plus, Trash2, Unlink, X } from "lucide-react";
 import type { BmcBlockId } from "@/types/venturelab";
-import type { CanvasNote } from "@/services/canvas.services";
+import type { BlockStatus, BMCBlockProgress, CanvasNote } from "@/services/canvas.services";
 import { BMC_ACCENTS, BMC_BLOCKS, BMC_ICONS } from "@/lib/venturelab/constants";
 import { cn } from "@/lib/utils";
 import { useToast } from "@/context/ToastContext";
-import { VLButton } from "../shared/primitives";
+import { Modal, VLButton } from "../shared/primitives";
 import { errMsg } from "./useCanvas";
 
 export interface BlockActions {
@@ -71,6 +72,89 @@ function StatusPill({ assumption, onToggle }: { assumption: boolean; onToggle?: 
         · {assumption ? "validate" : "undo"}
       </span>
     </button>
+  );
+}
+
+const BLOCK_STATUS_META: Record<Exclude<BlockStatus, "Unlinked">, { icon: typeof Circle; tone: string; bar: string }> = {
+  Completed: { icon: CheckCircle2, tone: "bg-emerald-50 text-emerald-800 ring-emerald-200", bar: "bg-gradient-to-r from-emerald-400 to-teal-500" },
+  "In Progress": { icon: PlayCircle, tone: "bg-blue-50 text-[#0f0fbd] ring-blue-200", bar: "bg-gradient-to-r from-[#0f0fbd] to-indigo-500" },
+  Pending: { icon: Circle, tone: "bg-slate-100 text-slate-700 ring-slate-200", bar: "bg-slate-400" },
+};
+
+const MILESTONE_TONE: Record<string, string> = {
+  Completed: "bg-emerald-50 text-emerald-800 ring-emerald-200",
+  "In Progress": "bg-blue-50 text-[#0f0fbd] ring-blue-200",
+  Blocked: "bg-red-50 text-red-700 ring-red-200",
+};
+
+/** Header pill: how far the block's linked milestones (business levers) have got. */
+function BlockStatusPill({ progress }: { progress: BMCBlockProgress }) {
+  if (progress.block_status === "Unlinked") {
+    return (
+      <span data-block-status="Unlinked" className="inline-flex items-center gap-1 rounded-full bg-slate-50 px-2 py-0.5 text-[10px] font-semibold text-slate-400 ring-1 ring-inset ring-slate-200">
+        <Unlink className="h-3 w-3" aria-hidden /> No milestones linked
+      </span>
+    );
+  }
+  const meta = BLOCK_STATUS_META[progress.block_status];
+  const Icon = meta.icon;
+  return (
+    <span data-block-status={progress.block_status} className={cn("inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold ring-1 ring-inset", meta.tone)}>
+      <Icon className="h-3 w-3" aria-hidden /> {progress.block_status}
+    </span>
+  );
+}
+
+/** Slim bar + "x/y levers completed" button that lists the linked milestones. */
+function BlockProgressBar({ name, progress }: { name: string; progress: BMCBlockProgress }) {
+  const [open, setOpen] = useState(false);
+  if (progress.total_linked === 0 || progress.block_status === "Unlinked") return null;
+  const meta = BLOCK_STATUS_META[progress.block_status];
+  const pct = Math.round(progress.progress_percent); // backend sends fractions (83.33)
+  return (
+    <div className="mt-2.5" data-block-progress={pct}>
+      <div className="h-1.5 overflow-hidden rounded-full bg-slate-100" role="progressbar" aria-label={`${name}: linked milestones completed`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}>
+        <div className={cn("h-full rounded-full transition-[width] duration-500", meta.bar)} style={{ width: `${pct}%` }} />
+      </div>
+      <button
+        type="button"
+        onClick={() => setOpen(true)}
+        aria-haspopup="dialog"
+        className="mt-1 inline-flex min-h-7 items-center gap-1 rounded-md text-[11px] font-semibold text-slate-600 underline-offset-2 transition hover:text-[#0f0fbd] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0f0fbd]/40"
+      >
+        <span className="tabular-nums">
+          {progress.completed_linked}/{progress.total_linked}
+        </span>{" "}
+        lever{progress.total_linked === 1 ? "" : "s"} completed
+        <span className="tabular-nums text-slate-400">· {pct}%</span>
+      </button>
+      <Modal
+        open={open}
+        onOpenChange={setOpen}
+        size="sm"
+        title={`${name}: linked milestones`}
+        description="This block is completed only when every milestone linked to it is completed."
+        footer={
+          <Link
+            href="/venturelab/execution"
+            className="inline-flex min-h-10 w-full items-center justify-center gap-1.5 rounded-xl bg-[#0f0fbd] px-4 text-sm font-bold text-white transition hover:bg-[#0c0c9a] sm:w-auto"
+          >
+            Open in Execution Hub <ArrowRight className="h-4 w-4" aria-hidden />
+          </Link>
+        }
+      >
+        <ul className="divide-y divide-slate-100" data-linked-milestones>
+          {progress.milestones.map((m) => (
+            <li key={m.name || m.title} className="flex flex-wrap items-center gap-x-3 gap-y-1.5 py-2.5">
+              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-slate-100 text-xs font-extrabold text-slate-700 tabular-nums">{m.sequence || "•"}</span>
+              <span className="min-w-0 flex-1 break-words text-sm font-semibold text-slate-900">{m.title}</span>
+              <span className={cn("rounded-full px-2 py-0.5 text-[11px] font-bold ring-1 ring-inset", MILESTONE_TONE[m.status] ?? "bg-slate-100 text-slate-700 ring-slate-200")}>{m.status}</span>
+              <span className="w-10 text-right text-xs font-extrabold tabular-nums text-slate-900">{Math.round(m.completion_percent)}%</span>
+            </li>
+          ))}
+        </ul>
+      </Modal>
+    </div>
   );
 }
 
@@ -187,12 +271,15 @@ export default function CanvasBlockCell({
   readOnly,
   actions,
   revealClass,
+  progress,
 }: {
   id: BmcBlockId;
   notes: CanvasNote[];
   readOnly?: boolean;
   actions?: BlockActions;
   revealClass?: string;
+  /** Linked-milestone progress; omitted for old versions and older backends. */
+  progress?: BMCBlockProgress;
 }) {
   const { showToast } = useToast();
   const [adding, setAdding] = useState(false);
@@ -265,6 +352,11 @@ export default function CanvasBlockCell({
             {notes.length === 0 ? "Empty" : `${notes.length} note${notes.length === 1 ? "" : "s"}`}
             {validated > 0 && <span className="text-emerald-700"> · {validated} ✓</span>}
           </p>
+          {progress && (
+            <div className="mt-1.5">
+              <BlockStatusPill progress={progress} />
+            </div>
+          )}
         </div>
         {!readOnly && !adding && (
           <button
@@ -278,6 +370,8 @@ export default function CanvasBlockCell({
           </button>
         )}
       </header>
+
+      {progress && <BlockProgressBar name={meta.name} progress={progress} />}
 
       {notes.length === 0 && !adding ? (
         readOnly ? (

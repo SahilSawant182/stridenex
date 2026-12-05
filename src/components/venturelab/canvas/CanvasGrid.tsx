@@ -2,7 +2,7 @@
 
 import { BMC_STORY_ORDER } from "@/lib/venturelab/constants";
 import CanvasBlockCell, { type BlockActions } from "./CanvasBlockCell";
-import type { NotesByBlock } from "./useCanvas";
+import type { NotesByBlock, ProgressByBlock } from "./useCanvas";
 
 /**
  * Osterwalder 9-block grid. Layout lives in venturelab.css (.vl-bmc-grid):
@@ -16,8 +16,11 @@ export default function CanvasGrid({
   readOnly,
   actions,
   revealCount,
+  progress,
 }: {
   notes: NotesByBlock;
+  /** Linked-milestone progress per block (live canvas only; not for old versions). */
+  progress?: ProgressByBlock;
   readOnly?: boolean;
   actions?: BlockActions;
   /** During "Replay Reveal", how many blocks (in story order) are visible. null = all. */
@@ -32,6 +35,7 @@ export default function CanvasGrid({
           notes={notes[id]}
           readOnly={readOnly}
           actions={actions}
+          progress={progress?.[id]}
           revealClass={revealCount === null ? undefined : i < revealCount ? "vl-reveal-shown" : "vl-reveal-hidden"}
         />
       ))}

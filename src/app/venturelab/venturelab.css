@@ -87,6 +87,18 @@
 .vl-scrollbar-none { scrollbar-width: none; }
 .vl-scrollbar-none::-webkit-scrollbar { display: none; }
 
+/*
+ * Horizontal strip (Execution Hub roadmap). Touch: swipe with card snapping, no scrollbar.
+ * Mouse: no snapping (the wheel scrolls it smoothly, see MilestoneStrip) and a thin
+ * scrollbar that appears while hovering.
+ */
+.vl-hscroll { scroll-snap-type: x mandatory; scrollbar-width: none; }
+.vl-hscroll::-webkit-scrollbar { display: none; }
+@media (hover: hover) and (pointer: fine) {
+  .vl-hscroll { scroll-snap-type: none; scrollbar-width: thin; scrollbar-color: transparent transparent; transition: scrollbar-color 0.2s; }
+  .vl-hscroll:hover, .vl-hscroll:focus-within { scrollbar-color: rgb(148 163 184 / 0.7) transparent; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .vl-fade-in, .vl-zoom-in, .vl-slide-in-right, .vl-slide-in-left, .vl-rise { animation: none; }
   .vl-reveal-shown { transition: none; }

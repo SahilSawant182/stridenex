@@ -2,11 +2,12 @@
 
 import { useRef, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
-import { Check, Eye, Flag, Loader2, Lock, Pencil, Plus, Trash2, X } from "lucide-react";
+import { Check, Eye, Flag, Hourglass, Loader2, Lock, Pencil, Plus, Trash2, X } from "lucide-react";
 import {
   TASK_PRIORITIES,
   TASK_STATUSES,
   type TaskPatch,
+  type DependencyInput,
   type TaskStatus,
   type VentureMilestone,
   type VentureTask,
@@ -16,7 +17,8 @@ import { cn } from "@/lib/utils";
 import { useToast } from "@/context/ToastContext";
 import { Modal, VLButton, inputClass } from "../shared/primitives";
 import { PRIORITY_TONE, STATUS_TONE } from "./TaskKanbanBoard";
-import { errMsg } from "./useExecution";
+import { errMsg, type TaskGate } from "./useExecution";
+import Prerequisites from "./prerequisites";
 import { dueInfo } from "./dates";
 import { AssigneeChip, type AssigneeOption } from "./assignee";
 
@@ -137,12 +139,23 @@ export default function TaskDetailModal({
   onClose,
   actions,
   assignees = [],
+  allTasks = [],
+  milestones = [],
+  gate,
+  onOpenTask,
   readOnly = false,
 }: {
   task: VentureTask;
   milestone?: VentureMilestone;
   onClose: () => void;
   actions: TaskDetailActions;
+  /** Every task in the venture / every milestone, for the prerequisite chips and picker. */
+  allTasks?: VentureTask[];
+  milestones?: VentureMilestone[];
+  /** Open prerequisites / subtasks standing between this task and Done. */
+  gate?: TaskGate;
+  /** Open another task (a prerequisite) in this drawer. */
+  onOpenTask?: (name: string) => void;
   /** Who the task can be assigned to (Owner + accepted Editors). */
   assignees?: AssigneeOption[];
   /** Viewers see everything but can't change it. */
@@ -156,6 +169,7 @@ export default function TaskDetailModal({
   const [adding, setAdding] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [depsBusy, setDepsBusy] = useState(false);
   const titleRef = useRef<HTMLTextAreaElement>(null);
 
   const done = task.checklist.filter((c) => c.is_completed).length;
@@ -168,6 +182,23 @@ export default function TaskDetailModal({
     actions.onAssign(student || null).catch((e) => showToast(`Couldn’t change the assignee: ${errMsg(e)}`, "error"));
 
   const update = (patch: TaskPatch, what: string) => actions.onUpdate(patch).catch((e) => showToast(`Couldn’t update the ${what}: ${errMsg(e)}`, "error"));
+
+  // Guard rejections are worded by the backend; show them as they are.
+  const setStatus = (status: TaskStatus) => actions.onUpdate({ status }).catch((e) => showToast(errMsg(e), "error"));
+
+  /** The full list replaces the old one; a cycle is rejected ("Circular task dependency detected"). */
+  const saveDeps = async (next: DependencyInput[]) => {
+    setDepsBusy(true);
+    try {
+      await actions.onUpdate({ dependencies: next });
+    } catch (e) {
+      showToast(errMsg(e), "error");
+    } finally {
+      setDepsBusy(false);
+    }
+  };
+  const currentDeps = (): DependencyInput[] =>
+    task.dependencies.map((d) => ({ depends_on_task: d.depends_on_task, ...(d.dependency_type ? { dependency_type: d.dependency_type } : {}) }));
 
   const saveTitle = () => {
     const clean = title.trim();
@@ -296,11 +327,22 @@ export default function TaskDetailModal({
                 <label htmlFor="vl-td-status" className={label}>
                   Status
                 </label>
-                <select id="vl-td-status" value={task.status} disabled={readOnly} onChange={(e) => void update({ status: e.target.value as TaskStatus }, "status")} className={cn(inputClass, "mt-1.5")}>
+                <select id="vl-td-status" value={task.status} disabled={readOnly} onChange={(e) => void setStatus(e.target.value as TaskStatus)} className={cn(inputClass, "mt-1.5")}>
                   {TASK_STATUSES.map((s) => (
                     <option key={s}>{s}</option>
                   ))}
                 </select>
+                {task.status !== "Done" && gate && (gate.blockers.length > 0 || gate.openSubtasks > 0) && (
+                  <p data-gate-hint className="mt-1.5 flex items-start gap-1.5 text-[11px] font-semibold text-amber-800">
+                    {gate.blockers.length ? <Lock className="mt-px h-3 w-3 shrink-0" aria-hidden /> : <Hourglass className="mt-px h-3 w-3 shrink-0" aria-hidden />}
+                    <span>
+                      Can’t be Done yet:
+                      {gate.blockers.length > 0 && ` ${gate.blockers.length} prerequisite${gate.blockers.length === 1 ? "" : "s"} open`}
+                      {gate.blockers.length > 0 && gate.openSubtasks > 0 && " ·"}
+                      {gate.openSubtasks > 0 && ` ${gate.openSubtasks} subtask${gate.openSubtasks === 1 ? "" : "s"} left`}
+                    </span>
+                  </p>
+                )}
               </div>
               <div>
                 <label htmlFor="vl-td-due" className={label}>
@@ -357,6 +399,19 @@ export default function TaskDetailModal({
                 </div>
               </fieldset>
             </div>
+
+            {/* Prerequisites */}
+            <Prerequisites
+              self={task.name}
+              deps={task.dependencies}
+              allTasks={allTasks}
+              milestones={milestones}
+              onAdd={(name) => void saveDeps([...currentDeps(), { depends_on_task: name, dependency_type: "Finish to Start" }])}
+              onRemove={(name) => void saveDeps(currentDeps().filter((d) => d.depends_on_task !== name))}
+              onOpen={onOpenTask}
+              readOnly={readOnly}
+              busy={depsBusy}
+            />
 
             {/* Description */}
             <div>

@@ -16,6 +16,27 @@ export interface CanvasNote {
 /** Notes grouped by backend block name. */
 export type CanvasNoteBlocks = Record<string, CanvasNote[]>;
 
+/** A milestone linked to a BMC block. */
+export interface BMCBlockMilestoneSummary {
+  name: string;
+  sequence: number;
+  title: string;
+  status: string;
+  completion_percent: number;
+}
+
+export const BLOCK_STATUSES = ["Unlinked", "Pending", "In Progress", "Completed"] as const;
+export type BlockStatus = (typeof BLOCK_STATUSES)[number];
+
+/** How far the milestones linked to a block have got. Completed only when all of them are. */
+export interface BMCBlockProgress {
+  block_status: BlockStatus;
+  total_linked: number;
+  completed_linked: number;
+  progress_percent: number;
+  milestones: BMCBlockMilestoneSummary[];
+}
+
 export interface ActiveCanvasData {
   name: string;
   venture: string;
@@ -25,6 +46,8 @@ export interface ActiveCanvasData {
   total_items_count: number;
   assumptions_count: number;
   blocks: CanvasNoteBlocks;
+  /** Keyed by backend block name (e.g. "Key Partnerships"). */
+  block_progress?: Record<string, BMCBlockProgress>;
 }
 
 export interface CanvasVersionSummary {
@@ -79,11 +102,47 @@ function toBlocks(data: { blocks?: Record<string, RawNote[]>; canvas_items?: Raw
   return out;
 }
 
+const n = (v: unknown) => (Number.isFinite(Number(v)) ? Number(v) : 0);
+
+function toBlockProgress(raw: unknown): Record<string, BMCBlockProgress> | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const out: Record<string, BMCBlockProgress> = {};
+  for (const [block, v] of Object.entries(raw as Record<string, Partial<BMCBlockProgress>>)) {
+    if (!v || typeof v !== "object") continue;
+    const milestones = (Array.isArray(v.milestones) ? v.milestones : []).map((m: Partial<BMCBlockMilestoneSummary>) => ({
+      name: m.name ?? "",
+      sequence: n(m.sequence),
+      title: m.title ?? m.name ?? "Milestone",
+      status: m.status ?? "Pending",
+      completion_percent: Math.max(0, Math.min(100, n(m.completion_percent))),
+    }));
+    const total = v.total_linked !== undefined ? n(v.total_linked) : milestones.length;
+    const done = v.completed_linked !== undefined ? n(v.completed_linked) : milestones.filter((m) => m.status === "Completed").length;
+    const status = (BLOCK_STATUSES as readonly string[]).includes(v.block_status as string)
+      ? (v.block_status as BlockStatus)
+      : total === 0
+        ? "Unlinked"
+        : done === total
+          ? "Completed"
+          : done > 0 || milestones.some((m) => m.status === "In Progress")
+            ? "In Progress"
+            : "Pending";
+    out[block] = {
+      block_status: status,
+      total_linked: total,
+      completed_linked: done,
+      progress_percent: v.progress_percent !== undefined ? Math.max(0, Math.min(100, n(v.progress_percent))) : total ? Math.round((done / total) * 100) : 0,
+      milestones: milestones.sort((a, b) => a.sequence - b.sequence),
+    };
+  }
+  return out;
+}
+
 export const canvasService = {
   /** 1. GET get_active_canvas — the backend creates version 1 for a brand-new venture. */
   async getActiveCanvas(ventureId: string): Promise<ActiveCanvasData> {
     const data = unwrap<ActiveCanvasData & { canvas_items?: RawNote[] }>(await apiService.get(`${BASE}.get_active_canvas`, { params: { venture: ventureId } }));
-    return { ...data, blocks: toBlocks(data) };
+    return { ...data, blocks: toBlocks(data), block_progress: toBlockProgress(data?.block_progress) };
   },
 
   /** 2. POST add_canvas_item. Resolves with the new note (row_id may be missing if the backend doesn't echo it). */

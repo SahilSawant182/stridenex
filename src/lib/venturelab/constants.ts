@@ -215,6 +215,38 @@ export function bmcBlockIdByName(name: string | null | undefined): BmcBlockId | 
   return (Object.keys(BMC_BLOCKS) as BmcBlockId[]).find((id) => BMC_BLOCKS[id].name.toLowerCase() === n) ?? BMC_NAME_ALIASES[n] ?? null;
 }
 
+/**
+ * The 9 blocks as the backend spells them (milestone ↔ block links, canvas block names),
+ * in the order the milestone form lists them.
+ */
+export const BMC_BACKEND_BLOCKS: { id: BmcBlockId; name: string }[] = [
+  { id: "cs", name: "Customer Segments" },
+  { id: "vp", name: "Value Propositions" },
+  { id: "ch", name: "Channels" },
+  { id: "cr", name: "Customer Relationships" },
+  { id: "rs", name: "Revenue Streams" },
+  { id: "ka", name: "Key Activities" },
+  { id: "kr", name: "Key Resources" },
+  { id: "kp", name: "Key Partnerships" },
+  { id: "co", name: "Cost Structure" },
+];
+
+/** Short label for a backend block name ("Key Partnerships" → "Partners"); unknown names pass through. */
+export function bmcShortName(name: string): string {
+  const id = bmcBlockIdByName(name);
+  return id ? BMC_BLOCKS[id].shortName : name;
+}
+
+/** The 6 business levers the standard roadmap template creates, in order. */
+export const BUSINESS_LEVERS = [
+  "Leadership & Strategy",
+  "Operations & Product Delivery",
+  "Sales & Revenue",
+  "Marketing & Customer Growth",
+  "HR & Talent",
+  "Finance & Compliance",
+] as const;
+
 export const BMC_ICONS: Record<BmcBlockId, LucideIcon> = {
   cs: Users,
   vp: Gift,
