@@ -169,7 +169,7 @@ export default function ModuleEarningsBreakdown({
                       Total Module Earnings:
                     </span>
                     <span className="text-base font-extrabold text-slate-900">
-                      {formatINR(item.earned_amount)}
+                      {formatINR(item.earned_amount)} 
                     </span>
                   </div>
                 </div>

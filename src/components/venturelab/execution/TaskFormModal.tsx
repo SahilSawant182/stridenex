@@ -9,11 +9,13 @@ import {
   type TaskPriority,
   type TaskStatus,
   type VentureMilestone,
+  type VentureTask,
 } from "@/services/execution.services";
 import { cn } from "@/lib/utils";
 import { FieldLabel, Modal, VLButton, inputClass } from "../shared/primitives";
 import type { AssignableMember } from "@/services/team.services";
 import { PRIORITY_TONE } from "./TaskKanbanBoard";
+import Prerequisites from "./prerequisites";
 
 export type TaskFormValues = Omit<NewTaskPayload, "venture">;
 
@@ -24,11 +26,14 @@ export default function TaskFormModal({
   defaultMilestone,
   defaultStatus,
   assignable = [],
+  allTasks = [],
   onClose,
   onSubmit,
 }: {
   open: boolean;
   milestones: VentureMilestone[];
+  /** Every task in the venture, for the prerequisite picker. */
+  allTasks?: VentureTask[];
   /** Owner + accepted Editors — who the task can be assigned to. */
   assignable?: AssignableMember[];
   defaultMilestone?: string | null;
@@ -44,6 +49,7 @@ export default function TaskFormModal({
   const [assignee, setAssignee] = useState("");
   const [description, setDescription] = useState("");
   const [items, setItems] = useState<string[]>([]);
+  const [deps, setDeps] = useState<string[]>([]);
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -72,6 +78,7 @@ export default function TaskFormModal({
         assigned_to: assignee || null,
         description: description.trim() || null,
         checklist: pending.length ? pending.map((checklist_item) => ({ checklist_item, is_completed: 0 })) : undefined,
+        dependencies: deps.length ? deps.map((depends_on_task) => ({ depends_on_task, dependency_type: "Finish to Start" as const })) : undefined,
       });
     } catch (err) {
       setError(err instanceof Error ? err.message : "Couldn’t create the task.");
@@ -159,6 +166,17 @@ export default function TaskFormModal({
             ))}
           </div>
         </fieldset>
+
+        {allTasks.length > 0 && (
+          <Prerequisites
+            deps={deps.map((depends_on_task) => ({ depends_on_task }))}
+            allTasks={allTasks}
+            milestones={milestones}
+            onAdd={(t) => setDeps((xs) => [...xs, t])}
+            onRemove={(t) => setDeps((xs) => xs.filter((x) => x !== t))}
+            busy={busy}
+          />
+        )}
 
         <div>
           <FieldLabel htmlFor="vl-task-desc">Description (optional)</FieldLabel>

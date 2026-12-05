@@ -1,8 +1,10 @@
 "use client";
 
-import { CalendarDays, CheckCircle2, Circle, CircleDashed, Layers, MoreHorizontal, OctagonAlert, Pencil, PlayCircle, Trash2, type LucideIcon } from "lucide-react";
+import { useEffect, useRef } from "react";
+import { CalendarDays, CheckCircle2, Circle, CircleDashed, LayoutGrid, Layers, MoreHorizontal, OctagonAlert, Pencil, PlayCircle, Trash2, type LucideIcon } from "lucide-react";
 import { MILESTONE_STATUSES, type MilestoneStatus, type VentureMilestone } from "@/services/execution.services";
 import { cn } from "@/lib/utils";
+import { bmcShortName } from "@/lib/venturelab/constants";
 import { Dropdown, DropdownContent, DropdownItem, DropdownLabel, DropdownSeparator, DropdownTrigger } from "../shared/primitives";
 import { dueInfo } from "./dates";
 
@@ -23,9 +25,34 @@ export function MilestoneStatusBadge({ status }: { status: MilestoneStatus }) {
   );
 }
 
+/** The canvas blocks a milestone moves forward: first 3, then "+N more" (full list on hover / for screen readers). */
+export function LinkedBlockPills({ blocks, max = 3 }: { blocks?: string[]; max?: number }) {
+  if (!blocks?.length) return null;
+  const shown = blocks.slice(0, max);
+  const rest = blocks.length - shown.length;
+  return (
+    <ul data-linked-blocks={blocks.length} aria-label={`Linked canvas blocks: ${blocks.join(", ")}`} className="flex min-w-0 flex-wrap items-center gap-1">
+      <li aria-hidden className="text-slate-400">
+        <LayoutGrid className="h-3 w-3" />
+      </li>
+      {shown.map((b) => (
+        <li key={b} title={b} className="max-w-full truncate rounded-md bg-violet-50 px-1.5 py-0.5 text-[10px] font-bold text-violet-700 ring-1 ring-inset ring-violet-100">
+          {bmcShortName(b)}
+        </li>
+      ))}
+      {rest > 0 && (
+        <li title={blocks.slice(max).join(", ")} className="rounded-md bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold text-slate-600">
+          +{rest} more
+        </li>
+      )}
+    </ul>
+  );
+}
+
 function MilestoneCard({
   m,
   taskCount,
+  doneCount,
   selected,
   onSelect,
   onStatus,
@@ -35,6 +62,7 @@ function MilestoneCard({
 }: {
   m: VentureMilestone;
   taskCount: number;
+  doneCount: number;
   selected: boolean;
   onSelect: () => void;
   onStatus: (s: MilestoneStatus) => void;
@@ -44,7 +72,8 @@ function MilestoneCard({
 }) {
   const s = MILESTONE_STATUS_META[m.status];
   const due = dueInfo(m.target_date, m.status === "Completed");
-  const pct = m.status === "Completed" ? 100 : m.completion_percent;
+  // The backend sends fractions (33.33); show whole numbers.
+  const pct = m.status === "Completed" ? 100 : Math.round(m.completion_percent);
   const next: MilestoneStatus | null = m.status === "Pending" || m.status === "Blocked" ? "In Progress" : m.status === "In Progress" ? "Completed" : null;
 
   return (
@@ -108,14 +137,20 @@ function MilestoneCard({
           {m.is_custom ? <span className="rounded-full bg-orange-50 px-2 py-0.5 text-[11px] font-bold text-orange-700 ring-1 ring-inset ring-orange-200">Custom</span> : null}
         </div>
 
+        {m.linked_bmc_blocks?.length ? (
+          <div className="mt-2">
+            <LinkedBlockPills blocks={m.linked_bmc_blocks} />
+          </div>
+        ) : null}
+
         <p className={cn("mt-2 flex items-center gap-1.5 text-xs font-semibold", due.tone)}>
           <CalendarDays className="h-3.5 w-3.5" aria-hidden /> {due.label}
         </p>
 
         <div className="mt-3">
           <div className="flex items-center justify-between text-[11px] font-semibold text-slate-500">
-            <span>
-              {taskCount} task{taskCount === 1 ? "" : "s"}
+            <span data-task-progress={`${doneCount}/${taskCount}`} className="tabular-nums">
+              {taskCount ? `${doneCount}/${taskCount} tasks` : "No tasks"}
             </span>
             <span className="font-extrabold tabular-nums text-slate-900">{pct}%</span>
           </div>
@@ -145,6 +180,7 @@ function MilestoneCard({
 export default function MilestoneStrip({
   milestones,
   taskCounts,
+  doneCounts = {},
   totalTasks,
   selected,
   onSelect,
@@ -155,6 +191,8 @@ export default function MilestoneStrip({
 }: {
   milestones: VentureMilestone[];
   taskCounts: Record<string, number>;
+  /** Done tasks per milestone (live, from the tasks we hold). */
+  doneCounts?: Record<string, number>;
   totalTasks: number;
   selected: string | null;
   onSelect: (name: string | null) => void;
@@ -164,8 +202,31 @@ export default function MilestoneStrip({
   /** Viewers: no status menu, edit, delete or quick status button. */
   readOnly?: boolean;
 }) {
+  const strip = useRef<HTMLOListElement>(null);
+
+  /*
+   * While the pointer is over the roadmap, the mouse wheel scrolls it sideways. At either
+   * end (or when nothing overflows) the wheel goes back to scrolling the page, and
+   * trackpad sideways swipes / pinch-zoom are left alone.
+   */
+  useEffect(() => {
+    const el = strip.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      if (e.ctrlKey || Math.abs(e.deltaX) >= Math.abs(e.deltaY)) return;
+      const max = el.scrollWidth - el.clientWidth;
+      if (max <= 0) return;
+      if ((e.deltaY < 0 && el.scrollLeft <= 0) || (e.deltaY > 0 && el.scrollLeft >= max - 1)) return;
+      e.preventDefault();
+      el.scrollLeft += e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
+    };
+    // Non-passive so the page doesn't scroll at the same time.
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  }, []);
+
   return (
-    <ol aria-label="Milestones" className="vl-scrollbar-none -mx-4 flex snap-x snap-mandatory gap-3 overflow-x-auto px-4 pb-2 sm:mx-0 sm:px-0">
+    <ol ref={strip} aria-label="Milestones" data-roadmap-strip className="vl-hscroll -mx-4 flex gap-3 overflow-x-auto px-4 pb-2 sm:mx-0 sm:px-0">
       <li className="w-[150px] shrink-0 snap-start">
         <button
           type="button"
@@ -191,7 +252,8 @@ export default function MilestoneStrip({
         <MilestoneCard
           key={m.name}
           m={m}
-          taskCount={taskCounts[m.name] ?? 0}
+          taskCount={taskCounts[m.name] ?? m.total_tasks ?? 0}
+          doneCount={doneCounts[m.name] ?? (taskCounts[m.name] === undefined ? (m.done_tasks ?? 0) : 0)}
           selected={selected === m.name}
           onSelect={() => onSelect(selected === m.name ? null : m.name)}
           onStatus={(s) => onStatus(m, s)}

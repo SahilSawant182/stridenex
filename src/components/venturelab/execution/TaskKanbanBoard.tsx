@@ -1,12 +1,13 @@
 "use client";
 
 import { useState } from "react";
-import { ArrowRightLeft, CalendarDays, Check, CheckSquare, ChevronDown, Flag, GripVertical, Inbox, Plus, Search, SlidersHorizontal, X } from "lucide-react";
+import { ArrowRightLeft, CalendarDays, Check, CheckSquare, ChevronDown, Flag, GripVertical, Hourglass, Inbox, Lock, Plus, Search, SlidersHorizontal, X } from "lucide-react";
 import { TASK_PRIORITIES, TASK_STATUSES, type TaskPriority, type TaskStatus, type VentureMilestone, type VentureTask } from "@/services/execution.services";
 import { cn } from "@/lib/utils";
 import { Dropdown, DropdownContent, DropdownItem, DropdownLabel, DropdownTrigger, VLButton } from "../shared/primitives";
 import { dueInfo } from "./dates";
 import { AssigneeChip, Unassigned } from "./assignee";
+import type { TaskGate } from "./useExecution";
 
 export const PRIORITY_TONE: Record<TaskPriority, string> = {
   Low: "bg-slate-100 text-slate-700 ring-slate-200",
@@ -47,6 +48,35 @@ function ChecklistPill({ t }: { t: VentureTask }) {
   );
 }
 
+/**
+ * Why a task can't be Done yet: open prerequisites win over open subtasks.
+ * Nothing for Done tasks.
+ */
+export function GateBadge({ t, gate, className }: { t: VentureTask; gate?: TaskGate; className?: string }) {
+  if (!gate || t.status === "Done") return null;
+  if (gate.blockers.length) {
+    const list = gate.blockers.map((b) => `${b.title}${b.milestone_title ? ` (${b.milestone_title})` : ""} — ${b.status || "not started"}`).join("\n");
+    return (
+      <span
+        data-blocked={gate.blockers.length}
+        title={`Blocked by:\n${list}`}
+        className={cn("inline-flex max-w-full items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-bold text-amber-800 ring-1 ring-inset ring-amber-200", className)}
+      >
+        <Lock className="h-3 w-3 shrink-0" aria-hidden /> Blocked ({gate.blockers.length})
+        <span className="sr-only">by {gate.blockers.map((b) => b.title).join(", ")}</span>
+      </span>
+    );
+  }
+  if (gate.openSubtasks > 0) {
+    return (
+      <span data-subtasks-left={gate.openSubtasks} className={cn("inline-flex items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-bold text-slate-600", className)}>
+        <Hourglass className="h-3 w-3 shrink-0" aria-hidden /> {gate.openSubtasks} subtask{gate.openSubtasks === 1 ? "" : "s"} left
+      </span>
+    );
+  }
+  return null;
+}
+
 /** "Move to" menu — the keyboard/touch alternative to dragging. */
 function MoveMenu({ task, onMove, className }: { task: VentureTask; onMove: (s: TaskStatus) => void; className?: string }) {
   return (
@@ -82,6 +112,7 @@ function TaskCard({
   onDragStart,
   onDragEnd,
   dragging,
+  gate,
   readOnly,
 }: {
   t: VentureTask;
@@ -91,6 +122,7 @@ function TaskCard({
   onDragStart: () => void;
   onDragEnd: () => void;
   dragging: boolean;
+  gate?: TaskGate;
   readOnly?: boolean;
 }) {
   const done = t.status === "Done";
@@ -131,6 +163,7 @@ function TaskCard({
       >
         <span className={cn("line-clamp-2 text-[13px] font-semibold leading-snug text-slate-900", done && "text-slate-500 line-through decoration-slate-300")}>{t.title}</span>
       </button>
+      <GateBadge t={t} gate={gate} className="mt-2" />
       {milestone && (
         <p className="mt-2 inline-flex max-w-full items-center gap-1 rounded-md bg-slate-50 px-1.5 py-0.5 text-[11px] font-semibold text-slate-600 ring-1 ring-inset ring-slate-100">
           <Flag className="h-3 w-3 shrink-0" aria-hidden />
@@ -194,6 +227,7 @@ function ListRow({
   showMilestone,
   onOpen,
   onMove,
+  gate,
   readOnly,
 }: {
   t: VentureTask;
@@ -201,6 +235,7 @@ function ListRow({
   showMilestone: boolean;
   onOpen: () => void;
   onMove: (s: TaskStatus) => void;
+  gate?: TaskGate;
   readOnly?: boolean;
 }) {
   const done = t.status === "Done";
@@ -236,6 +271,7 @@ function ListRow({
             {t.title}
           </span>
           {!t.is_custom && <TemplateTag className="hidden md:inline" />}
+          <GateBadge t={t} gate={gate} className="hidden shrink-0 md:inline-flex" />
         </button>
         {/* Phone: all details under the title. Tablet: the ones without a column. */}
         <div className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-1.5 text-[11px] font-semibold text-slate-500 xl:hidden">
@@ -243,6 +279,7 @@ function ListRow({
             <StatusPill status={t.status} />
             <PriorityBadge priority={t.priority} />
             {!t.is_custom && <TemplateTag />}
+            <GateBadge t={t} gate={gate} />
           </span>
           {milestone && (
             <span className="inline-flex min-w-0 max-w-full items-center gap-1">
@@ -319,8 +356,10 @@ function TaskList({
   onOpen,
   onMove,
   onAdd,
+  gateOf,
   readOnly,
 }: {
+  gateOf?: (t: VentureTask) => TaskGate;
   tasks: VentureTask[];
   milestones: VentureMilestone[];
   milestoneFilter: string;
@@ -463,7 +502,7 @@ function TaskList({
       ) : (
         <ul aria-label="Tasks" className="divide-y divide-slate-100">
           {rows.map((t) => (
-            <ListRow key={t.name} t={t} milestone={msOf(t)} showMilestone={showMilestone} onOpen={() => onOpen(t)} onMove={(s) => onMove(t, s)} readOnly={readOnly} />
+            <ListRow key={t.name} t={t} milestone={msOf(t)} showMilestone={showMilestone} onOpen={() => onOpen(t)} onMove={(s) => onMove(t, s)} gate={gateOf?.(t)} readOnly={readOnly} />
           ))}
         </ul>
       )}
@@ -480,6 +519,7 @@ export default function TaskKanbanBoard({
   onMove,
   onAdd,
   onMilestoneFilter,
+  gateOf,
   readOnly = false,
 }: {
   tasks: VentureTask[];
@@ -491,6 +531,8 @@ export default function TaskKanbanBoard({
   onAdd: (s: TaskStatus) => void;
   /** List view's milestone filter (shared with the roadmap strip). */
   onMilestoneFilter: (name: string | null) => void;
+  /** Open prerequisites / subtasks per task, for the Blocked and "subtasks left" badges. */
+  gateOf?: (t: VentureTask) => TaskGate;
   /** Viewers: no drag-and-drop, "Move to" or add buttons. */
   readOnly?: boolean;
 }) {
@@ -521,6 +563,7 @@ export default function TaskKanbanBoard({
         onOpen={onOpen}
         onMove={onMove}
         onAdd={onAdd}
+        gateOf={gateOf}
         readOnly={readOnly}
       />
     );
@@ -576,6 +619,7 @@ export default function TaskKanbanBoard({
                       setOver(null);
                     }}
                     dragging={dragging === t.name}
+                    gate={gateOf?.(t)}
                     readOnly={readOnly}
                   />
                 ))}

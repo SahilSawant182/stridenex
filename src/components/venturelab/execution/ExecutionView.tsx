@@ -4,8 +4,8 @@ import { useState } from "react";
 import {
   AlertTriangle,
   ArrowRight,
-  Building2,
   CheckCircle2,
+  Link2,
   Eye,
   Columns3,
   Flag,
@@ -26,15 +26,13 @@ import type {
   VentureMilestone,
   VentureTask,
 } from "@/services/execution.services";
-import { stageBadge } from "@/lib/venturelab/constants";
+import { BUSINESS_LEVERS, stageBadge } from "@/lib/venturelab/constants";
 import { cn } from "@/lib/utils";
 import { useToast } from "@/context/ToastContext";
 import { useAuth } from "@/context/AuthContext";
 import { useVentureLab } from "../VentureLabProvider";
 import { Badge, Card, EmptyState, Modal, VLButton } from "../shared/primitives";
 import { errMsg, useExecution } from "./useExecution";
-import ArchetypePicker from "./ArchetypePicker";
-import { useVentureArchetypes } from "../shared/useVentureArchetypes";
 import MilestoneStrip from "./MilestoneStrip";
 import TaskKanbanBoard, { FilterSelect } from "./TaskKanbanBoard";
 import { assigneeOptions } from "./assignee";
@@ -125,13 +123,8 @@ function ExecutionBody() {
   const venture = activeVenture!;
   const { showToast } = useToast();
   const x = useExecution(venture.id);
-  // Solution types are needed straight away when the venture has no roadmap yet.
-  const archetypes = useVentureArchetypes({
-    auto: canEdit && !x.loading && !x.error && x.milestones.length === 0,
-  });
   /** "" all · "__me" · "__none" unassigned · a student id. */
   const [assignee, setAssignee] = useState("");
-  const [choice, setChoice] = useState<string | null>(null);
 
   const [filter, setFilter] = useState<string | null>(null);
   const [form, setForm] = useState<{ milestone?: VentureMilestone } | null>(
@@ -206,6 +199,13 @@ function ExecutionBody() {
         : acc,
     {},
   );
+  const doneCounts = x.tasks.reduce<Record<string, number>>(
+    (acc, t) =>
+      t.milestone && t.status === "Done"
+        ? ((acc[t.milestone] = (acc[t.milestone] ?? 0) + 1), acc)
+        : acc,
+    {},
+  );
   const nextSequence =
     x.milestones.reduce((max, m) => Math.max(max, m.sequence || 0), 0) + 1;
   const milestonePct = stats.milestonesTotal
@@ -241,11 +241,13 @@ function ExecutionBody() {
     else showToast(`Task “${t.title}” created`, "success");
   };
 
+  // Guard rejections ("Blocked by incomplete prerequisite task(s): …", "Complete all 2
+  // remaining subtask(s)…") are shown exactly as the backend words them.
   const moveTask = (t: VentureTask, s: TaskStatus) =>
     x
       .moveTask(t, s)
       .then(() => s === "Done" && showToast(`“${t.title}” done ✓`, "success"))
-      .catch((e) => showToast(`Couldn’t move the task: ${errMsg(e)}`, "error"));
+      .catch((e) => showToast(errMsg(e), "error"));
 
   const detailTask = openTask
     ? x.tasks.find((t) => t.name === openTask)
@@ -257,25 +259,12 @@ function ExecutionBody() {
     if (student) showAssignmentToast(detailTask, student);
   };
 
-  // The student's pick, else the archetype already saved on the venture.
-  const savedArchetype = archetypes.list.some(
-    (a) => a.name === venture.archetype,
-  )
-    ? (venture.archetype ?? null)
-    : null;
-  const selectedArchetype = choice ?? savedArchetype;
-
-  const openPicker = () => {
-    archetypes.ensureLoaded();
-    setPickerOpen(true);
-  };
-
   const submitForm = async (v: MilestoneFormValues) => {
     if (form?.milestone) {
       await x.updateMilestone(form.milestone, v);
       showToast("Milestone updated", "success");
     } else {
-      await x.createMilestone(v.title, v.target_date);
+      await x.createMilestone(v.title, v.target_date, v.linked_bmc_blocks);
       showToast("Milestone added", "success");
     }
     setForm(null);
@@ -292,69 +281,63 @@ function ExecutionBody() {
           "success",
         ),
       )
-      .catch((e) =>
-        showToast(`Couldn’t update the milestone: ${errMsg(e)}`, "error"),
-      );
+      // e.g. "Complete all 3 remaining task(s) in this milestone before marking it Completed"
+      .catch((e) => showToast(errMsg(e), "error"));
 
   const startExecution = async () => {
-    if (!selectedArchetype || applyBusy) return;
+    if (applyBusy) return;
     setApplyBusy(true);
     try {
-      const res = await x.applyTemplate(selectedArchetype);
+      const res = await x.applyTemplate();
       showToast(
-        `Roadmap ready: ${res.template || "your roadmap"} (${res.total_milestones} milestones, ${res.total_tasks} tasks)`,
+        `6-lever roadmap ready: ${res.total_milestones} milestones, ${res.total_tasks} tasks`,
         "success",
       );
       setPickerOpen(false);
       setFilter(null);
-      // Pick up the venture's saved archetype and active template.
+      // Stage → Execution.
       void syncVenture(venture.id);
     } catch (e) {
-      // Keep the selection so the student can retry.
       showToast(`Couldn’t start the execution process: ${errMsg(e)}`, "error");
     } finally {
       setApplyBusy(false);
     }
   };
 
-  const archetypeChooser = (labelId: string) => (
-    <div className="space-y-4">
-      <h3 id={labelId} className="text-sm font-extrabold text-slate-900">
-        What type of solution are you building?
-      </h3>
-      <ArchetypePicker
-        labelledBy={labelId}
-        status={archetypes.status === "idle" && archetypes.loading ? "loading" : archetypes.status}
-        archetypes={archetypes.list}
-        error={archetypes.error}
-        value={selectedArchetype}
-        onChange={setChoice}
-        onRetry={archetypes.retry}
-        disabled={applyBusy}
-      />
-      <div className="flex flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-end">
-        {!selectedArchetype && archetypes.status === "ready" && archetypes.list.length > 0 && (
-          <p className="text-xs font-medium text-slate-500 sm:mr-auto">
-            Pick the option closest to your idea. You can add your own milestones later.
-          </p>
-        )}
-        <VLButton
-          className="rounded-xl bg-gradient-to-r from-[#0f0fbd] to-[#4f46e5] px-5 shadow-md shadow-[#0f0fbd]/20 hover:opacity-95"
-          onClick={() => void startExecution()}
-          disabled={!selectedArchetype || applyBusy}
+  const leverChips = (
+    <ol aria-label="The 6 business levers" className="flex flex-wrap gap-2">
+      {BUSINESS_LEVERS.map((lever, i) => (
+        <li
+          key={lever}
+          data-lever
+          className="inline-flex max-w-full items-center gap-1.5 rounded-full bg-white px-3 py-1.5 text-xs font-bold text-slate-700 shadow-sm ring-1 ring-inset ring-indigo-100"
         >
-          {applyBusy ? (
-            <>
-              <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> Generating roadmap…
-            </>
-          ) : (
-            <>
-              Start Execution Process <ArrowRight className="h-4 w-4" aria-hidden />
-            </>
-          )}
-        </VLButton>
-      </div>
-    </div>
+          <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#0f0fbd] text-[10px] font-extrabold text-white tabular-nums">
+            {i + 1}
+          </span>
+          <span className="min-w-0 break-words">{lever}</span>
+        </li>
+      ))}
+    </ol>
+  );
+
+  const startButton = (
+    <VLButton
+      data-start-execution
+      className="w-full rounded-xl bg-gradient-to-r from-[#0f0fbd] to-[#4f46e5] px-5 shadow-md shadow-[#0f0fbd]/20 hover:opacity-95 sm:w-auto"
+      onClick={() => void startExecution()}
+      disabled={applyBusy}
+    >
+      {applyBusy ? (
+        <>
+          <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> Initializing roadmap…
+        </>
+      ) : (
+        <>
+          Start Execution Process <ArrowRight className="h-4 w-4" aria-hidden />
+        </>
+      )}
+    </VLButton>
   );
 
   const confirmDelete = async () => {
@@ -405,7 +388,7 @@ function ExecutionBody() {
                 <VLButton
                   variant="outline"
                   className="rounded-xl"
-                  onClick={openPicker}
+                  onClick={() => setPickerOpen(true)}
                   disabled={stats.templateApplied}
                   title={
                     stats.templateApplied
@@ -493,7 +476,7 @@ function ExecutionBody() {
           }
           sub={
             stats.activeMilestone
-              ? `Milestone ${stats.activeMilestone.sequence} · ${stats.activeMilestone.completion_percent}% done`
+              ? `Milestone ${stats.activeMilestone.sequence} · ${Math.round(stats.activeMilestone.completion_percent)}% done`
               : hasRoadmap
                 ? "Start a milestone to focus the team"
                 : undefined
@@ -512,46 +495,48 @@ function ExecutionBody() {
         /* State A: no roadmap yet */
         <section
           aria-labelledby="vl-onboard"
-          className="overflow-hidden rounded-2xl border border-indigo-100 bg-white shadow-sm"
+          data-onboarding
+          className="relative overflow-hidden rounded-2xl border border-indigo-100 bg-gradient-to-br from-indigo-50 via-white to-orange-50 p-5 shadow-sm sm:p-7"
         >
-          <div className="flex flex-col gap-3 bg-gradient-to-r from-indigo-50 via-white to-orange-50 p-5 sm:flex-row sm:items-start sm:justify-between">
-            <div className="flex min-w-0 items-start gap-3">
-              <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-white text-[#0f0fbd] shadow-sm ring-1 ring-indigo-100">
-                <Sparkles className="h-5 w-5" aria-hidden />
-              </span>
-              <div className="min-w-0">
-                <h2
-                  id="vl-onboard"
-                  className="text-base font-extrabold text-slate-900 sm:text-lg"
-                >
-                  Initialize Your Execution Roadmap
-                </h2>
-                <p className="mt-0.5 text-sm text-slate-600">
-                  We’ll automatically generate tailored milestones and starter
-                  tasks for <strong className="text-slate-900">{venture.name}</strong>.
-                </p>
-                {venture.sector && (
-                  <span
-                    data-sector
-                    className="mt-2 inline-flex max-w-full items-center gap-1.5 rounded-full bg-white px-2.5 py-1 text-xs font-bold text-indigo-700 ring-1 ring-inset ring-indigo-200"
-                  >
-                    <Building2 className="h-3.5 w-3.5 shrink-0" aria-hidden />
-                    <span className="truncate">{venture.sector}</span>
-                  </span>
-                )}
-              </div>
+          <div
+            aria-hidden
+            className="pointer-events-none absolute -right-20 -top-20 h-56 w-56 rounded-full bg-gradient-to-br from-[#0f0fbd]/10 to-fuchsia-300/10 blur-2xl"
+          />
+          <div className="relative flex items-start gap-3 sm:gap-4">
+            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-white text-[#0f0fbd] shadow-sm ring-1 ring-indigo-100 sm:h-12 sm:w-12">
+              <Sparkles className="h-5 w-5" aria-hidden />
+            </span>
+            <div className="min-w-0">
+              <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-[#0f0fbd]">
+                Start Your Execution Roadmap
+              </p>
+              <h2
+                id="vl-onboard"
+                className="mt-0.5 text-lg font-extrabold tracking-tight text-slate-900 sm:text-xl"
+              >
+                Launch Your 6-Lever Execution Roadmap
+              </h2>
+              <p className="mt-1 max-w-2xl text-sm text-slate-600">
+                Initialize your venture’s execution across the 6 core business levers, automatically linked to your Business Model Canvas.
+              </p>
             </div>
+          </div>
+          <div className="relative mt-5">{leverChips}</div>
+          <p className="relative mt-4 inline-flex items-start gap-1.5 text-xs font-medium text-slate-500">
+            <Link2 className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
+            Each lever moves the canvas blocks it’s linked to. Starter tasks depend on each other across levers.
+          </p>
+          <div className="relative mt-5 flex flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-between">
             <VLButton
               variant="ghost"
               size="sm"
-              className="shrink-0 self-start rounded-xl"
+              className="rounded-xl"
               onClick={() => openForm()}
+              disabled={applyBusy}
             >
-              <Plus className="h-4 w-4" aria-hidden /> Start from scratch
+              <Plus className="h-4 w-4" aria-hidden /> Start from scratch instead
             </VLButton>
-          </div>
-          <div className="border-t border-indigo-100 p-5">
-            {archetypeChooser("vl-archetype-q")}
+            {startButton}
           </div>
         </section>
       ) : (
@@ -572,6 +557,7 @@ function ExecutionBody() {
             <MilestoneStrip
               milestones={x.milestones}
               taskCounts={taskCounts}
+              doneCounts={doneCounts}
               totalTasks={x.tasks.length}
               selected={filter}
               onSelect={setFilter}
@@ -663,6 +649,7 @@ function ExecutionBody() {
               onMove={(t, s) => void moveTask(t, s)}
               onAdd={(s) => openTaskForm(s)}
               onMilestoneFilter={setFilter}
+              gateOf={x.gateOf}
               readOnly={!canEdit}
             />
           </section>
@@ -677,6 +664,7 @@ function ExecutionBody() {
           defaultMilestone={filter}
           defaultStatus={taskForm.status}
           assignable={x.assignable}
+          allTasks={x.tasks}
           onClose={() => setTaskForm(null)}
           onSubmit={submitTask}
         />
@@ -690,6 +678,10 @@ function ExecutionBody() {
           onClose={() => setOpenTask(null)}
           readOnly={!canEdit}
           assignees={people}
+          allTasks={x.tasks}
+          milestones={x.milestones}
+          gate={x.gateOf(detailTask)}
+          onOpenTask={(name) => setOpenTask(name)}
           actions={{
             onUpdate: (patch) => x.updateTask(detailTask, patch),
             onAssign: assignTask,
@@ -708,6 +700,7 @@ function ExecutionBody() {
           open
           milestone={form.milestone}
           nextSequence={nextSequence}
+          taskCount={form.milestone ? (taskCounts[form.milestone.name] ?? 0) : 0}
           onClose={() => setForm(null)}
           onSubmit={submitForm}
         />
@@ -717,10 +710,18 @@ function ExecutionBody() {
         open={pickerOpen && canEdit}
         onOpenChange={(o) => !o && !applyBusy && setPickerOpen(false)}
         size="lg"
-        title="Generate your roadmap"
-        description={`We’ll add tailored milestones and starter tasks for ${venture.name}${venture.sector ? ` (${venture.sector})` : ""}. A venture's roadmap can be generated once.`}
+        title="Launch Your 6-Lever Execution Roadmap"
+        description={`Adds the 6 business-lever milestones (linked to your canvas) and their starter tasks to ${venture.name}, next to your own milestones. This can be done once.`}
       >
-        {archetypeChooser("vl-archetype-q-modal")}
+        <div className="space-y-5">
+          {leverChips}
+          <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+            <VLButton variant="outline" className="rounded-xl" onClick={() => setPickerOpen(false)} disabled={applyBusy}>
+              Cancel
+            </VLButton>
+            {startButton}
+          </div>
+        </div>
       </Modal>
 
       <Modal

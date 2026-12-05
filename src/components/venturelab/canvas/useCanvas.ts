@@ -7,6 +7,7 @@ import { emptyCanvas } from "@/lib/venturelab/utils";
 import { useVentureLab } from "../VentureLabProvider";
 import {
   canvasService,
+  type BMCBlockProgress,
   type ActiveCanvasData,
   type CanvasNote,
   type CanvasNoteBlocks,
@@ -38,6 +39,18 @@ function group(blocks: CanvasNoteBlocks) {
     notes[id].push(...rows);
   }
   return { notes, names };
+}
+
+export type ProgressByBlock = Partial<Record<BmcBlockId, BMCBlockProgress>>;
+
+/** Backend block_progress (keyed by block name) by block id. */
+function progressById(raw: ActiveCanvasData["block_progress"]): ProgressByBlock {
+  const out: ProgressByBlock = {};
+  for (const [name, p] of Object.entries(raw ?? {})) {
+    const id = bmcBlockIdByName(name);
+    if (id) out[id] = p;
+  }
+  return out;
 }
 
 /** Shape the notes for code that still reads the local canvas (Export, Overview progress, search). */
@@ -92,6 +105,22 @@ export function useCanvas(ventureId: string) {
     };
     // fetchAll only depends on ventureId
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ventureId]);
+
+  /*
+   * Block progress follows milestones finished in the Execution Hub. The canvas page
+   * re-fetches on every visit; also refresh it when the browser tab becomes visible again.
+   */
+  useEffect(() => {
+    const onVisible = () => {
+      if (document.visibilityState !== "visible") return;
+      canvasService
+        .getActiveCanvas(ventureId)
+        .then((c) => setState((p) => (p.canvas ? { ...p, canvas: { ...p.canvas, block_progress: c.block_progress } } : p)))
+        .catch(() => undefined);
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
   }, [ventureId]);
 
   /** Re-read the active canvas and versions (after add without an echoed row, snapshot, restore). */
@@ -204,6 +233,8 @@ export function useCanvas(ventureId: string) {
 
   return {
     ...state,
+    /** Live progress of the milestones linked to each block (absent on older backends). */
+    progress: progressById(state.canvas?.block_progress),
     viewing,
     viewLoading,
     closeVersion: () => setViewing(null),

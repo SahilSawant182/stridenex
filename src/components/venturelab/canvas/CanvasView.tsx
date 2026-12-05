@@ -347,6 +347,7 @@ function CanvasBody() {
           notes={shown}
           readOnly={!!viewing || !canEdit}
           revealCount={revealCount}
+          progress={viewing ? undefined : c.progress}
           actions={
             viewing || !canEdit
               ? undefined

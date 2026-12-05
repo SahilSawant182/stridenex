@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import {
   executionService,
+  type TaskBlocker,
   type MilestoneStatus,
   type NewTaskPayload,
   type TaskPatch,
@@ -14,6 +15,7 @@ import {
 import { teamService, type AssignableMember } from "@/services/team.services";
 import { summarizeRoadmap } from "@/lib/venturelab/utils";
 import { useVentureLab } from "../VentureLabProvider";
+import { useToast } from "@/context/ToastContext";
 
 export const errMsg = (e: unknown) => (e instanceof Error && e.message ? e.message : "Something went wrong. Please try again.");
 
@@ -29,7 +31,10 @@ async function fetchAll(ventureId: string): Promise<State> {
   return { loading: false, error: null, milestones, tasks };
 }
 
-/** Completion percentage implied by a status change (the backend doesn't derive it). */
+/**
+ * Completion percentage implied by a status change — only for milestones without tasks.
+ * When a milestone has tasks the backend derives its percentage from them.
+ */
 function percentFor(status: MilestoneStatus, current: number): number | undefined {
   if (status === "Completed") return 100;
   if (status === "Pending") return 0;
@@ -62,10 +67,41 @@ export function recomputeMilestone(milestoneName: string | null, tasksList: Vent
   });
 }
 
+/** What stands between a task and Done. */
+export interface TaskGate {
+  /** Prerequisites that aren't Done yet. */
+  blockers: TaskBlocker[];
+  /** Subtasks still open. */
+  openSubtasks: number;
+}
+
+/**
+ * Worked out from the tasks we hold, so badges follow prerequisites the moment they move;
+ * the backend's own `blocked_by` / `incomplete_checklist_count` fill in what we can't see.
+ */
+export function taskGate(t: VentureTask, byName: Map<string, VentureTask>, milestones: VentureMilestone[]): TaskGate {
+  const msTitle = (name?: string | null) => milestones.find((m) => m.name === name)?.title;
+  const fromDeps: TaskBlocker[] = t.dependencies.map((d) => {
+    const live = byName.get(d.depends_on_task);
+    return {
+      name: d.depends_on_task,
+      title: live?.title ?? d.depends_on_title ?? d.depends_on_task,
+      status: live?.status ?? d.depends_on_status ?? "",
+      milestone: live?.milestone ?? d.depends_on_milestone ?? "",
+      milestone_title: msTitle(live?.milestone ?? d.depends_on_milestone) ?? d.depends_on_milestone_title,
+    };
+  });
+  const source = t.dependencies.length ? fromDeps : (t.blocked_by ?? []).map((b) => ({ ...b, status: byName.get(b.name)?.status ?? b.status }));
+  const blockers = source.filter((b) => b.status !== "Done");
+  const openSubtasks = t.checklist.length ? t.checklist.filter((c) => !c.is_completed).length : (t.incomplete_checklist_count ?? 0);
+  return { blockers, openSubtasks };
+}
+
 /** Execution Hub data for one venture. Mount it keyed by venture id. */
 export function useExecution(ventureId: string) {
   const [state, setState] = useState<State>({ loading: true, error: null, milestones: [], tasks: [] });
   const { setRoadmap, syncVenture } = useVentureLab();
+  const { showToast } = useToast();
 
   // Keep Overview, venture cards and the journey in step with every change made here.
   useEffect(() => {
@@ -100,11 +136,11 @@ export function useExecution(ventureId: string) {
   };
 
   /**
-   * Start Execution Process: the backend picks the template from the venture's
-   * sector + archetype and creates milestones and starter tasks; then reload both.
+   * Start Execution Process: the backend applies the standard 6-business-lever roadmap
+   * (milestones linked to BMC blocks + cross-linked tasks); then reload both.
    */
-  const applyTemplate = async (archetype?: string) => {
-    const res = await executionService.applyRoadmapTemplate(ventureId, archetype);
+  const applyTemplate = async () => {
+    const res = await executionService.applyRoadmapTemplate(ventureId);
     const next = await fetchAll(ventureId);
     setState(next);
     syncStage();
@@ -115,19 +151,37 @@ export function useExecution(ventureId: string) {
     };
   };
 
-  const createMilestone = async (title: string, targetDate: string) => {
+  const createMilestone = async (title: string, targetDate: string, linkedBlocks?: string[]) => {
     // Workaround: the backend's own max(sequence) lookup fails, so send the next number.
     const sequence = state.milestones.reduce((max, m) => Math.max(max, m.sequence || 0), 0) + 1;
-    const m = await executionService.createMilestone({ venture: ventureId, title: title.trim(), target_date: targetDate, sequence });
+    const m = await executionService.createMilestone({
+      venture: ventureId,
+      title: title.trim(),
+      target_date: targetDate,
+      sequence,
+      ...(linkedBlocks ? { linked_bmc_blocks: linkedBlocks } : {}),
+    });
+    // Older responses may not echo the links.
+    if (m.name && linkedBlocks && !m.linked_bmc_blocks) m.linked_bmc_blocks = linkedBlocks;
     if (m.name) setState((p) => ({ ...p, milestones: [...p.milestones, m].sort((a, b) => a.sequence - b.sequence) }));
     else await reload();
     syncStage();
   };
 
-  /** Optimistic update; rolls back and rethrows if the server refuses. */
-  const updateMilestone = async (m: VentureMilestone, patch: { title?: string; target_date?: string; status?: MilestoneStatus; completion_percent?: number }) => {
+  /**
+   * Optimistic update; rolls back and rethrows if the server refuses (e.g. marking it
+   * Completed while some of its tasks aren't Done).
+   */
+  const updateMilestone = async (
+    m: VentureMilestone,
+    patch: { title?: string; target_date?: string; status?: MilestoneStatus; completion_percent?: number; linked_bmc_blocks?: string[] },
+  ) => {
     const body = { ...patch };
-    if (patch.status && patch.completion_percent === undefined) {
+    const hasTasks = state.tasks.some((t) => t.milestone === m.name) || (m.total_tasks ?? 0) > 0;
+    if (hasTasks) {
+      // The backend's task-based percentage (e.g. 33.33) must not be overwritten.
+      delete body.completion_percent;
+    } else if (patch.status && patch.completion_percent === undefined) {
       const pct = percentFor(patch.status, m.completion_percent);
       if (pct !== undefined) body.completion_percent = pct;
     }
@@ -136,7 +190,7 @@ export function useExecution(ventureId: string) {
     put(body);
     try {
       const saved = await executionService.updateMilestone({ name: m.name, ...body });
-      if (saved) put(saved);
+      if (saved) put({ ...saved, linked_bmc_blocks: saved.linked_bmc_blocks ?? body.linked_bmc_blocks ?? m.linked_bmc_blocks });
       if (body.status === "Completed") syncStage();
     } catch (e) {
       put(m);
@@ -185,6 +239,7 @@ export function useExecution(ventureId: string) {
     const t = await executionService.createTask({ ...payload, venture: ventureId, status, order_in_column: order });
     // Older responses may leave out the assignee's display name.
     if (t.assigned_to && !t.assigned_to_name) t.assigned_to_name = assignable.find((m) => m.student === t.assigned_to)?.student_name ?? null;
+    if (!t.dependencies.length && payload.dependencies?.length) t.dependencies = payload.dependencies.map((d) => ({ ...d }));
     if (t.name) {
       setState((p) => {
         const tasks = [...p.tasks, t];
@@ -219,35 +274,69 @@ export function useExecution(ventureId: string) {
     };
   }, [ventureId]);
 
-  /** Optimistic field update; rolls back and rethrows if the server refuses. */
+  const byName = new Map(state.tasks.map((t) => [t.name, t]));
+  const gateOf = (t: VentureTask) => taskGate(t, byName, state.milestones);
+
+  /** After the backend moved other tasks (auto-revert), re-read everything and say why. */
+  const afterRevert = (why: string) => {
+    void reload().catch(() => undefined);
+    syncStage();
+    showToast(why, "info");
+  };
+
+  /**
+   * Field update / column move / prerequisite change. Optimistic, except a move to Done
+   * that our own data says the backend will refuse (open subtasks or prerequisites) —
+   * that waits for the server so the card doesn't jump there and back. Rolls back and
+   * rethrows the server's message on failure.
+   */
   const updateTask = async (task: VentureTask, patch: TaskPatch) => {
     const before = current(task.name) ?? task;
     const statusChanged = patch.status !== undefined && patch.status !== before.status;
+    const gate = gateOf(before);
+    const likelyRefused = patch.status === "Done" && statusChanged && (gate.blockers.length > 0 || gate.openSubtasks > 0);
     const milestonesBefore = state.milestones;
+    const local: Partial<VentureTask> = { ...patch, dependencies: undefined };
+    if (patch.dependencies) {
+      local.dependencies = patch.dependencies.map((d) => {
+        const dep = byName.get(d.depends_on_task);
+        return { ...d, depends_on_title: dep?.title, depends_on_status: dep?.status, depends_on_milestone: dep?.milestone ?? undefined };
+      });
+    } else delete local.dependencies;
+    const apply = () =>
+      setState((p) => {
+        const tasks = p.tasks.map((t) => (t.name === task.name ? { ...t, ...local } : t));
+        return { ...p, tasks, milestones: statusChanged ? recomputeMilestone(before.milestone, tasks, p.milestones) : p.milestones };
+      });
     // Task and its milestone's progress move in the same render.
-    setState((p) => {
-      const tasks = p.tasks.map((t) => (t.name === task.name ? { ...t, ...patch } : t));
-      return { ...p, tasks, milestones: statusChanged ? recomputeMilestone(before.milestone, tasks, p.milestones) : p.milestones };
-    });
+    if (!likelyRefused) apply();
     try {
-      const saved = await inOrder(task.name, () => executionService.updateTask(task.name, patch));
+      const { reverted_dependents, ...saved } = await inOrder(task.name, () => executionService.updateTask(task.name, patch));
+      if (likelyRefused) apply(); // our data was stale; the server accepted it
       // Keep the checklist we hold (it may have changed while the request was in flight).
-      if (saved) setTask(task.name, (t) => ({ ...saved, checklist: t.checklist }));
-      if (statusChanged) {
+      setTask(task.name, (t) => ({ ...t, ...saved, checklist: t.checklist }));
+      if (reverted_dependents.length) {
+        const n = reverted_dependents.length;
+        afterRevert(`${n} dependent task${n === 1 ? "" : "s"} moved back to In Progress because “${before.title}” was reopened`);
+      } else if (statusChanged) {
         // Server values win; finishing the last milestone can also move the venture to Launched.
         void syncMilestones();
         syncStage();
       }
+      // Server-side blocked state for this task and anything that depends on it.
+      if (patch.dependencies) void executionService.getTasks({ venture: ventureId }).then(({ tasks }) => setState((p) => ({ ...p, tasks }))).catch(() => undefined);
     } catch (e) {
-      setState((p) => {
-        const tasks = p.tasks.map((t) =>
-          t.name === task.name ? { ...t, ...Object.fromEntries(Object.keys(patch).map((k) => [k, before[k as keyof VentureTask]])) } : t,
-        );
-        // Put back the milestone values we replaced (only that milestone, so other changes survive).
-        const old = milestonesBefore.find((m) => m.name === before.milestone);
-        const milestones = statusChanged && old ? p.milestones.map((m) => (m.name === old.name ? old : m)) : p.milestones;
-        return { ...p, tasks, milestones };
-      });
+      if (!likelyRefused) {
+        setState((p) => {
+          const tasks = p.tasks.map((t) =>
+            t.name === task.name ? { ...t, ...Object.fromEntries(Object.keys(local).map((k) => [k, before[k as keyof VentureTask]])) } : t,
+          );
+          // Put back the milestone values we replaced (only that milestone, so other changes survive).
+          const old = milestonesBefore.find((m) => m.name === before.milestone);
+          const milestones = statusChanged && old ? p.milestones.map((m) => (m.name === old.name ? old : m)) : p.milestones;
+          return { ...p, tasks, milestones };
+        });
+      }
       throw e;
     }
   };
@@ -258,8 +347,9 @@ export function useExecution(ventureId: string) {
     const name = student ? (assignable.find((m) => m.student === student)?.student_name ?? student) : null;
     setTask(task.name, (t) => ({ ...t, assigned_to: student, assigned_to_name: name }));
     try {
-      const saved = await inOrder(task.name, () => executionService.updateTask(task.name, { assigned_to: student }));
-      if (saved) setTask(task.name, (t) => ({ ...saved, assigned_to_name: saved.assigned_to_name ?? name, checklist: t.checklist }));
+      const saved: Partial<VentureTask> & { reverted_dependents?: string[] } = await inOrder(task.name, () => executionService.updateTask(task.name, { assigned_to: student }));
+      delete saved.reverted_dependents;
+      setTask(task.name, (t) => ({ ...t, ...saved, assigned_to_name: saved.assigned_to_name ?? name, checklist: t.checklist }));
     } catch (e) {
       setTask(task.name, (t) => ({ ...t, assigned_to: before.assigned_to, assigned_to_name: before.assigned_to_name }));
       throw e;
@@ -304,14 +394,18 @@ export function useExecution(ventureId: string) {
   const addChecklistItem = async (task: VentureTask, text: string) => {
     const clean = text.trim();
     if (!clean) return;
+    const wasDone = (current(task.name) ?? task).status === "Done";
     const rows = await inOrder(task.name, () => executionService.addChecklistItem(task.name, clean));
     if (rows.length) setChecklist(task.name, () => rows);
     else await reload();
+    // A new open subtask reopens a Done task (and may revert its dependents).
+    if (wasDone) afterRevert(`“${task.title}” moved back to In Progress — it has a new open subtask`);
   };
 
   /** Toggle or rename a row optimistically; rolls back on failure. */
   const updateChecklistItem = async (task: VentureTask, row: VentureTaskChecklist, patch: { checklist_item?: string; is_completed?: 0 | 1 }) => {
     const put = (next: Partial<VentureTaskChecklist>) => setChecklist(task.name, (rows) => rows.map((r) => (r.name === row.name ? { ...r, ...next } : r)));
+    const reopens = patch.is_completed === 0 && !!row.is_completed && (current(task.name) ?? task).status === "Done";
     put(patch);
     try {
       await inOrder(task.name, () => executionService.updateChecklistItem({ task: task.name, checklist_id: row.name, ...patch }));
@@ -319,6 +413,8 @@ export function useExecution(ventureId: string) {
       put({ checklist_item: row.checklist_item, is_completed: row.is_completed });
       throw e;
     }
+    // Unticking a subtask reopens a Done task (and may revert its dependents).
+    if (reopens) afterRevert(`“${task.title}” moved back to In Progress — a subtask was unticked`);
   };
 
   const deleteChecklistItem = async (task: VentureTask, row: VentureTaskChecklist) => {
@@ -351,6 +447,7 @@ export function useExecution(ventureId: string) {
     ...state,
     assignable,
     stats,
+    gateOf,
     retry,
     applyTemplate,
     createMilestone,
