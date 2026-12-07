@@ -19,7 +19,7 @@ import { Modal, VLButton, inputClass } from "../shared/primitives";
 import { PRIORITY_TONE, STATUS_TONE } from "./TaskKanbanBoard";
 import { errMsg, type TaskGate } from "./useExecution";
 import Prerequisites from "./prerequisites";
-import { dueInfo } from "./dates";
+import { RANGE_ERROR, dueInfo, fmtDay, isBadRange } from "./dates";
 import { AssigneeChip, type AssigneeOption } from "./assignee";
 
 export interface TaskDetailActions {
@@ -33,6 +33,47 @@ export interface TaskDetailActions {
 }
 
 const label = "text-[11px] font-bold uppercase tracking-wide text-slate-500";
+
+/** Optional date with a clear (×) button; read-only text for Viewers. */
+function DateField({
+  id,
+  title,
+  value,
+  min,
+  max,
+  readOnly,
+  onChange,
+}: {
+  id: string;
+  title: string;
+  value: string | null;
+  min?: string;
+  max?: string;
+  readOnly?: boolean;
+  onChange: (v: string | null) => void;
+}) {
+  return (
+    <div className="min-w-0">
+      <label htmlFor={readOnly ? undefined : id} className={label}>
+        {title}
+      </label>
+      {readOnly ? (
+        <p id={id} className="mt-1.5 flex min-h-11 items-center text-sm text-slate-700">
+          {value ? fmtDay(value) : <span className="text-slate-400">—</span>}
+        </p>
+      ) : (
+        <div className="mt-1.5 flex gap-1.5">
+          <input id={id} type="date" value={value?.slice(0, 10) ?? ""} min={min} max={max} onChange={(e) => onChange(e.target.value || null)} className={cn(inputClass, "min-w-0")} />
+          {value && (
+            <button type="button" onClick={() => onChange(null)} aria-label={`Clear ${title.toLowerCase()}`} className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-slate-200 text-slate-400 hover:text-slate-700">
+              <X className="h-4 w-4" aria-hidden />
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
 
 function ChecklistRow({
   row,
@@ -182,6 +223,18 @@ export default function TaskDetailModal({
     actions.onAssign(student || null).catch((e) => showToast(`Couldn’t change the assignee: ${errMsg(e)}`, "error"));
 
   const update = (patch: TaskPatch, what: string) => actions.onUpdate(patch).catch((e) => showToast(`Couldn’t update the ${what}: ${errMsg(e)}`, "error"));
+
+  /**
+   * Start / end save on change. An end before the start is refused here (the input is
+   * bound to the task, so it snaps back); the backend's own refusal rolls back the same way.
+   * Cleared dates go out as "" (see executionService.updateTask).
+   */
+  const setDate = (field: "start_date" | "end_date", value: string | null) => {
+    const start = field === "start_date" ? value : task.start_date;
+    const end = field === "end_date" ? value : task.end_date;
+    if (isBadRange(start, end)) return showToast(RANGE_ERROR, "error");
+    return actions.onUpdate({ [field]: value }).catch((e) => showToast(errMsg(e), "error"));
+  };
 
   // Guard rejections are worded by the backend; show them as they are.
   const setStatus = (status: TaskStatus) => actions.onUpdate({ status }).catch((e) => showToast(errMsg(e), "error"));
@@ -357,6 +410,10 @@ export default function TaskDetailModal({
                   )}
                 </div>
                 {task.due_date && <p className={cn("mt-1 text-[11px] font-semibold", due.tone)}>{due.overdue ? "Overdue" : due.label}</p>}
+              </div>
+              <div className="grid grid-cols-1 gap-4 sm:col-span-2 sm:grid-cols-2" data-date-range>
+                <DateField id="vl-td-start" title="Start date" value={task.start_date} max={task.end_date?.slice(0, 10)} readOnly={readOnly} onChange={(v) => void setDate("start_date", v)} />
+                <DateField id="vl-td-end" title="End date" value={task.end_date} min={task.start_date?.slice(0, 10)} readOnly={readOnly} onChange={(v) => void setDate("end_date", v)} />
               </div>
               <div className="sm:col-span-2">
                 <label htmlFor="vl-td-assignee" className={label}>
