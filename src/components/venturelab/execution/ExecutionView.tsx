@@ -603,7 +603,7 @@ function ExecutionBody() {
                 Task Board
               </h2>
               <div className="flex flex-wrap items-center gap-2">
-                {view !== "board" ? null : selected ? (
+                {view === "list" ? null : selected ? (
                   <button
                     type="button"
                     onClick={() => setFilter(null)}
@@ -672,8 +672,6 @@ function ExecutionBody() {
               <TaskGanttChart
                 tasks={shownTasks}
                 milestones={x.milestones}
-                milestoneFilter={filter ?? ""}
-                onMilestoneFilter={setFilter}
                 ventureCreatedAt={venture.createdAt}
                 onOpen={(t) => setOpenTask(t.name)}
                 gateOf={x.gateOf}
