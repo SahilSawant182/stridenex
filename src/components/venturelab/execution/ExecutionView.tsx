@@ -47,11 +47,10 @@ type TaskView = (typeof TASK_VIEWS)[number];
 /** Earlier builds stored only a list/board flag under this key. */
 const legacyView = (): TaskView | null => {
   try {
-    return window.localStorage.getItem(
+    const old = window.localStorage.getItem(
       "stridenex:venturelab:tasks-list-view",
-    ) === "1"
-      ? "list"
-      : null;
+    );
+    return old === "1" ? "list" : old === "0" ? "board" : null;
   } catch {
     return null;
   }
@@ -160,7 +159,7 @@ function ExecutionBody() {
   const [view, setView] = useLocalChoice<TaskView>(
     "stridenex:venturelab:tasks-view",
     TASK_VIEWS,
-    "board",
+    "list",
     legacyView,
   );
 

@@ -542,11 +542,20 @@ export default function Footer({ appName = "StrideNex" }: FooterProps) {
             </Link> */}
           </div>
 
-          {/* Trust Badge */}
-          {/* <div className="flex items-center gap-2 text-xs text-slate-500">
-            <Shield className="w-3 h-3" />
-            <span>ISO 27001 Certified</span>
-          </div> */}
+          {/* DUNS Registered Seal */}
+          <div className="flex items-center justify-center">
+            <iframe
+              id="Iframe1"
+              title="Dun & Bradstreet DUNS Registered Seal"
+              src="https://dunsregistered.dnb.com/SealAuthentication.aspx?Cid=1"
+              width="114px"
+              height="97px"
+              frameBorder="0"
+              scrolling="no"
+              allowTransparency={true}
+              className="border-0 overflow-hidden bg-transparent"
+            />
+          </div>
         </div>
       </div>
 
