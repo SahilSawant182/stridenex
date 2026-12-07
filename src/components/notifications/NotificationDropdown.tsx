@@ -188,7 +188,7 @@ export default function NotificationDropdown({ bell = "dashboard" }: { bell?: No
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 10, scale: 0.95 }}
             transition={{ duration: 0.2 }}
-            className="absolute right-0 mt-2 w-96 bg-white rounded-xl shadow-xl border border-slate-100 z-50 max-h-96 overflow-hidden"
+            className="absolute right-0 mt-2 w-96 bg-white rounded-xl shadow-xl border border-slate-100 z-50 max-h-[30rem] overflow-hidden"
           >
             {/* Header */}
             <div className="p-4 border-b border-slate-100 flex items-center justify-between">
@@ -221,7 +221,7 @@ export default function NotificationDropdown({ bell = "dashboard" }: { bell?: No
             </div>
 
             {/* Notifications List */}
-            <div className="max-h-80 overflow-y-auto">
+            <div className="max-h-[28rem] overflow-y-auto">
               {loading ? (
                 <div className="flex justify-center items-center py-8">
                   <div className="w-6 h-6 border-2 border-blue-600 border-t-transparent rounded-full animate-spin"></div>
