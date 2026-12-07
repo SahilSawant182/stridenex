@@ -16,6 +16,7 @@ import { FieldLabel, Modal, VLButton, inputClass } from "../shared/primitives";
 import type { AssignableMember } from "@/services/team.services";
 import { PRIORITY_TONE } from "./TaskKanbanBoard";
 import Prerequisites from "./prerequisites";
+import { RANGE_ERROR, isBadRange } from "./dates";
 
 export type TaskFormValues = Omit<NewTaskPayload, "venture">;
 
@@ -46,6 +47,9 @@ export default function TaskFormModal({
   const [status, setStatus] = useState<TaskStatus>(defaultStatus ?? "To Do");
   const [priority, setPriority] = useState<TaskPriority>("Medium");
   const [due, setDue] = useState("");
+  const [startDate, setStartDate] = useState("");
+  const [endDate, setEndDate] = useState("");
+  const badRange = isBadRange(startDate, endDate);
   const [assignee, setAssignee] = useState("");
   const [description, setDescription] = useState("");
   const [items, setItems] = useState<string[]>([]);
@@ -65,6 +69,7 @@ export default function TaskFormModal({
     e.preventDefault();
     if (!title.trim()) return setError("Give the task a title.");
     if (!milestone) return setError("Pick the milestone this task belongs to.");
+    if (badRange) return setError(RANGE_ERROR);
     setBusy(true);
     setError(null);
     try {
@@ -75,6 +80,8 @@ export default function TaskFormModal({
         status,
         priority,
         due_date: due || null,
+        start_date: startDate || undefined,
+        end_date: endDate || undefined,
         assigned_to: assignee || null,
         description: description.trim() || null,
         checklist: pending.length ? pending.map((checklist_item) => ({ checklist_item, is_completed: 0 })) : undefined,
@@ -97,7 +104,7 @@ export default function TaskFormModal({
           <VLButton variant="outline" onClick={onClose} disabled={busy}>
             Cancel
           </VLButton>
-          <VLButton type="submit" form="vl-task-form" disabled={busy}>
+          <VLButton type="submit" form="vl-task-form" disabled={busy || badRange}>
             {busy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <Plus className="h-4 w-4" aria-hidden />} {busy ? "Creating…" : "Create task"}
           </VLButton>
         </>
@@ -147,6 +154,33 @@ export default function TaskFormModal({
             <FieldLabel htmlFor="vl-task-due">Due date (optional)</FieldLabel>
             <input id="vl-task-due" type="date" value={due} onChange={(e) => setDue(e.target.value)} className={inputClass} />
           </div>
+        </div>
+
+        <div>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div className="min-w-0">
+              <FieldLabel htmlFor="vl-task-start">Start date (optional)</FieldLabel>
+              <input id="vl-task-start" type="date" value={startDate} max={endDate || undefined} onChange={(e) => setStartDate(e.target.value)} className={inputClass} />
+            </div>
+            <div className="min-w-0">
+              <FieldLabel htmlFor="vl-task-end">End date (optional)</FieldLabel>
+              <input
+                id="vl-task-end"
+                type="date"
+                value={endDate}
+                min={startDate || undefined}
+                onChange={(e) => setEndDate(e.target.value)}
+                aria-invalid={badRange || undefined}
+                aria-describedby={badRange ? "vl-task-range-err" : undefined}
+                className={cn(inputClass, badRange && "border-red-300 focus:border-red-500 focus:ring-red-500/10")}
+              />
+            </div>
+          </div>
+          {badRange && (
+            <p id="vl-task-range-err" data-range-error className="mt-1 text-xs font-medium text-red-700">
+              {RANGE_ERROR}
+            </p>
+          )}
         </div>
 
         <fieldset>

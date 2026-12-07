@@ -4,6 +4,7 @@ import { useState } from "react";
 import {
   AlertTriangle,
   ArrowRight,
+  ChartGantt,
   CheckCircle2,
   Link2,
   Eye,
@@ -38,7 +39,23 @@ import TaskKanbanBoard, { FilterSelect } from "./TaskKanbanBoard";
 import { assigneeOptions } from "./assignee";
 import TaskFormModal, { type TaskFormValues } from "./TaskFormModal";
 import TaskDetailModal from "./TaskDetailModal";
-import { useLocalFlag } from "../shared/useLocalFlag";
+import { useLocalChoice } from "../shared/useLocalFlag";
+import TaskGanttChart from "./TaskGanttChart";
+
+const TASK_VIEWS = ["board", "list", "gantt"] as const;
+type TaskView = (typeof TASK_VIEWS)[number];
+/** Earlier builds stored only a list/board flag under this key. */
+const legacyView = (): TaskView | null => {
+  try {
+    return window.localStorage.getItem(
+      "stridenex:venturelab:tasks-list-view",
+    ) === "1"
+      ? "list"
+      : null;
+  } catch {
+    return null;
+  }
+};
 import MilestoneFormModal, {
   type MilestoneFormValues,
 } from "./MilestoneFormModal";
@@ -140,8 +157,11 @@ function ExecutionBody() {
     status?: TaskStatus;
   } | null>(null);
   const [openTask, setOpenTask] = useState<string | null>(null);
-  const [listView, setListView] = useLocalFlag(
-    "stridenex:venturelab:tasks-list-view",
+  const [view, setView] = useLocalChoice<TaskView>(
+    "stridenex:venturelab:tasks-view",
+    TASK_VIEWS,
+    "board",
+    legacyView,
   );
 
   if (x.loading) {
@@ -227,9 +247,9 @@ function ExecutionBody() {
     const assignee = x.assignable.find((member) => member.student === student);
     const assignedToSelf =
       me?.student === student ||
-      (assignee?.student_email.toLowerCase() === currentUser?.toLowerCase());
+      assignee?.student_email.toLowerCase() === currentUser?.toLowerCase();
     showToast(
-      `“${task.title}” assigned to ${assignedToSelf ? "you" : assignee?.student_name ?? student}`,
+      `“${task.title}” assigned to ${assignedToSelf ? "you" : (assignee?.student_name ?? student)}`,
       "success",
     );
   };
@@ -330,7 +350,8 @@ function ExecutionBody() {
     >
       {applyBusy ? (
         <>
-          <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> Initializing roadmap…
+          <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> Initializing
+          roadmap…
         </>
       ) : (
         <>
@@ -404,7 +425,9 @@ function ExecutionBody() {
                   ) : (
                     <MapIcon className="h-4 w-4" aria-hidden />
                   )}
-                  {stats.templateApplied ? "Roadmap generated" : "Generate Roadmap"}
+                  {stats.templateApplied
+                    ? "Roadmap generated"
+                    : "Generate Roadmap"}
                 </VLButton>
               )}
               <VLButton
@@ -517,14 +540,16 @@ function ExecutionBody() {
                 Launch Your 6-Lever Execution Roadmap
               </h2>
               <p className="mt-1 max-w-2xl text-sm text-slate-600">
-                Initialize your venture’s execution across the 6 core business levers, automatically linked to your Business Model Canvas.
+                Initialize your venture’s execution across the 6 core business
+                levers, automatically linked to your Business Model Canvas.
               </p>
             </div>
           </div>
           <div className="relative mt-5">{leverChips}</div>
           <p className="relative mt-4 inline-flex items-start gap-1.5 text-xs font-medium text-slate-500">
             <Link2 className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
-            Each lever moves the canvas blocks it’s linked to. Starter tasks depend on each other across levers.
+            Each lever moves the canvas blocks it’s linked to. Starter tasks
+            depend on each other across levers.
           </p>
           <div className="relative mt-5 flex flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-between">
             <VLButton
@@ -534,7 +559,8 @@ function ExecutionBody() {
               onClick={() => openForm()}
               disabled={applyBusy}
             >
-              <Plus className="h-4 w-4" aria-hidden /> Start from scratch instead
+              <Plus className="h-4 w-4" aria-hidden /> Start from scratch
+              instead
             </VLButton>
             {startButton}
           </div>
@@ -577,7 +603,7 @@ function ExecutionBody() {
                 Task Board
               </h2>
               <div className="flex flex-wrap items-center gap-2">
-                {listView ? null : selected ? (
+                {view !== "board" ? null : selected ? (
                   <button
                     type="button"
                     onClick={() => setFilter(null)}
@@ -617,19 +643,21 @@ function ExecutionBody() {
                 >
                   {(
                     [
-                      [false, "Board", Columns3],
-                      [true, "List", List],
+                      ["board", "Board", Columns3],
+                      ["list", "List", List],
+                      ["gantt", "Gantt", ChartGantt],
                     ] as const
-                  ).map(([isList, lbl, Icon]) => (
+                  ).map(([v, lbl, Icon]) => (
                     <button
                       key={lbl}
                       type="button"
                       role="radio"
-                      aria-checked={listView === isList}
-                      onClick={() => setListView(isList)}
+                      aria-checked={view === v}
+                      data-task-view={v}
+                      onClick={() => setView(v)}
                       className={cn(
                         "inline-flex min-h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-bold transition",
-                        listView === isList
+                        view === v
                           ? "bg-white text-slate-900 shadow-sm"
                           : "text-slate-500 hover:text-slate-800",
                       )}
@@ -640,18 +668,30 @@ function ExecutionBody() {
                 </div>
               </div>
             </div>
-            <TaskKanbanBoard
-              tasks={shownTasks}
-              milestones={x.milestones}
-              filteredBy={selected}
-              view={listView ? "list" : "board"}
-              onOpen={(t) => setOpenTask(t.name)}
-              onMove={(t, s) => void moveTask(t, s)}
-              onAdd={(s) => openTaskForm(s)}
-              onMilestoneFilter={setFilter}
-              gateOf={x.gateOf}
-              readOnly={!canEdit}
-            />
+            {view === "gantt" ? (
+              <TaskGanttChart
+                tasks={shownTasks}
+                milestones={x.milestones}
+                milestoneFilter={filter ?? ""}
+                onMilestoneFilter={setFilter}
+                ventureCreatedAt={venture.createdAt}
+                onOpen={(t) => setOpenTask(t.name)}
+                gateOf={x.gateOf}
+              />
+            ) : (
+              <TaskKanbanBoard
+                tasks={shownTasks}
+                milestones={x.milestones}
+                filteredBy={selected}
+                view={view}
+                onOpen={(t) => setOpenTask(t.name)}
+                onMove={(t, s) => void moveTask(t, s)}
+                onAdd={(s) => openTaskForm(s)}
+                onMilestoneFilter={setFilter}
+                gateOf={x.gateOf}
+                readOnly={!canEdit}
+              />
+            )}
           </section>
         </>
       )}
@@ -700,7 +740,9 @@ function ExecutionBody() {
           open
           milestone={form.milestone}
           nextSequence={nextSequence}
-          taskCount={form.milestone ? (taskCounts[form.milestone.name] ?? 0) : 0}
+          taskCount={
+            form.milestone ? (taskCounts[form.milestone.name] ?? 0) : 0
+          }
           onClose={() => setForm(null)}
           onSubmit={submitForm}
         />
@@ -716,7 +758,12 @@ function ExecutionBody() {
         <div className="space-y-5">
           {leverChips}
           <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-            <VLButton variant="outline" className="rounded-xl" onClick={() => setPickerOpen(false)} disabled={applyBusy}>
+            <VLButton
+              variant="outline"
+              className="rounded-xl"
+              onClick={() => setPickerOpen(false)}
+              disabled={applyBusy}
+            >
               Cancel
             </VLButton>
             {startButton}

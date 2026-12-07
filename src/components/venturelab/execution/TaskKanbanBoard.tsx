@@ -1,11 +1,11 @@
 "use client";
 
 import { useState } from "react";
-import { ArrowRightLeft, CalendarDays, Check, CheckSquare, ChevronDown, Flag, GripVertical, Hourglass, Inbox, Lock, Plus, Search, SlidersHorizontal, X } from "lucide-react";
+import { ArrowRightLeft, CalendarDays, CalendarRange, Check, CheckSquare, ChevronDown, Flag, GripVertical, Hourglass, Inbox, Lock, Plus, Search, SlidersHorizontal, X } from "lucide-react";
 import { TASK_PRIORITIES, TASK_STATUSES, type TaskPriority, type TaskStatus, type VentureMilestone, type VentureTask } from "@/services/execution.services";
 import { cn } from "@/lib/utils";
 import { Dropdown, DropdownContent, DropdownItem, DropdownLabel, DropdownTrigger, VLButton } from "../shared/primitives";
-import { dueInfo } from "./dates";
+import { dueInfo, rangeLabel } from "./dates";
 import { AssigneeChip, Unassigned } from "./assignee";
 import type { TaskGate } from "./useExecution";
 
@@ -44,6 +44,18 @@ function ChecklistPill({ t }: { t: VentureTask }) {
       className={cn("inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[11px] font-bold tabular-nums", all ? "bg-emerald-50 text-emerald-700" : "bg-slate-100 text-slate-600")}
     >
       <CheckSquare className="h-3 w-3" aria-hidden /> {done}/{t.checklist.length}
+    </span>
+  );
+}
+
+/** Planned window ("10 Dec – 20 Dec" / "Starts 10 Dec" / "Ends 20 Dec"); nothing when unset. */
+export function DateRangePill({ t, className }: { t: VentureTask; className?: string }) {
+  const text = rangeLabel(t.start_date, t.end_date);
+  if (!text) return null;
+  return (
+    <span data-date-range-pill={text} title="Planned start – end" className={cn("inline-flex max-w-full items-center gap-1 whitespace-nowrap text-slate-500", className)}>
+      <CalendarRange className="h-3 w-3 shrink-0" aria-hidden />
+      <span className="truncate">{text}</span>
     </span>
   );
 }
@@ -172,13 +184,14 @@ function TaskCard({
           </span>
         </p>
       )}
-      {(t.due_date || t.checklist.length > 0 || t.assigned_to) && (
+      {(t.due_date || t.start_date || t.end_date || t.checklist.length > 0 || t.assigned_to) && (
         <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-semibold">
           {t.due_date && (
             <span className={cn("inline-flex items-center gap-1", due.tone)}>
               <CalendarDays className="h-3 w-3" aria-hidden /> {due.label}
             </span>
           )}
+          <DateRangePill t={t} />
           <ChecklistPill t={t} />
           <AssigneeChip task={t} className="ml-auto max-w-[55%]" />
         </div>
@@ -290,6 +303,7 @@ function ListRow({
             </span>
           )}
           {dueText}
+          <DateRangePill t={t} />
           <ChecklistPill t={t} />
           <AssigneeChip task={t} />
         </div>
@@ -315,7 +329,10 @@ function ListRow({
         <PriorityBadge priority={t.priority} />
       </div>
       <div className="hidden min-w-0 xl:block">{t.assigned_to ? <AssigneeChip task={t} /> : <Unassigned />}</div>
-      <div className="hidden whitespace-nowrap text-[11px] font-semibold xl:block">{dueText ?? <span className="text-slate-300">—</span>}</div>
+      <div className="hidden min-w-0 whitespace-nowrap text-[11px] font-semibold xl:block">
+        {dueText ?? (t.start_date || t.end_date ? null : <span className="text-slate-300">—</span>)}
+        <DateRangePill t={t} className={cn("flex text-[10px]", dueText && "mt-0.5")} />
+      </div>
       <div className="hidden xl:block">{t.checklist.length ? <ChecklistPill t={t} /> : <span className="text-[11px] text-slate-300">—</span>}</div>
 
       {readOnly ? <span aria-hidden /> : <MoveMenu task={t} onMove={onMove} className="-my-1 md:my-0" />}

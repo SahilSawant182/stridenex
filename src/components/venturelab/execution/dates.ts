@@ -11,6 +11,22 @@ export const fmtDay = (iso?: string | null) => {
   return d ? format(d, "d MMM yyyy") : "No date";
 };
 
+/** True when both dates are set and the end is before the start (dates are "YYYY-MM-DD"). */
+export const isBadRange = (start?: string | null, end?: string | null) => !!start && !!end && end.slice(0, 10) < start.slice(0, 10);
+
+export const RANGE_ERROR = "End date cannot be earlier than start date";
+
+/** "10 Dec – 20 Dec", "Starts 10 Dec", "Ends 20 Dec"; the year is shown when it isn't this year. Null when neither is set. */
+export function rangeLabel(start?: string | null, end?: string | null, now = new Date()): string | null {
+  const s = parseDay(start);
+  const e = parseDay(end);
+  const fmt = (d: Date) => format(d, d.getFullYear() === now.getFullYear() ? "d MMM" : "d MMM yyyy");
+  if (s && e) return `${fmt(s)} – ${fmt(e)}`;
+  if (s) return `Starts ${fmt(s)}`;
+  if (e) return `Ends ${fmt(e)}`;
+  return null;
+}
+
 /** Label + colour for a due/target date ("Due in 3 days", "2 days overdue"). */
 export function dueInfo(iso: string | null | undefined, done: boolean, now = new Date()): { label: string; tone: string; overdue: boolean } {
   const d = parseDay(iso);
