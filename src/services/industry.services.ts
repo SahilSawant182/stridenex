@@ -788,7 +788,7 @@ export const deleteOfferTemplate = async (name: string) => {
 /* ─── Industry / College Members Management APIs ─── */
 export interface MemberQuotaInfo {
   active_package: string | null;
-  max_users: number; // 0 = unlimited, >0 = strict quota
+  max_users: number; // 0 = no members allowed (never unlimited), >0 = strict quota
   active_users: number;
   total_members: number;
   remaining_users: number | null;

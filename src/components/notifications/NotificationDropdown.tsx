@@ -33,12 +33,13 @@ export default function NotificationDropdown({ bell = "dashboard" }: { bell?: No
   const [loading, setLoading] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [unreadCount, setUnreadCount] = useState(0);
+  const [activeTab, setActiveTab] = useState<"all" | "unread">("all");
   const [page, setPage] = useState(1);
   const [total, setTotal] = useState(0);
   const dropdownRef = useRef<HTMLDivElement>(null);
 
   const fetchNotifications = useCallback(async (nextPage = 1, append = false) => {
-    setLoading(true);
+    if (!append) setLoading(true);
     try {
       const response = await getNotifications(bell, { page: nextPage, limit: 20 }, currentUser);
       const data = response.message.data || [];
@@ -51,7 +52,7 @@ export default function NotificationDropdown({ bell = "dashboard" }: { bell?: No
     } catch (error) {
       console.error('Failed to fetch notifications:', error);
     } finally {
-      setLoading(false);
+      if (!append) setLoading(false);
       setLoadingMore(false);
     }
   }, [bell, currentUser]);
@@ -127,9 +128,11 @@ export default function NotificationDropdown({ bell = "dashboard" }: { bell?: No
 
   const handleNotificationClick = async (notification: Notification, clickedHref?: string) => {
     if (notification.read === 0) await handleMarkAsRead(notification.name);
-    setIsOpen(false);
     const href = clickedHref || notification.href || notification.link;
-    if (href) router.push(href);
+    if (href) {
+      setIsOpen(false);
+      router.push(href);
+    }
   };
 
   const handleLoadMore = async () => {
@@ -137,6 +140,10 @@ export default function NotificationDropdown({ bell = "dashboard" }: { bell?: No
     setLoadingMore(true);
     await fetchNotifications(page + 1, true);
   };
+
+  const visibleNotifications = activeTab === "unread"
+    ? notifications.filter((notification) => notification.read === 0)
+    : notifications;
 
   const getNotificationIcon = (subject?: string) => {
     // You can customize icons based on notification subject or other criteria
@@ -188,7 +195,7 @@ export default function NotificationDropdown({ bell = "dashboard" }: { bell?: No
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 10, scale: 0.95 }}
             transition={{ duration: 0.2 }}
-            className="absolute right-0 mt-2 w-96 bg-white rounded-xl shadow-xl border border-slate-100 z-50 max-h-[30rem] overflow-hidden"
+            className="absolute right-0 mt-2 flex max-h-[40rem] w-96 flex-col overflow-hidden rounded-xl border border-slate-100 bg-white shadow-xl z-50"
           >
             {/* Header */}
             <div className="p-4 border-b border-slate-100 flex items-center justify-between">
@@ -220,21 +227,38 @@ export default function NotificationDropdown({ bell = "dashboard" }: { bell?: No
               </div>
             </div>
 
+            <div className="flex border-b border-slate-100 px-4">
+              {(["all", "unread"] as const).map((tab) => (
+                <button
+                  key={tab}
+                  type="button"
+                  onClick={() => setActiveTab(tab)}
+                  className={`border-b-2 px-3 py-2.5 text-sm font-medium transition-colors ${
+                    activeTab === tab
+                      ? "border-blue-600 text-blue-600"
+                      : "border-transparent text-slate-500 hover:text-slate-700"
+                  }`}
+                >
+                  {tab === "all" ? "All" : `Unread${unreadCount > 0 ? ` (${unreadCount})` : ""}`}
+                </button>
+              ))}
+            </div>
+
             {/* Notifications List */}
-            <div className="max-h-[28rem] overflow-y-auto">
+            <div className="min-h-0 flex-1 overflow-y-auto">
               {loading ? (
                 <div className="flex justify-center items-center py-8">
                   <div className="w-6 h-6 border-2 border-blue-600 border-t-transparent rounded-full animate-spin"></div>
                 </div>
-              ) : notifications.length === 0 ? (
+              ) : visibleNotifications.length === 0 ? (
                 <div className="flex flex-col items-center justify-center py-8 text-slate-500">
                   <Bell className="w-8 h-8 mb-2 text-slate-300" />
-                  <p className="text-sm">No notifications</p>
+                  <p className="text-sm">{activeTab === "unread" ? "No unread notifications" : "No notifications"}</p>
                   <p className="text-xs text-slate-400 mt-1">You&apos;re all caught up!</p>
                 </div>
               ) : (
                 <div className="divide-y divide-slate-50">
-                  {notifications.map((notification) => (
+                  {visibleNotifications.map((notification) => (
                     <motion.div
                       key={notification.name}
                       initial={{ opacity: 0, x: -20 }}
@@ -329,7 +353,7 @@ export default function NotificationDropdown({ bell = "dashboard" }: { bell?: No
                   type="button"
                   onClick={() => void handleLoadMore()}
                   disabled={loadingMore}
-                  className="w-full px-4 py-3 text-sm font-medium text-blue-600 hover:bg-slate-50 disabled:opacity-50"
+                  className="w-full border-t border-slate-100 px-4 py-3 text-sm font-medium text-blue-600 hover:bg-slate-50 disabled:opacity-50"
                 >
                   {loadingMore ? "Loading…" : "Load more"}
                 </button>

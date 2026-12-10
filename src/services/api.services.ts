@@ -1,4 +1,5 @@
 import axios, { AxiosRequestConfig } from "axios";
+import { filesInFormData, withStorageQuotaGuard } from "@/services/storageQuota.services";
 
 const rawBaseUrl = process.env.NEXT_PUBLIC_API_BASE_URL || "";
 export const BASE_URL = rawBaseUrl ? (rawBaseUrl.endsWith('/') ? rawBaseUrl : rawBaseUrl + '/') : '/';
@@ -21,6 +22,45 @@ export const getCleanToken = (key: string): string | null => {
   const trimmed = val.replace(/^["']|["']$/g, "").trim();
   if (trimmed === "") return null;
   return trimmed;
+};
+
+/** Send a multipart/form-data request with native fetch (keeps the boundary header intact). */
+const sendFormData = async (config: AxiosRequestConfig, resolvedAuthHeader: string | null) => {
+  let url = config.url || "";
+  if (!url.startsWith("http")) {
+    url = `${BASE_URL}${url.replace(/^\/+/, "")}`;
+  }
+
+  const fetchHeaders: Record<string, string> = {
+    Accept: "application/json",
+  };
+  if (resolvedAuthHeader) {
+    fetchHeaders["Authorization"] = resolvedAuthHeader;
+  }
+  // Note: Do NOT set Content-Type header so browser automatically sets multipart/form-data; boundary=...
+
+  try {
+    const fetchResponse = await fetch(url, {
+      method: (config.method || "POST").toUpperCase(),
+      credentials: "include",
+      headers: fetchHeaders,
+      body: config.data,
+    });
+
+    const resData = await fetchResponse.json();
+    if (!fetchResponse.ok || (resData?.http_status_code && resData.http_status_code >= 400)) {
+      const msg = resData?.message?.message || resData?.message || resData?.exception || `Request failed (${fetchResponse.status})`;
+      const customError = new Error(typeof msg === "string" ? msg : JSON.stringify(msg));
+      (customError as any).status = fetchResponse.status;
+      (customError as any).response = { data: resData };
+      throw customError;
+    }
+
+    return resData;
+  } catch (err: any) {
+    console.error(`API Error (${config.method || "POST"} ${config.url}):`, err.message || err);
+    throw err;
+  }
 };
 
 // Generic API caller with token injection
@@ -53,43 +93,11 @@ const apiRequest = async (config: AxiosRequestConfig) => {
     }
   }
 
-  // If request data is FormData, send via native fetch to guarantee multipart/form-data boundary
+  // If request data is FormData, send via native fetch to guarantee multipart/form-data boundary.
+  // Uploads carrying files are checked against the organization's storage quota first.
   if (typeof FormData !== "undefined" && config.data instanceof FormData) {
-    let url = config.url || "";
-    if (!url.startsWith("http")) {
-      url = `${BASE_URL}${url.replace(/^\/+/, "")}`;
-    }
-
-    const fetchHeaders: Record<string, string> = {
-      Accept: "application/json",
-    };
-    if (resolvedAuthHeader) {
-      fetchHeaders["Authorization"] = resolvedAuthHeader;
-    }
-    // Note: Do NOT set Content-Type header so browser automatically sets multipart/form-data; boundary=...
-
-    try {
-      const fetchResponse = await fetch(url, {
-        method: (config.method || "POST").toUpperCase(),
-        credentials: "include",
-        headers: fetchHeaders,
-        body: config.data,
-      });
-
-      const resData = await fetchResponse.json();
-      if (!fetchResponse.ok || (resData?.http_status_code && resData.http_status_code >= 400)) {
-        const msg = resData?.message?.message || resData?.message || resData?.exception || `Request failed (${fetchResponse.status})`;
-        const customError = new Error(typeof msg === "string" ? msg : JSON.stringify(msg));
-        (customError as any).status = fetchResponse.status;
-        (customError as any).response = { data: resData };
-        throw customError;
-      }
-
-      return resData;
-    } catch (err: any) {
-      console.error(`API Error (${config.method || "POST"} ${config.url}):`, err.message || err);
-      throw err;
-    }
+    const files = isAuthRoute ? [] : filesInFormData(config.data);
+    return withStorageQuotaGuard(files, () => sendFormData(config, resolvedAuthHeader));
   }
 
   const headers: any = {
@@ -215,7 +223,10 @@ export const apiService = {
  * Upload a profile picture file to Frappe.
  * Uses multipart/form-data so the binary is sent correctly.
  */
-export const uploadProfilePicture = async (file: File): Promise<{ file_url: string; file_name: string }> => {
+export const uploadProfilePicture = (file: File): Promise<{ file_url: string; file_name: string }> =>
+  withStorageQuotaGuard([file], () => uploadProfilePictureRequest(file));
+
+const uploadProfilePictureRequest = async (file: File): Promise<{ file_url: string; file_name: string }> => {
   const apiKey = getCleanToken("apiKey");
   const apiSecret = getCleanToken("apiSecret");
 
@@ -241,7 +252,10 @@ export const uploadProfilePicture = async (file: File): Promise<{ file_url: stri
       data?.message ||
       data?.exception ||
       `Upload failed (HTTP ${response.status})`;
-    throw new Error(typeof msg === "string" ? msg : JSON.stringify(msg));
+    throw Object.assign(new Error(typeof msg === "string" ? msg : JSON.stringify(msg)), {
+      status: response.status,
+      response: { data },
+    });
   }
 
   // Frappe wraps response in { message: { ... } } or sets response.data for gen_response
@@ -256,11 +270,19 @@ export const uploadProfilePicture = async (file: File): Promise<{ file_url: stri
 /**
  * Upload a document/file to Frappe via upload_file_api endpoint.
  */
-export const uploadFileApi = async (
+export const uploadFileApi = (
   file: File,
   doctype: string = "Student",
   docname: string = "",
   fieldname: string = "marksheet"
+): Promise<{ file_url: string; file_name: string }> =>
+  withStorageQuotaGuard([file], () => uploadFileApiRequest(file, doctype, docname, fieldname));
+
+const uploadFileApiRequest = async (
+  file: File,
+  doctype: string,
+  docname: string,
+  fieldname: string
 ): Promise<{ file_url: string; file_name: string }> => {
   const apiKey = getCleanToken("apiKey");
   const apiSecret = getCleanToken("apiSecret");
@@ -295,7 +317,10 @@ export const uploadFileApi = async (
       data?.message ||
       data?.exception ||
       `Upload failed (HTTP ${response.status})`;
-    throw new Error(typeof msg === "string" ? msg : JSON.stringify(msg));
+    throw Object.assign(new Error(typeof msg === "string" ? msg : JSON.stringify(msg)), {
+      status: response.status,
+      response: { data },
+    });
   }
 
   const payload = data?.data ?? data?.message ?? data;
