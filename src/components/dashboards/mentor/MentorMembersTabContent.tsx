@@ -40,6 +40,12 @@ import {
   IndustryMember,
 } from "@/services/industry.services";
 import { toast } from "sonner";
+import MemberQuotaBanner from "@/components/dashboards/shared/quota/MemberQuotaBanner";
+import {
+  applyMemberToggleToQuota,
+  getMemberQuotaMessage,
+  isMemberQuotaBlocked,
+} from "@/utils/memberQuota";
 
 interface MemberFormData {
   row_id: number | string | null;
@@ -202,10 +208,8 @@ export default function MentorMembersTabContent() {
     const currentActive = member.is_active ?? member.enabled === 1;
     const targetStatus = !currentActive;
 
-    if (targetStatus && quota && quota.max_users > 0 && quota.is_locked) {
-      toast.error(
-        `Plan limit reached (${quota.active_users}/${quota.max_users}). Deactivate an active member first, or upgrade your plan.`
-      );
+    if (targetStatus && isMemberQuotaBlocked(quota)) {
+      toast.error(getMemberQuotaMessage(quota));
       return;
     }
 
@@ -231,18 +235,7 @@ export default function MentorMembersTabContent() {
         })
       );
 
-      setQuota((prev) => {
-        if (!prev || prev.max_users <= 0) return prev;
-        const newCount = isNowActive ? prev.active_users + 1 : Math.max(0, prev.active_users - 1);
-        const isLocked = newCount >= prev.max_users;
-        return {
-          ...prev,
-          active_users: newCount,
-          remaining_users: Math.max(0, prev.max_users - newCount),
-          can_add_more: !isLocked,
-          is_locked: isLocked,
-        };
-      });
+      setQuota((prev) => applyMemberToggleToQuota(prev, isNowActive));
 
       toast.success(
         isNowActive
@@ -452,20 +445,18 @@ export default function MentorMembersTabContent() {
           {canManage && (
             <button
               onClick={() => {
-                if (quota && quota.max_users > 0 && quota.is_locked) {
-                  toast.error(
-                    `Plan Member Limit Reached! Your plan allows max ${quota.max_users} active members. Upgrade your plan or deactivate an existing member first.`
-                  );
+                if (isMemberQuotaBlocked(quota)) {
+                  toast.error(getMemberQuotaMessage(quota));
                   return;
                 }
                 openAddModal();
               }}
               className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-white text-sm font-bold shadow-sm transition-all cursor-pointer ${
-                quota?.is_locked
+                isMemberQuotaBlocked(quota)
                   ? "bg-slate-400 hover:bg-slate-500 shadow-slate-400/20"
                   : "bg-emerald-600 hover:bg-emerald-700 shadow-emerald-600/20 active:scale-95"
               }`}
-              title={quota?.is_locked ? "Plan limit reached. Deactivate a member or upgrade." : "Add Member"}
+              title={isMemberQuotaBlocked(quota) ? getMemberQuotaMessage(quota) : "Add Member"}
             >
               <UserPlus className="w-4 h-4" />
               <span>Add Member</span>
@@ -514,63 +505,7 @@ export default function MentorMembersTabContent() {
 
       {/* ── Plan Member Quota Banner ── */}
       {quota && (
-        <div className="flex flex-wrap items-center justify-between gap-3 p-4 rounded-2xl bg-gradient-to-r from-slate-50 to-emerald-50/40 border border-slate-200/80 shadow-xs">
-          <div className="flex items-center gap-3">
-            <div
-              className={`w-10 h-10 rounded-xl flex items-center justify-center font-bold text-sm ${
-                quota.is_locked ? "bg-amber-100 text-amber-700" : "bg-emerald-100 text-emerald-700"
-              }`}
-            >
-              <Users className="w-5 h-5" />
-            </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <p className="text-sm font-bold text-slate-900">
-                  {quota.active_package || "Mentor Plan"}
-                </p>
-                {quota.is_locked && (
-                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-200">
-                    Quota Full
-                  </span>
-                )}
-              </div>
-              <p className="text-xs text-slate-500">
-                {quota.max_users > 0
-                  ? `${quota.active_users} of ${quota.max_users} active member slots used`
-                  : `${quota.active_users} active members (Unlimited quota)`}
-              </p>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-3">
-            {quota.max_users > 0 && (
-              <div className="hidden sm:flex items-center gap-2">
-                <div className="w-28 h-2 bg-slate-200 rounded-full overflow-hidden">
-                  <div
-                    className={`h-full transition-all duration-300 ${
-                      quota.is_locked ? "bg-amber-500" : "bg-emerald-600"
-                    }`}
-                    style={{
-                      width: `${Math.min(100, (quota.active_users / quota.max_users) * 100)}%`,
-                    }}
-                  />
-                </div>
-                <span className="text-xs font-semibold text-slate-600 font-mono">
-                  {quota.active_users}/{quota.max_users}
-                </span>
-              </div>
-            )}
-
-            {quota.is_locked && (
-              <a
-                href="/partner/billing"
-                className="text-xs font-bold text-emerald-700 hover:text-emerald-800 underline underline-offset-2 ml-1"
-              >
-                Upgrade Plan
-              </a>
-            )}
-          </div>
-        </div>
+        <MemberQuotaBanner quota={quota} role="mentor" accent="emerald" canManage={canManage} fallbackPackageName="Mentor Plan" />
       )}
 
       {/* ── Search Bar & Filter ── */}
@@ -653,16 +588,14 @@ export default function MentorMembersTabContent() {
           {canManage && !searchQuery && selectedRoleFilter === "All" && (
             <button
               onClick={() => {
-                if (quota && quota.max_users > 0 && quota.is_locked) {
-                  toast.error(
-                    `Plan Member Limit Reached! Your plan allows max ${quota.max_users} active members. Upgrade your plan or deactivate an existing member first.`
-                  );
+                if (isMemberQuotaBlocked(quota)) {
+                  toast.error(getMemberQuotaMessage(quota));
                   return;
                 }
                 openAddModal();
               }}
               className={`mt-5 inline-flex items-center gap-2 px-4 py-2 rounded-xl text-white text-xs font-bold transition shadow-xs cursor-pointer ${
-                quota?.is_locked ? "bg-slate-400 hover:bg-slate-500" : "bg-emerald-600 hover:bg-emerald-700"
+                isMemberQuotaBlocked(quota) ? "bg-slate-400 hover:bg-slate-500" : "bg-emerald-600 hover:bg-emerald-700"
               }`}
             >
               <UserPlus className="w-3.5 h-3.5" />
@@ -781,7 +714,11 @@ export default function MentorMembersTabContent() {
                           <div className="flex items-center gap-2">
                             <button
                               type="button"
-                              disabled={!canManage || togglingEmail === userEmail}
+                              disabled={
+                                !canManage ||
+                                togglingEmail === userEmail ||
+                                (!(member.is_active ?? member.enabled === 1) && isMemberQuotaBlocked(quota))
+                              }
                               onClick={() => handleToggleStatus(member)}
                               className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-hidden disabled:opacity-50 disabled:cursor-not-allowed ${
                                 member.is_active ?? member.enabled === 1 ? "bg-emerald-600" : "bg-slate-300"
@@ -789,7 +726,9 @@ export default function MentorMembersTabContent() {
                               title={
                                 member.is_active ?? member.enabled === 1
                                   ? "Click to deactivate member"
-                                  : "Click to activate member"
+                                  : isMemberQuotaBlocked(quota)
+                                    ? getMemberQuotaMessage(quota)
+                                    : "Click to activate member"
                               }
                             >
                               <span
@@ -920,7 +859,11 @@ export default function MentorMembersTabContent() {
                       <div className="flex items-center gap-2">
                         <button
                           type="button"
-                          disabled={!canManage || togglingEmail === userEmail}
+                          disabled={
+                            !canManage ||
+                            togglingEmail === userEmail ||
+                            (!(member.is_active ?? member.enabled === 1) && isMemberQuotaBlocked(quota))
+                          }
                           onClick={() => handleToggleStatus(member)}
                           className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out disabled:opacity-50 ${
                             member.is_active ?? member.enabled === 1 ? "bg-emerald-600" : "bg-slate-300"

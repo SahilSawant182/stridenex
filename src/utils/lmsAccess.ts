@@ -1,6 +1,13 @@
 /**
  * Utility to verify and enforce LMS Studio access based on role & subscription plans
  */
+import { apiService } from "@/services/api.services";
+
+/** Last known access (set at login from the backend's operational profile). */
+function storedLmsAccess(): boolean {
+  if (localStorage.getItem("has_lms_access") === "true") return true;
+  return /(?:^|;\s*)has_lms_access=true(?:;|$)/.test(document.cookie);
+}
 
 export async function checkLmsAccess(emailOverride?: string | null): Promise<boolean> {
   if (typeof window === "undefined") return false;
@@ -43,18 +50,19 @@ export async function checkLmsAccess(emailOverride?: string | null): Promise<boo
       localStorage.getItem("currentUser") ||
       "";
 
-    const res = await fetch("/api/method/lms.lms.stride_lms.check_lms_access", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ user: userEmail }),
-    });
-
-    if (!res.ok) {
-      return false;
+    // Must go through apiService so the API key/secret Authorization header is sent:
+    // without it the backend sees a Guest and reports has_access = false.
+    let data: { message?: Record<string, unknown> } | null;
+    try {
+      data = await apiService.post("method/lms.lms.stride_lms.check_lms_access", { user: userEmail });
+    } catch (err) {
+      // A failed check is not a "no access" answer: keep the access known from login.
+      console.warn("LMS access check failed; using last known access:", err);
+      return storedLmsAccess();
     }
 
-    const data = await res.json();
     const msg = data?.message || {};
+    if (msg.has_access === undefined) return storedLmsAccess(); // unexpected reply: not a denial
     const hasAccess = Boolean(msg.has_access);
     const isInstructor = Boolean(msg.is_instructor ?? hasAccess);
     const canAccessStridenex = msg.can_access_stridenex !== undefined ? Boolean(msg.can_access_stridenex) : true;
@@ -80,7 +88,7 @@ export async function checkLmsAccess(emailOverride?: string | null): Promise<boo
     }
   } catch (err) {
     console.error("Error checking LMS access:", err);
-    return false;
+    return storedLmsAccess();
   }
 }
 

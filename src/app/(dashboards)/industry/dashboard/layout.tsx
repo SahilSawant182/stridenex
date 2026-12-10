@@ -5,6 +5,8 @@ import { usePathname } from "next/navigation";
 import HorizontalTabs from "@/components/dashboards/shared/HorizontalTabs";
 import IndustryBannerWrapper from "@/components/dashboards/widgets/IndustryBannerWrapper";
 import { IndustryProvider } from "@/context/IndustryContext";
+import StorageQuotaWidget from "@/components/dashboards/shared/quota/StorageQuotaWidget";
+import StorageUpgradeModal from "@/components/dashboards/shared/quota/StorageUpgradeModal";
 
 export default function IndustryDashboardSubLayout({
     children,
@@ -13,6 +15,7 @@ export default function IndustryDashboardSubLayout({
 }) {
     const pathname = usePathname();
     const isOverview = pathname === "/industry/dashboard";
+    const showStorageWidget = /^\/industry\/dashboard\/(plans?|settings)\/?$/.test(pathname);
 
     return (
         <IndustryProvider>
@@ -36,6 +39,10 @@ export default function IndustryDashboardSubLayout({
                 >
                     <HorizontalTabs role="industry" />
                 </motion.div>
+
+                {/* File storage quota (renders nothing for unrestricted accounts) */}
+                {showStorageWidget && <StorageQuotaWidget />}
+                <StorageUpgradeModal />
 
                 {/* Dynamic Tab Content injected here */}
                 <div className="pt-2">
