@@ -127,7 +127,9 @@ const apiRequest = async (config: AxiosRequestConfig) => {
       }
     }
 
-    if (error.response && error.response.status >= 400 && error.response.status < 500) {
+    if (axios.isCancel(error)) {
+      // Deliberately aborted (e.g. superseded by a newer request): not an error.
+    } else if (error.response && error.response.status >= 400 && error.response.status < 500) {
       console.warn(`API Warning (${config.method} ${config.url}):`, error.message || "Request failed");
     } else {
       console.error(`API Error (${config.method} ${config.url}):`, error.message || "Request failed");

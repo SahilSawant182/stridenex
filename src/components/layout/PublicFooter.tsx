@@ -19,7 +19,7 @@ export default function PublicFooter() {
 
   // Check if the current path starts with any of the hidden routes
   const shouldHide = hiddenRoutes.some(
-    (route) => pathname === route || pathname?.startsWith(`${route}/`),
+    (route) => pathname === route  || pathname?.startsWith(`${route}/`),
   );
 
   if (shouldHide) {

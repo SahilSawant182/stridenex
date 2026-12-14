@@ -628,6 +628,32 @@ export const updateJobProfile = async (data: any) => {
   }
 };
 
+export interface SkillRecommendation {
+  skill: string;
+  level: string | null;
+  required_skill_level: string | null;
+  category: string | null;
+  is_mandatory: 0 | 1;
+  source: "career_path" | "job_profile";
+}
+
+/**
+ * Recommended skills for a job title. Uses the base client on purpose:
+ * suggestions are optional, so a failure must never pop the global alert.
+ */
+export const getSkillRecommendations = async (
+  name: string,
+  signal?: AbortSignal
+): Promise<SkillRecommendation[]> => {
+  const response = await baseApiService.post(
+    `method/nexedu.path_finder.doctype.career_path.career_path.get_skill_recommendations`,
+    { name },
+    { signal }
+  );
+  const data = response?.message?.data;
+  return Array.isArray(data) ? data.filter((item: any) => item && typeof item.skill === "string" && item.skill.trim()) : [];
+};
+
 export const getJobProfiles = async (industry?: string) => {
   try {
     let url = `method/stridenex_app.stridenex_app.doctype.industry_job_profile.industry_job_profile.get_job_profiles`;
