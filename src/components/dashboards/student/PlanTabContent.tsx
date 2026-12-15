@@ -22,7 +22,6 @@ import {
   ChevronDown,
   ChevronUp,
   Lock,
-  HardDrive,
 } from "lucide-react";
 import { BaseCard } from "@/components/dashboards/shared/BaseCard";
 import { Button } from "@/components/ui/button";
@@ -69,28 +68,6 @@ function getAccountTypeFromPath(pathname: string): string {
   if (pathname.includes("/industry/")) return "Industry";
   if (pathname.includes("/college/")) return "College";
   return "Student";
-}
-
-
-/** Org account types whose plans carry storage and team member limits. */
-const ORG_ACCOUNT_TYPES = ["Industry", "College", "Mentor"];
-
-const toLimit = (v: number | string | null | undefined): number => {
-  const n = Number(v);
-  return Number.isFinite(n) && n > 0 ? n : 0;
-};
-
-/** "5 GB File Storage", or the 0 GB message (a missing/0 limit is never "unlimited"). */
-function formatStorageLimit(storageGb: number | string | null | undefined): string {
-  const gb = toLimit(storageGb);
-  return gb > 0 ? `${gb} GB File Storage` : "0 GB File Storage (No Course/File Uploads)";
-}
-
-/** "Up to 3 Team Members", or "0 Team Members" (a missing/0 limit is never "unlimited"). */
-function formatTeamLimit(users: number | string | null | undefined): string {
-  const n = toLimit(users);
-  if (n <= 0) return "0 Team Members";
-  return `Up to ${n} Team Member${n === 1 ? "" : "s"}`;
 }
 
 function calcRemainingDays(expiryDateStr: string): number {
@@ -849,18 +826,6 @@ export default function PlansTabContent() {
                           </span>
                         )}
                       </div>
-                      {ORG_ACCOUNT_TYPES.includes(accountType) && (
-                        <ul className="space-y-2 mb-4 pb-4 border-b border-slate-100">
-                          <li className="flex items-start gap-2 text-sm font-semibold text-slate-700">
-                            <HardDrive className={`w-4 h-4 shrink-0 mt-0.5 ${toLimit(plan.storage_limit_gb) > 0 ? "text-slate-500" : "text-slate-400"}`} />
-                            <span className="leading-snug">{formatStorageLimit(plan.storage_limit_gb)}</span>
-                          </li>
-                          <li className="flex items-start gap-2 text-sm font-semibold text-slate-700">
-                            <Users className={`w-4 h-4 shrink-0 mt-0.5 ${toLimit(plan.no_of_users) > 0 ? "text-slate-500" : "text-slate-400"}`} />
-                            <span className="leading-snug">{formatTeamLimit(plan.no_of_users)}</span>
-                          </li>
-                        </ul>
-                      )}
                       {plan.features && plan.features.length > 0 ? (
                         <ul className="space-y-2.5 mb-6 flex-1">
                           {plan.features.map((feature, idx) => (
