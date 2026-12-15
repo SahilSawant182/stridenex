@@ -1,6 +1,11 @@
 import { apiService } from "./api.services";
+import { request } from "./frappe";
+import { safeColor, toOfferings, type VentureOffering } from "./offering.services";
 
 const BASE = "method/stridenex_app.entrepreneurship.doctype.venture_bmc_canvas.venture_bmc_canvas";
+
+/** The offering a note is tagged with, as shown on the note. */
+export type OfferingBadge = Pick<VentureOffering, "name" | "offering_name" | "color_hex">;
 
 /** One sticky note on the canvas (a child row of the canvas doc). */
 export interface CanvasNote {
@@ -11,6 +16,14 @@ export interface CanvasNote {
   source_type?: string;
   order_index?: number;
   story_answer_ref?: string;
+  /** VOFF ids this note belongs to; empty for notes made before offerings existed. */
+  offering_tags: string[];
+  offering_badges: OfferingBadge[];
+}
+
+export interface AddOfferingResult {
+  added_count: number;
+  merged_count: number;
 }
 
 /** Notes grouped by backend block name. */
@@ -48,6 +61,7 @@ export interface ActiveCanvasData {
   blocks: CanvasNoteBlocks;
   /** Keyed by backend block name (e.g. "Key Partnerships"). */
   block_progress?: Record<string, BMCBlockProgress>;
+  offerings: VentureOffering[];
 }
 
 export interface CanvasVersionSummary {
@@ -67,6 +81,7 @@ export interface CanvasVersionSummary {
 export interface CanvasVersionData extends Partial<CanvasVersionSummary> {
   name: string;
   blocks: CanvasNoteBlocks;
+  offerings: VentureOffering[];
 }
 
 /** Every endpoint answers { message: { status, message, data } }. */
@@ -76,7 +91,20 @@ function unwrap<T>(res: unknown): T {
   return m.data as T;
 }
 
-type RawNote = Partial<CanvasNote> & { name?: string; bmc_block?: string };
+type RawNote = Omit<Partial<CanvasNote>, "offering_tags"> & { name?: string; bmc_block?: string; offering_tags?: unknown };
+
+/** Tags arrive as a list, or as a JSON string on some rows. */
+function toTags(raw: unknown): string[] {
+  let v = raw;
+  if (typeof v === "string") {
+    try {
+      v = JSON.parse(v || "[]");
+    } catch {
+      return [];
+    }
+  }
+  return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string" && !!x) : [];
+}
 
 /** Normalise a note row (versions may name fields `name` / `bmc_block`). */
 const toNote = (r: RawNote): CanvasNote => ({
@@ -85,6 +113,8 @@ const toNote = (r: RawNote): CanvasNote => ({
   block_name: r.block_name ?? r.bmc_block ?? "",
   item_text: r.item_text ?? "",
   is_assumption: r.is_assumption ? 1 : 0,
+  offering_tags: toTags(r.offering_tags),
+  offering_badges: (Array.isArray(r.offering_badges) ? r.offering_badges : []).map((b) => ({ ...b, color_hex: safeColor(b.color_hex) })),
 });
 
 /** Accept either `blocks: {name: notes[]}` or a flat `canvas_items` list. */
@@ -139,20 +169,20 @@ function toBlockProgress(raw: unknown): Record<string, BMCBlockProgress> | undef
 }
 
 export const canvasService = {
-  /** 1. GET get_active_canvas — the backend creates version 1 for a brand-new venture. */
+  /** 1. GET get_active_canvas (every offering; the UI filters) — the backend creates version 1 for a brand-new venture. */
   async getActiveCanvas(ventureId: string): Promise<ActiveCanvasData> {
     const data = unwrap<ActiveCanvasData & { canvas_items?: RawNote[] }>(await apiService.get(`${BASE}.get_active_canvas`, { params: { venture: ventureId } }));
-    return { ...data, blocks: toBlocks(data), block_progress: toBlockProgress(data?.block_progress) };
+    return { ...data, blocks: toBlocks(data), block_progress: toBlockProgress(data?.block_progress), offerings: toOfferings(data?.offerings) };
   },
 
   /** 2. POST add_canvas_item. Resolves with the new note (row_id may be missing if the backend doesn't echo it). */
-  async addCanvasItem(payload: { venture: string; block_name: string; item_text: string; is_assumption?: number }): Promise<CanvasNote | null> {
+  async addCanvasItem(payload: { venture: string; block_name: string; item_text: string; is_assumption?: number; offering_tags?: string[] }): Promise<CanvasNote | null> {
     const data = unwrap<RawNote | null>(await apiService.post(`${BASE}.add_canvas_item`, payload));
     return data && (data.row_id || data.name) ? toNote({ block_name: payload.block_name, ...data }) : null;
   },
 
-  /** 3. PUT update_canvas_item — edit text and/or toggle the assumption flag. */
-  async updateCanvasItem(payload: { venture: string; row_id: string; item_text?: string; is_assumption?: number }): Promise<void> {
+  /** 3. PUT update_canvas_item — edit text, the assumption flag and/or the offering tags ([] untags). */
+  async updateCanvasItem(payload: { venture: string; row_id: string; item_text?: string; is_assumption?: number; offering_tags?: string[] }): Promise<void> {
     unwrap(await apiService.put(`${BASE}.update_canvas_item`, payload));
   },
 
@@ -178,11 +208,24 @@ export const canvasService = {
   /** 7. GET get_canvas_version — one historical snapshot (read-only). */
   async getCanvasVersion(canvasName: string): Promise<CanvasVersionData> {
     const data = unwrap<(CanvasVersionData & { canvas_items?: RawNote[] }) | null>(await apiService.get(`${BASE}.get_canvas_version`, { params: { name: canvasName } }));
-    return { ...(data ?? {}), name: data?.name ?? canvasName, blocks: toBlocks(data) };
+    return { ...(data ?? {}), name: data?.name ?? canvasName, blocks: toBlocks(data), offerings: toOfferings(data?.offerings) };
   },
 
   /** 8. POST restore_canvas_version — make an old snapshot the active canvas. */
   async restoreCanvasVersion(canvasName: string, versionNote?: string): Promise<void> {
     unwrap(await apiService.post(`${BASE}.restore_canvas_version`, { name: canvasName, version_note: versionNote || undefined }));
+  },
+
+  /**
+   * 9. POST add_offering_to_canvas — merge an offering's discovery items into the active
+   * canvas. Items already there (same block and text, any case) just gain the offering's tag.
+   */
+  async addOffering(
+    ventureId: string,
+    offering: string,
+    items: { block_name: string; item_text: string; is_assumption: number; source_type: "Story_Builder" }[],
+  ): Promise<AddOfferingResult> {
+    const data = await request<Partial<AddOfferingResult> | null>(apiService.post(`${BASE}.add_offering_to_canvas`, { venture: ventureId, offering, canvas_items: items }));
+    return { added_count: n(data?.added_count), merged_count: n(data?.merged_count) };
   },
 };

@@ -3,9 +3,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { format, parseISO } from "date-fns";
-import { AlertTriangle, ArrowRight, BadgeCheck, Camera, Check, ChevronDown, Download, Eye, FlaskConical, History, Loader2, Play, RotateCcw, Sparkles, StickyNote, Trash2 } from "lucide-react";
+import { AlertTriangle, ArrowRight, BadgeCheck, Camera, Check, ChevronDown, Download, Eye, FlaskConical, History, Loader2, Play, Plus, RotateCcw, Sparkles, StickyNote, Trash2, X } from "lucide-react";
 import { BMC_BLOCKS, BMC_STORY_ORDER, REVEAL_FLAG_KEY, stageBadge } from "@/lib/venturelab/constants";
 import type { CanvasNote, CanvasVersionSummary } from "@/services/canvas.services";
+import type { OfferingInput, VentureOffering } from "@/services/offering.services";
 import type { BmcBlockId } from "@/types/venturelab";
 import { cn } from "@/lib/utils";
 import { useToast } from "@/context/ToastContext";
@@ -20,13 +21,17 @@ import {
   DropdownTrigger,
   EmptyState,
   FieldLabel,
+  IconButton,
   Modal,
   VLButton,
   inputClass,
 } from "../shared/primitives";
+import { DeleteOfferingModal, OfferingFormModal } from "../shared/offerings";
+import { useLocalFlag } from "../shared/useLocalFlag";
 import CanvasGrid from "./CanvasGrid";
+import OfferingFilterBar from "./OfferingFilterBar";
 import ExportCanvasModal from "./ExportCanvasModal";
-import { errMsg, toLocalBlocks, useCanvas } from "./useCanvas";
+import { countByOffering, errMsg, notesForOffering, toLocalBlocks, useCanvas } from "./useCanvas";
 
 const vLabel = (v: Pick<CanvasVersionSummary, "version_label" | "version_number">) => `v${v.version_label || v.version_number}`;
 
@@ -82,6 +87,12 @@ function CanvasBody() {
   /** The note waiting for the "Delete this note?" confirmation. */
   const [pendingDelete, setPendingDelete] = useState<{ block: BmcBlockId; note: CanvasNote } | null>(null);
   const [deleting, setDeleting] = useState(false);
+
+  /* ---- Offerings (canvas layers) ---- */
+  const [filterId, setFilterId] = useState<string | null>(null);
+  const [offeringForm, setOfferingForm] = useState<{ offering?: VentureOffering } | null>(null);
+  const [offeringToDelete, setOfferingToDelete] = useState<VentureOffering | null>(null);
+  const [promptDismissed, setPromptDismissed] = useLocalFlag(`stridenex:venturelab:vp-prompt-dismissed:${venture.id}`);
 
   /* ---- Reveal animation (plays once after Idea Discovery builds the canvas) ---- */
   const [revealCount, setRevealCount] = useState<number | null>(null);
@@ -147,7 +158,13 @@ function CanvasBody() {
   }
 
   const viewing = c.viewing;
-  const shown = viewing?.notes ?? c.notes;
+  const allNotes = viewing?.notes ?? c.notes;
+  const offerings = (viewing ? viewing.offerings : c.canvas?.offerings) ?? [];
+  // A filter whose offering is gone (deleted, or not in this version) falls back to everything.
+  const filtered = offerings.find((o) => o.name === filterId) ?? null;
+  const filter = filtered?.name ?? null;
+  const shown = notesForOffering(allNotes, filter);
+  const canvasTotal = c.counts(allNotes).total;
   const { total, assumptions, validated } = c.counts(shown);
   const pct = total ? Math.round((validated / total) * 100) : 0;
   const active = c.versions.find((v) => v.is_active);
@@ -208,6 +225,26 @@ function CanvasBody() {
     }
   };
 
+  const saveOffering = async (input: OfferingInput) => {
+    const editing = offeringForm?.offering;
+    if (editing) {
+      await c.updateOffering(editing.name, input);
+      showToast("Offering updated", "success");
+      setOfferingForm(null);
+      return;
+    }
+    const created = await c.createOffering(input);
+    showToast(`${created.offering_name} created. Let’s discover it!`, "success");
+    router.push(`/venturelab/discovery?offering=${encodeURIComponent(created.name)}`);
+  };
+
+  const deleteOffering = async () => {
+    if (!offeringToDelete) return;
+    await c.deleteOffering(offeringToDelete.name);
+    showToast(`${offeringToDelete.offering_name} deleted`, "success");
+    setOfferingToDelete(null);
+  };
+
   const openVersion = (v: CanvasVersionSummary) =>
     c.viewVersion(v).catch((err) => showToast(`Couldn’t open ${vLabel(v)}: ${errMsg(err)}`, "error"));
 
@@ -242,7 +279,7 @@ function CanvasBody() {
               <VLButton variant="outline" onClick={replay} disabled={revealCount !== null} className="rounded-xl">
                 <Play className="h-4 w-4" aria-hidden /> Replay
               </VLButton>
-              <VLButton onClick={() => router.push("/venturelab/discovery")} className="col-span-full rounded-xl bg-gradient-to-r from-[#0f0fbd] to-[#4f46e5] shadow-md shadow-[#0f0fbd]/20 hover:opacity-95">
+              <VLButton onClick={() => router.push(filter ? `/venturelab/discovery?offering=${encodeURIComponent(filter)}` : "/venturelab/discovery")} className="col-span-full rounded-xl bg-gradient-to-r from-[#0f0fbd] to-[#4f46e5] shadow-md shadow-[#0f0fbd]/20 hover:opacity-95">
                 {canEdit ? "Refine in Idea Discovery" : "View Idea Discovery"} <ArrowRight className="h-4 w-4" aria-hidden />
               </VLButton>
             </div>
@@ -342,11 +379,44 @@ function CanvasBody() {
         </div>
       )}
 
+      {canEdit && !viewing && canvasTotal > 0 && !promptDismissed && (
+        <div data-vp-prompt className="vl-no-print flex items-start gap-2 rounded-2xl border border-slate-200 bg-white p-3 pl-4 sm:items-center">
+          <div className="flex min-w-0 flex-1 flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+            <p className="text-sm text-slate-700">
+              Have another product, service, or value proposition? Add another VP layer to see shared vs. unique blocks.
+            </p>
+            <VLButton size="sm" onClick={() => setOfferingForm({})} className="shrink-0 self-start">
+              <Plus className="h-4 w-4" aria-hidden /> Add Another VP / Service
+            </VLButton>
+          </div>
+          <IconButton label="Dismiss" onClick={() => setPromptDismissed(true)} className="shrink-0">
+            <X className="h-4 w-4" />
+          </IconButton>
+        </div>
+      )}
+
+      {(offerings.length > 0 || (canEdit && !viewing)) && (
+        <OfferingFilterBar
+          offerings={offerings}
+          counts={countByOffering(allNotes)}
+          total={canvasTotal}
+          filter={filter}
+          onFilter={setFilterId}
+          manage={
+            canEdit && !viewing
+              ? { onAdd: () => setOfferingForm({}), onEdit: (o) => setOfferingForm({ offering: o }), onDelete: setOfferingToDelete }
+              : undefined
+          }
+        />
+      )}
+
       <div className={cn(c.viewLoading && "pointer-events-none opacity-60")}>
         <CanvasGrid
           notes={shown}
           readOnly={!!viewing || !canEdit}
           revealCount={revealCount}
+          offerings={offerings}
+          activeOffering={filter}
           progress={viewing ? undefined : c.progress}
           actions={
             viewing || !canEdit
@@ -440,13 +510,21 @@ function CanvasBody() {
             “{pendingDelete.note.item_text}”
           </div>
         )}
+        {pendingDelete && pendingDelete.note.offering_badges.length > 1 && (
+          <p className="mt-3 text-sm text-slate-700">
+            This note is shared. It will be removed from {pendingDelete.note.offering_badges.map((b) => b.offering_name).join(" and ")}.
+          </p>
+        )}
         <p className="mt-3 text-xs text-slate-500">You can undo this for a few seconds after deleting.</p>
       </Modal>
+
+      {offeringForm && <OfferingFormModal offering={offeringForm.offering} onClose={() => setOfferingForm(null)} onSubmit={saveOffering} />}
+      {offeringToDelete && <DeleteOfferingModal offering={offeringToDelete} onClose={() => setOfferingToDelete(null)} onConfirm={deleteOffering} />}
 
       <ExportCanvasModal
         open={exportOpen}
         onOpenChange={setExportOpen}
-        ventureName={venture.name}
+        ventureName={filtered ? `${venture.name} (${filtered.offering_name})` : venture.name}
         versionLabel={viewing ? vLabel(viewing.version) : activeLabel}
         blocks={toLocalBlocks(shown)}
       />
