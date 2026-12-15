@@ -63,6 +63,11 @@ import {
 import { useToast } from "@/context/ToastContext";
 import { parseBackendError } from "@/utils/error.utils";
 import ReportQuestionModal from "@/components/dashboards/shared/ReportQuestionModal";
+import IndustrySkillGapSection from "./IndustrySkillGapSection";
+import ActiveSkillsSection from "./ActiveSkillsSection";
+import SkillLearningDrawer from "./SkillLearningDrawer";
+import { useSkillEnrollments } from "@/hooks/useSkillEnrollments";
+import type { SkillEnrollment, SkillLevel } from "@/services/student.services";
 
 function ConfettiEffect() {
   const particles = useMemo(() => {
@@ -232,6 +237,17 @@ export default function PathTabContent() {
   const [showCelebration, setShowCelebration] = useState(false);
   const [acquiredSkillName, setAcquiredSkillName] = useState("");
   const [acquiredSkillLevel, setAcquiredSkillLevel] = useState("");
+
+  // Single-skill learning (separate from the career path milestones)
+  const skillEnrollments = useSkillEnrollments(showToast);
+  const [openEnrollmentName, setOpenEnrollmentName] = useState<string | null>(null);
+  const [startingAssessment, setStartingAssessment] = useState<string | null>(null);
+  const [skillGapRefreshKey, setSkillGapRefreshKey] = useState(0);
+  // Passed tests whose verification could not be saved yet: enrollment name -> skill test id.
+  const [unsavedPasses, setUnsavedPasses] = useState<Record<string, string>>({});
+  const [acquiredFromEnrollment, setAcquiredFromEnrollment] = useState(false);
+  // Enrollment the open test belongs to; null when the test is for a milestone.
+  const testEnrollmentRef = useRef<SkillEnrollment | null>(null);
 
   // PDF Report states
   const [showReportPreview, setShowReportPreview] = useState(false);
@@ -584,14 +600,67 @@ export default function PathTabContent() {
     }
   };
 
-  const handleStartAssessment = async (skillName: string, level: string, stepName: string) => {
+  /** Save a passed test to its enrollment, then refresh everything that shows verified skills. */
+  const verifySkillEnrollment = async (enrollment: SkillEnrollment, skillTestId: string) => {
+    const verified = await skillEnrollments.completeAssessment(enrollment.name, skillTestId);
+    if (!verified) {
+      setUnsavedPasses(prev => ({ ...prev, [enrollment.name]: skillTestId }));
+      return;
+    }
+    setUnsavedPasses(prev => {
+      const next = { ...prev };
+      delete next[enrollment.name];
+      return next;
+    });
+    showToast(`Passed! ${enrollment.skill} has been verified and added to your Skill Ledger.`, "success");
+    setAcquiredFromEnrollment(true);
+    setAcquiredSkillName(enrollment.skill);
+    setAcquiredSkillLevel(enrollment.target_level);
+    setShowCelebration(true);
+    setSkillGapRefreshKey(key => key + 1);
+    await Promise.all([skillEnrollments.refresh(), fetchData(true)]);
+  };
+
+  const handleAssessmentPassed = async (skillTestId: string) => {
+    const enrollment = testEnrollmentRef.current;
+    if (enrollment) {
+      await verifySkillEnrollment(enrollment, skillTestId);
+      return;
+    }
+    showToast("🎉 Excellent! You passed the assessment and completed the milestone!", "success");
+    setAcquiredFromEnrollment(false);
+    setAcquiredSkillName(testSkill);
+    setAcquiredSkillLevel(testLevel);
+    setShowCelebration(true);
+    setSkillGapRefreshKey(key => key + 1);
+    // A milestone test also completes a matching skill enrollment on the backend.
+    await Promise.all([skillEnrollments.refresh(), fetchData(true)]);
+  };
+
+  const handleActivateSkill = async (skill: string, level: SkillLevel) => {
+    const enrollment = await skillEnrollments.activate(skill, level, activeCareerPathName || undefined);
+    if (!enrollment) return;
+    showToast(`${enrollment.skill} added to your Active Skills.`, "success", {
+      action: { label: "Open", onClick: () => setOpenEnrollmentName(enrollment.name) },
+    });
+  };
+
+  const handleStartAssessment = async (
+    skillName: string,
+    level: string,
+    stepName: string,
+    enrollment: SkillEnrollment | null = null
+  ) => {
     try {
-      setLoading(true);
+      // The page-wide loader would unmount the skill drawer, so skill tests use their own spinner.
+      if (enrollment) setStartingAssessment(enrollment.name);
+      else setLoading(true);
       const studentEmail = localStorage.getItem("currentUser") || "ac1@gmail.com";
       const response = await getSkillTestQuestions(studentEmail, skillName, level);
       const data = response?.message || response?.data || response;
 
       if (data && data.questions && data.questions.length > 0) {
+        testEnrollmentRef.current = enrollment;
         setTestQuestions(data.questions);
         setTestSkill(skillName);
         setTestLevel(level);
@@ -609,8 +678,18 @@ export default function PathTabContent() {
       console.error("Error starting assessment:", err);
       showToast(err?.response?.data?.message || err?.message || "Failed to load assessment questions.", "error");
     } finally {
-      setLoading(false);
+      if (enrollment) setStartingAssessment(null);
+      else setLoading(false);
     }
+  };
+
+  const handleTakeSkillAssessment = (enrollment: SkillEnrollment) => {
+    // Already passed but not saved: finish saving instead of asking for the test again.
+    if (enrollment.name in unsavedPasses) {
+      setOpenEnrollmentName(enrollment.name);
+      return;
+    }
+    handleStartAssessment(enrollment.skill, enrollment.target_level, enrollment.skill, enrollment);
   };
 
   const handleSubmitTest = async () => {
@@ -646,11 +725,7 @@ export default function PathTabContent() {
           setIsEvaluating(false);
           setIsSubmittingTest(false);
           if (data.passed) {
-            showToast("🎉 Excellent! You passed the assessment and completed the milestone!", "success");
-            setAcquiredSkillName(testSkill);
-            setAcquiredSkillLevel(testLevel);
-            setShowCelebration(true);
-            await fetchData(true); // silent refresh
+            await handleAssessmentPassed(skillTestId);
           } else {
             showToast("Assessment not passed. You can review the feedback and retry.", "warning");
           }
@@ -687,11 +762,7 @@ export default function PathTabContent() {
           setIsSubmittingTest(false);
 
           if (data.passed) {
-            showToast("🎉 Excellent! You passed the assessment and completed the milestone!", "success");
-            setAcquiredSkillName(testSkill);
-            setAcquiredSkillLevel(testLevel);
-            setShowCelebration(true);
-            await fetchData(true); // silent refresh
+            await handleAssessmentPassed(skillTestId);
           } else {
             showToast("Assessment not passed. You can review the feedback and retry.", "warning");
           }
@@ -701,7 +772,7 @@ export default function PathTabContent() {
           setIsSubmittingTest(false);
           showToast("AI evaluation is taking longer than expected. Please check back later.", "info");
           setIsTestModalOpen(false);
-          await fetchData(true);
+          await Promise.all([skillEnrollments.refresh(), fetchData(true)]);
         }
       } catch (err) {
         console.error("Error polling test result:", err);
@@ -923,6 +994,9 @@ export default function PathTabContent() {
   // Map Active Path
   const pathData = activePath?.data || activePath;
   const activePathTitle = pathData?.career_path || pathData?.career_path_name || pathData?.path_name || pathData?.title || "Data Scientist";
+  const openEnrollment = skillEnrollments.enrollments.find((e) => e.name === openEnrollmentName) ?? null;
+  // Real Career Path identifier for API calls (no display fallback).
+  const activeCareerPathName: string = pathData?.career_path || pathData?.career_path_name || pathData?.path_name || pathData?.title || "";
   const activePathProgress = pathData?.progress_percent !== undefined
     ? pathData.progress_percent
     : 0;
@@ -2407,6 +2481,28 @@ export default function PathTabContent() {
               </div>
             </div>
 
+            {/* Skills being learned on their own, outside the milestones */}
+            <ActiveSkillsSection
+              enrollments={skillEnrollments.enrollments}
+              loading={skillEnrollments.status === "loading"}
+              startingAssessment={startingAssessment}
+              onOpen={(enrollment) => setOpenEnrollmentName(enrollment.name)}
+              onTakeAssessment={handleTakeSkillAssessment}
+              onChangeStatus={skillEnrollments.changeStatus}
+              className="mb-8"
+            />
+
+            {/* Industry demand: skills open jobs want that this path + the student don't cover yet */}
+            <IndustrySkillGapSection
+              careerPath={activeCareerPathName}
+              refreshKey={skillGapRefreshKey}
+              enrollmentsReady={skillEnrollments.status !== "loading"}
+              findEnrollment={skillEnrollments.findBySkill}
+              onActivate={handleActivateSkill}
+              onOpen={(enrollment) => setOpenEnrollmentName(enrollment.name)}
+              className="mb-8"
+            />
+
             {/* Timeline milestone items */}
             <div className="relative pl-3 space-y-6 pt-4 border-t border-slate-100">
               <div className="absolute left-[15px] top-4 bottom-4 w-[2px] bg-slate-100 rounded-full z-0"></div>
@@ -2785,6 +2881,21 @@ export default function PathTabContent() {
           )}
         </div>
       )}
+
+      {/* Steps aside while the test is open: it traps focus, which would block the test modal */}
+      <SkillLearningDrawer
+        enrollment={openEnrollment}
+        open={!isTestModalOpen && !showCelebration}
+        onClose={() => setOpenEnrollmentName(null)}
+        pendingPoints={skillEnrollments.pendingPoints}
+        startingAssessment={!!openEnrollment && startingAssessment === openEnrollment.name}
+        needsVerificationRetry={!!openEnrollment && openEnrollment.name in unsavedPasses}
+        loadDetail={skillEnrollments.loadDetail}
+        onTogglePoint={skillEnrollments.togglePoint}
+        onTakeAssessment={handleTakeSkillAssessment}
+        onRetryVerification={(enrollment) => verifySkillEnrollment(enrollment, unsavedPasses[enrollment.name])}
+        onResume={(enrollment) => skillEnrollments.changeStatus(enrollment, "active")}
+      />
 
       {/* Skill Verification Test Modal */}
       {mounted && createPortal(
@@ -3185,7 +3296,7 @@ export default function PathTabContent() {
                 </motion.div>
 
                 <span className="text-[10px] font-extrabold uppercase tracking-widest text-orange-500 mb-2">
-                  New Milestone Achieved!
+                  {acquiredFromEnrollment ? "New Skill Verified!" : "New Milestone Achieved!"}
                 </span>
                 <h3 className="text-xl font-black text-slate-800 text-center mb-1">
                   Congrats! You have acquired the skill
