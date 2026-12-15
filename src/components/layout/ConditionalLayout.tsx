@@ -16,9 +16,11 @@ export default function ConditionalLayout({
         pathname?.startsWith('/about') ||
         pathname?.startsWith('/privacy-policy') ||
         pathname?.startsWith('/terms-of-use') ||
+        pathname?.startsWith('/resources/') ||
         pathname?.startsWith('/blogs') ||
         pathname?.startsWith('/events') ||
         pathname?.startsWith('/our-videos') ||
+        pathname?.startsWith('/newsletters') ||
         pathname?.startsWith('/bloggers') ||
         pathname?.startsWith('/insights') ||
         pathname?.startsWith('/students/') ||

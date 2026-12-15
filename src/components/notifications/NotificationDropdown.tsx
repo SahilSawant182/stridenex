@@ -1,7 +1,10 @@
 "use client";
 
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useCallback } from "react";
 import { motion, AnimatePresence } from "framer-motion";
+import DOMPurify from "dompurify";
+import { useRouter } from "next/navigation";
+import { useAuth } from "@/context/AuthContext";
 import { 
   Bell, 
   BellRing, 
@@ -14,72 +17,76 @@ import {
   XCircle,
   Clock
 } from "lucide-react";
-import { getNotifications, markNotificationAsRead, markAllNotificationsAsRead, type Notification } from "@/services/notification.services";
+import {
+  getNotifications,
+  markNotificationAsRead,
+  markAllNotificationsAsRead,
+  type Notification,
+  type NotificationBell,
+} from "@/services/notification.services";
 
-interface NotificationDropdownProps {
-  ownerEmail: string;
-}
-
-export default function NotificationDropdown({ ownerEmail }: NotificationDropdownProps) {
+export default function NotificationDropdown({ bell = "dashboard" }: { bell?: NotificationBell }) {
+  const router = useRouter();
+  const { currentUser } = useAuth();
   const [isOpen, setIsOpen] = useState(false);
   const [notifications, setNotifications] = useState<Notification[]>([]);
   const [loading, setLoading] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [unreadCount, setUnreadCount] = useState(0);
+  const [activeTab, setActiveTab] = useState<"all" | "unread">("all");
+  const [page, setPage] = useState(1);
+  const [total, setTotal] = useState(0);
   const dropdownRef = useRef<HTMLDivElement>(null);
 
-  const fetchNotifications = async () => {
-    if (!ownerEmail) return;
-    setLoading(true);
+  const fetchNotifications = useCallback(async (nextPage = 1, append = false) => {
+    if (!append) setLoading(true);
     try {
-      const response = await getNotifications(ownerEmail);
-      const notificationsData = response.message.data || [];
-      setNotifications(notificationsData);
-      setUnreadCount(response.message.unread_count ?? notificationsData.filter(n => n.read === 0).length);
+      const response = await getNotifications(bell, { page: nextPage, limit: 20 }, currentUser);
+      const data = response.message.data || [];
+      setNotifications((current) => append
+        ? [...current, ...data.filter((item) => !current.some((existing) => existing.name === item.name))]
+        : data);
+      setUnreadCount(response.message.unread_count ?? data.filter(n => n.read === 0).length);
+      setTotal(response.message.total ?? response.message.count ?? data.length);
+      setPage(nextPage);
     } catch (error) {
       console.error('Failed to fetch notifications:', error);
     } finally {
-      setLoading(false);
+      if (!append) setLoading(false);
+      setLoadingMore(false);
     }
-  };
+  }, [bell, currentUser]);
 
-  useEffect(() => {
-    if (isOpen && ownerEmail) {
-      fetchNotifications();
-    }
-  }, [isOpen, ownerEmail]);
-
-  // Initial fetch on mount
-  useEffect(() => {
-    if (ownerEmail) {
-      fetchNotificationCount();
-    }
-  }, [ownerEmail]);
-
-  // Set up periodic polling for real-time updates
-  useEffect(() => {
-    if (!ownerEmail) return;
-    const interval = setInterval(() => {
-      if (isOpen) {
-        fetchNotifications();
-      } else {
-        // Just fetch count when dropdown is closed
-        fetchNotificationCount();
-      }
-    }, 30000); // Poll every 30 seconds
-
-    return () => clearInterval(interval);
-  }, [isOpen, ownerEmail]);
-
-  const fetchNotificationCount = async () => {
-    if (!ownerEmail) return;
+  const fetchNotificationCount = useCallback(async () => {
     try {
-      const response = await getNotifications(ownerEmail);
+      const response = await getNotifications(bell, { page: 1, limit: 1 }, currentUser);
       const notificationsData = response.message.data || [];
       setUnreadCount(response.message.unread_count ?? notificationsData.filter(n => n.read === 0).length);
     } catch (error) {
       console.error('Failed to fetch notification count:', error);
     }
-  };
+  }, [bell, currentUser]);
+
+  useEffect(() => {
+    if (isOpen && currentUser) {
+      void Promise.resolve().then(() => fetchNotifications());
+    }
+  }, [isOpen, currentUser, fetchNotifications]);
+
+  // Initial fetch on mount
+  useEffect(() => {
+    void Promise.resolve().then(() => fetchNotificationCount());
+  }, [currentUser, fetchNotificationCount]);
+
+  // Set up periodic polling for real-time updates
+  useEffect(() => {
+    const interval = setInterval(() => {
+      // Keep the loaded pages intact; polling page 1 here would replace them.
+      fetchNotificationCount();
+    }, 30000);
+
+    return () => clearInterval(interval);
+  }, [fetchNotificationCount]);
 
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
@@ -98,9 +105,8 @@ export default function NotificationDropdown({ ownerEmail }: NotificationDropdow
   }, [isOpen]);
 
   const handleMarkAsRead = async (notificationId: string) => {
-    if (!ownerEmail) return;
     try {
-      await markNotificationAsRead(notificationId, ownerEmail);
+      await markNotificationAsRead(notificationId, bell, currentUser);
       setNotifications(prev => 
         prev.map(n => n.name === notificationId ? { ...n, read: 1 } : n)
       );
@@ -111,15 +117,33 @@ export default function NotificationDropdown({ ownerEmail }: NotificationDropdow
   };
 
   const handleMarkAllAsRead = async () => {
-    if (!ownerEmail) return;
     try {
-      await markAllNotificationsAsRead(ownerEmail);
+      await markAllNotificationsAsRead(bell, currentUser);
       setNotifications(prev => prev.map(n => ({ ...n, read: 1 })));
       setUnreadCount(0);
     } catch (error) {
       console.error('Failed to mark all notifications as read:', error);
     }
   };
+
+  const handleNotificationClick = async (notification: Notification, clickedHref?: string) => {
+    if (notification.read === 0) await handleMarkAsRead(notification.name);
+    const href = clickedHref || notification.href || notification.link;
+    if (href) {
+      setIsOpen(false);
+      router.push(href);
+    }
+  };
+
+  const handleLoadMore = async () => {
+    if (loadingMore || notifications.length >= total) return;
+    setLoadingMore(true);
+    await fetchNotifications(page + 1, true);
+  };
+
+  const visibleNotifications = activeTab === "unread"
+    ? notifications.filter((notification) => notification.read === 0)
+    : notifications;
 
   const getNotificationIcon = (subject?: string) => {
     // You can customize icons based on notification subject or other criteria
@@ -171,7 +195,7 @@ export default function NotificationDropdown({ ownerEmail }: NotificationDropdow
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 10, scale: 0.95 }}
             transition={{ duration: 0.2 }}
-            className="absolute right-0 mt-2 w-96 bg-white rounded-xl shadow-xl border border-slate-100 z-50 max-h-96 overflow-hidden"
+            className="absolute right-0 mt-2 flex max-h-[40rem] w-96 flex-col overflow-hidden rounded-xl border border-slate-100 bg-white shadow-xl z-50"
           >
             {/* Header */}
             <div className="p-4 border-b border-slate-100 flex items-center justify-between">
@@ -203,21 +227,38 @@ export default function NotificationDropdown({ ownerEmail }: NotificationDropdow
               </div>
             </div>
 
+            <div className="flex border-b border-slate-100 px-4">
+              {(["all", "unread"] as const).map((tab) => (
+                <button
+                  key={tab}
+                  type="button"
+                  onClick={() => setActiveTab(tab)}
+                  className={`border-b-2 px-3 py-2.5 text-sm font-medium transition-colors ${
+                    activeTab === tab
+                      ? "border-blue-600 text-blue-600"
+                      : "border-transparent text-slate-500 hover:text-slate-700"
+                  }`}
+                >
+                  {tab === "all" ? "All" : `Unread${unreadCount > 0 ? ` (${unreadCount})` : ""}`}
+                </button>
+              ))}
+            </div>
+
             {/* Notifications List */}
-            <div className="max-h-80 overflow-y-auto">
+            <div className="min-h-0 flex-1 overflow-y-auto">
               {loading ? (
                 <div className="flex justify-center items-center py-8">
                   <div className="w-6 h-6 border-2 border-blue-600 border-t-transparent rounded-full animate-spin"></div>
                 </div>
-              ) : notifications.length === 0 ? (
+              ) : visibleNotifications.length === 0 ? (
                 <div className="flex flex-col items-center justify-center py-8 text-slate-500">
                   <Bell className="w-8 h-8 mb-2 text-slate-300" />
-                  <p className="text-sm">No notifications</p>
-                  <p className="text-xs text-slate-400 mt-1">You're all caught up!</p>
+                  <p className="text-sm">{activeTab === "unread" ? "No unread notifications" : "No notifications"}</p>
+                  <p className="text-xs text-slate-400 mt-1">You&apos;re all caught up!</p>
                 </div>
               ) : (
                 <div className="divide-y divide-slate-50">
-                  {notifications.map((notification) => (
+                  {visibleNotifications.map((notification) => (
                     <motion.div
                       key={notification.name}
                       initial={{ opacity: 0, x: -20 }}
@@ -225,7 +266,11 @@ export default function NotificationDropdown({ ownerEmail }: NotificationDropdow
                       className={`p-4 hover:bg-slate-50 transition-colors cursor-pointer ${
                         notification.read === 0 ? 'bg-blue-50/30' : ''
                       }`}
-                      onClick={() => notification.read === 0 && handleMarkAsRead(notification.name)}
+                      onClick={(event) => {
+                        const anchor = (event.target as HTMLElement).closest("a[href]");
+                        if (anchor) event.preventDefault();
+                        void handleNotificationClick(notification, anchor?.getAttribute("href") || undefined);
+                      }}
                     >
                       <div className="flex items-start gap-3">
                         <div className="mt-0.5">
@@ -239,8 +284,39 @@ export default function NotificationDropdown({ ownerEmail }: NotificationDropdow
                               </h4>
                               {notification.email_content && (
                                 <div 
-                                  className="text-sm text-slate-600 leading-relaxed [&>b]:font-semibold"
-                                  dangerouslySetInnerHTML={{ __html: notification.email_content }}
+                                  className="space-y-1 text-sm text-slate-600 leading-relaxed [&>b]:font-semibold"
+                                  dangerouslySetInnerHTML={{
+                                    __html: DOMPurify.sanitize(notification.email_content, {
+                                      ALLOWED_TAGS: [
+                                        "div",
+                                        "table",
+                                        "tbody",
+                                        "tr",
+                                        "td",
+                                        "p",
+                                        "strong",
+                                        "b",
+                                        "em",
+                                        "a",
+                                        "span",
+                                        "br",
+                                        "ul",
+                                        "ol",
+                                        "li",
+                                      ],
+                                      ALLOWED_ATTR: [
+                                        "href",
+                                        "rel",
+                                        "style",
+                                        "role",
+                                        "width",
+                                        "cellspacing",
+                                        "cellpadding",
+                                        "align",
+                                      ],
+                                      ALLOW_DATA_ATTR: false,
+                                    }),
+                                  }}
                                 />
                               )}
                             </div>
@@ -248,7 +324,7 @@ export default function NotificationDropdown({ ownerEmail }: NotificationDropdow
                               <button
                                 onClick={(e) => {
                                   e.stopPropagation();
-                                  handleMarkAsRead(notification.name);
+                                  void handleMarkAsRead(notification.name);
                                 }}
                                 className="p-1 text-slate-400 hover:text-slate-600 hover:bg-slate-100 rounded transition-colors"
                                 title="Mark as read"
@@ -271,6 +347,16 @@ export default function NotificationDropdown({ ownerEmail }: NotificationDropdow
                     </motion.div>
                   ))}
                 </div>
+              )}
+              {!loading && notifications.length > 0 && notifications.length < total && (
+                <button
+                  type="button"
+                  onClick={() => void handleLoadMore()}
+                  disabled={loadingMore}
+                  className="w-full border-t border-slate-100 px-4 py-3 text-sm font-medium text-blue-600 hover:bg-slate-50 disabled:opacity-50"
+                >
+                  {loadingMore ? "Loading…" : "Load more"}
+                </button>
               )}
             </div>
           </motion.div>

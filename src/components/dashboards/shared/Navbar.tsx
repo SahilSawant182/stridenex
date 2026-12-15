@@ -546,7 +546,7 @@ export default function Navbar({ role }: NavbarProps) {
       </div>
 
       <div className="flex items-center gap-3">
-        <NotificationDropdown ownerEmail={currentUser || ''} />
+        <NotificationDropdown />
 
         <div className="relative" ref={menuRef}>
           <button

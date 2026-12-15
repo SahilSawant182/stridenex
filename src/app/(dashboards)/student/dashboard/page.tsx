@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect } from "react";
+import { useRouter } from "next/navigation";
 import { motion, Variants } from "framer-motion";
 import StudentBannerWidget from "@/components/dashboards/widgets/RoleBannerWidget";
 import HorizontalTabs from "@/components/dashboards/shared/HorizontalTabs";
@@ -17,6 +18,7 @@ import StudentGuidelineTour from "@/components/dashboards/student/StudentGuideli
 import PsychometricTestModal from "@/components/PsychometricTestModal";
 import PsychometricHistoryModal from "@/components/PsychometricHistoryModal";
 import { psychometricApi } from "@/services/psychometricApi";
+import { fetchAndCacheStudentPlanStatus, useStudentPlan } from "@/utils/studentPlan";
 import { Sparkles, History } from "lucide-react";
 
 const container: Variants = {
@@ -43,7 +45,9 @@ const item: Variants = {
 };
 
 export default function StudentDashboardPage() {
+  const router = useRouter();
   const { currentUser, isInitialized } = useAuth();
+  const { hasActivePlan, loading: planLoading } = useStudentPlan();
 
   const [statsData, setStatsData] = useState<any>(() => {
     if (typeof window !== "undefined") {
@@ -65,6 +69,22 @@ export default function StudentDashboardPage() {
   const [showTestModal, setShowTestModal] = useState<boolean>(false);
   const [showHistoryModal, setShowHistoryModal] = useState<boolean>(false);
   const [hasCompletedTest, setHasCompletedTest] = useState<boolean>(false);
+  const [isFirstLoginUser, setIsFirstLoginUser] = useState<boolean>(false);
+
+  // If returning student has no active plan and is not taking first login tour, redirect to Plans
+  useEffect(() => {
+    if (planLoading || isFirstLoginUser) return;
+    if (hasActivePlan === false) {
+      router.replace("/student/dashboard/plans");
+    }
+  }, [hasActivePlan, planLoading, isFirstLoginUser, router]);
+
+  const handleTourClose = async () => {
+    const active = await fetchAndCacheStudentPlanStatus();
+    if (!active) {
+      router.push("/student/dashboard/plans");
+    }
+  };
 
   useEffect(() => {
     if (!isInitialized) return;
@@ -80,10 +100,27 @@ export default function StudentDashboardPage() {
         const isCompleted = !!(res.has_completed_test || res.test_completed || res.is_onboarded || res.submission);
         setHasCompletedTest(isCompleted);
 
-        if (res.is_first_login && !res.is_onboarded) {
+        const hasSeenTour = typeof window !== "undefined" && (
+          localStorage.getItem(`has_seen_student_tour_${emailToCheck}`) === "true" ||
+          sessionStorage.getItem(`completed_student_tour_${emailToCheck}`) === "true"
+        );
+
+        // Strictly differentiate: Only true first-time login users who haven't seen the tour
+        const isExplicitFirstLogin = !hasSeenTour && (
+          localStorage.getItem(`is_first_login_${emailToCheck}`) === "true" ||
+          sessionStorage.getItem("just_signed_up") === "true"
+        );
+
+        setIsFirstLoginUser(!!isExplicitFirstLogin);
+
+        // Show test modal only for genuine first-time students who haven't completed it
+        if (isExplicitFirstLogin && !res.is_onboarded && !isCompleted) {
           setShowTestModal(true);
         } else {
           setShowTestModal(false);
+          if (hasSeenTour && typeof window !== "undefined") {
+            localStorage.setItem(`is_first_login_${emailToCheck}`, "false");
+          }
         }
       } catch (err) {
         console.error("Failed to check student onboarding status", err);
@@ -352,13 +389,32 @@ export default function StudentDashboardPage() {
           <SuccessStoriesFooter />
         </motion.div>
       </motion.div>
-      {currentUser && <StudentGuidelineTour studentEmail={currentUser!} />}
+      {currentUser && (
+        <StudentGuidelineTour
+          studentEmail={currentUser!}
+          isFirstLogin={isFirstLoginUser}
+          disabled={showTestModal}
+          onTourClose={handleTourClose}
+        />
+      )}
       <PsychometricTestModal
         isOpen={showTestModal}
-        onClose={() => setShowTestModal(false)}
+        onClose={() => {
+          setShowTestModal(false);
+          if (isFirstLoginUser) {
+            setTimeout(() => {
+              window.dispatchEvent(new CustomEvent("open-student-tour"));
+            }, 300);
+          }
+        }}
         onCompleted={() => {
           setShowTestModal(false);
           setHasCompletedTest(true);
+          if (isFirstLoginUser) {
+            setTimeout(() => {
+              window.dispatchEvent(new CustomEvent("open-student-tour"));
+            }, 300);
+          }
         }}
         studentEmail={currentUser || undefined}
       />

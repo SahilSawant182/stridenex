@@ -44,6 +44,8 @@ export interface DynamicField {
   min?: string | number;
   max?: string | number;
   customRender?: (formData: any, handleChange: (value: any) => void) => React.ReactNode;
+  /** Extra content rendered between the field's label and its control (e.g. suggestion chips). */
+  renderAbove?: (formData: any, setFieldValue: (fieldName: string, value: any) => void) => React.ReactNode;
 }
 
 interface DashboardDynamicModalProps {
@@ -224,6 +226,26 @@ export default function DashboardDynamicModal({
     }
   };
 
+  const setFieldValue = (fieldName: string, value: any) => {
+    const updated = { ...formData, [fieldName]: value };
+    let finalData = updated;
+    if (onValuesChange) {
+      const sideEffects = onValuesChange(updated, fieldName);
+      if (sideEffects) {
+        finalData = { ...updated, ...sideEffects };
+      }
+    }
+    setFormData(finalData);
+
+    if (errors[fieldName]) {
+      setErrors(prev => {
+        const newErrors = { ...prev };
+        delete newErrors[fieldName];
+        return newErrors;
+      });
+    }
+  };
+
   const removeMultiSelectValue = (fieldName: string, value: string) => {
     setFormData(prev => ({
       ...prev,
@@ -358,6 +380,7 @@ export default function DashboardDynamicModal({
                       errors={errors}
                       setFormData={setFormData}
                       onValuesChange={onValuesChange}
+                      setFieldValue={setFieldValue}
                     />
                   ))}
                 </form>
@@ -417,7 +440,8 @@ function DynamicFieldItem({
   removeMultiSelectValue,
   errors,
   setFormData,
-  onValuesChange
+  onValuesChange,
+  setFieldValue
 }: {
   field: DynamicField;
   formData: any;
@@ -432,6 +456,7 @@ function DynamicFieldItem({
   errors: any;
   setFormData: any;
   onValuesChange?: (data: any, fieldName: string) => any;
+  setFieldValue: (fieldName: string, value: any) => void;
 }) {
   const [apiOptions, setApiOptions] = useState<{ value: string; label: string }[]>([]);
   const [apiLoading, setApiLoading] = useState(false);
@@ -603,6 +628,7 @@ function DynamicFieldItem({
         {field.label}
         {field.required && <span className="text-red-500 ml-1">*</span>}
       </Label>
+      {field.renderAbove && field.renderAbove(formData, setFieldValue)}
       <div className="relative">
         {field.icon && (
           <field.icon className={`absolute left-4 ${field.type === 'textarea' ? 'top-4' : 'top-1/2 -translate-y-1/2'} w-4 h-4 text-slate-400 z-10`} />
