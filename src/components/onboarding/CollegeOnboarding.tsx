@@ -96,6 +96,7 @@ export default function CollegeOnboarding({
   const [selectedCourseTypes, setSelectedCourseTypes] = useState<string[]>([]);
   const [selectedStreams, setSelectedStreams] = useState<string[]>([]);
   const [selectedCourses, setSelectedCourses] = useState<string[]>([]);
+  const [selectedDepartments, setSelectedDepartments] = useState<string[]>([]);
   const [coursesList, setCoursesList] = useState<any[]>([]);
 
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
@@ -403,12 +404,29 @@ export default function CollegeOnboarding({
             stream: c.stream || ""
           })));
 
-          const loadedCourses = resData.courses.map((c: any) => c.course || c.course_name || "").filter(Boolean);
+          const loadedCourses = Array.from(
+            new Set(resData.courses.map((c: any) => c.course || c.course_name || "").filter(Boolean))
+          ) as string[];
           setSelectedCourses(loadedCourses);
           const loadedStreams = Array.from(new Set(resData.courses.map((c: any) => c.stream).filter(Boolean))) as string[];
           if (loadedStreams.length > 0) setSelectedStreams(loadedStreams);
           const loadedTypes = Array.from(new Set(resData.courses.map((c: any) => c.course_type).filter(Boolean))) as string[];
           if (loadedTypes.length > 0) setSelectedCourseTypes(loadedTypes);
+          const loadedDepartments = Array.from(
+            new Set(
+              resData.courses.flatMap((c: { department?: unknown }) => {
+                const dept = c.department;
+                if (Array.isArray(dept)) {
+                  return dept.map((d: unknown) => String(d).trim()).filter(Boolean);
+                }
+                if (typeof dept === "string") {
+                  return dept.split(",").map((d) => d.trim()).filter(Boolean);
+                }
+                return [];
+              })
+            )
+          ) as string[];
+          if (loadedDepartments.length > 0) setSelectedDepartments(loadedDepartments);
         }
       }
     } catch (err) {
@@ -661,7 +679,7 @@ export default function CollegeOnboarding({
         course_type: courseDetails?.course_type || (selectedCourseTypes.length > 0 ? selectedCourseTypes.join(",") : ""),
         stream: courseDetails?.stream || (selectedStreams.length > 0 ? selectedStreams.join(",") : ""),
         course: courseDetails?.name || courseDetails?.course_name || courseName,
-        department: ""
+        department: selectedDepartments
       };
     });
     const userEmail = localStorage.getItem("userEmail") || formData.email;
@@ -1575,7 +1593,7 @@ export default function CollegeOnboarding({
     return (
       <div className="space-y-6">
         <div className="relative space-y-4">
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-end">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-end">
             <div>
               <Dropdown
                 id="course_type"
@@ -1659,6 +1677,34 @@ export default function CollegeOnboarding({
                 searchable={true}
                 disabled={selectedCourseTypes.length === 0 || selectedStreams.length === 0}
                 modalTitle="Select Course"
+              />
+            </div>
+            <div>
+              <Dropdown
+                id="department"
+                label="Department"
+                placeholder="Select Department"
+                endpoint={`${BASE_URL}method/stridenex_app.api_stridenex_app.college.master.get_master_data`}
+                params={{ doctype: "College Department", page_size: 100 }}
+                mapOptions={(data) => {
+                  const rows = Array.isArray(data)
+                    ? data
+                    : data?.data?.data || data?.data || data?.message?.data || data?.message || [];
+                  return (Array.isArray(rows) ? rows : []).map((item: Record<string, unknown> | string) => {
+                    if (typeof item === "string") {
+                      return { value: item, label: item };
+                    }
+                    const name = String(item?.department_name || item?.department || item?.name || item);
+                    return { value: name, label: name };
+                  });
+                }}
+                value={selectedDepartments}
+                onChange={(val) => {
+                  setSelectedDepartments(Array.isArray(val) ? val : []);
+                }}
+                multiSelect={true}
+                searchable={true}
+                modalTitle="Select Department"
               />
             </div>
           </div>
