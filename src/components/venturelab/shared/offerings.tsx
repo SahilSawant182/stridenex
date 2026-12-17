@@ -7,8 +7,6 @@ import { cn } from "@/lib/utils";
 import { useToast } from "@/context/ToastContext";
 import { FieldLabel, Modal, VLButton, inputClass } from "./primitives";
 
-const PALETTE = ["#0f0fbd", "#ff6b00", "#059669", "#7c3aed", "#e11d48", "#0284c7", "#ca8a04", "#475569"];
-
 const errMsg = (e: unknown) => (e instanceof Error && e.message ? e.message : "Something went wrong. Please try again.");
 
 export function OfferingDot({ color, className }: { color: string; className?: string }) {
@@ -95,8 +93,6 @@ export function OfferingFormModal({
   const { showToast } = useToast();
   const [name, setName] = useState(offering?.offering_name ?? "");
   const [tagline, setTagline] = useState(offering?.tagline ?? "");
-  /** "" = let the backend choose the next palette colour. */
-  const [color, setColor] = useState(offering?.color_hex ?? "");
   const [busy, setBusy] = useState(false);
 
   const submit = async (e: React.FormEvent) => {
@@ -108,15 +104,12 @@ export function OfferingFormModal({
       await onSubmit({
         offering_name: name.trim(),
         ...(offering || tagline.trim() ? { tagline: tagline.trim() } : {}),
-        ...(color ? { color_hex: color } : {}),
       });
     } catch (err) {
       showToast(`Couldn’t save: ${errMsg(err)}`, "error");
       setBusy(false);
     }
   };
-
-  const swatches = color && !PALETTE.includes(color) ? [color, ...PALETTE] : PALETTE;
 
   return (
     <Modal
@@ -146,34 +139,6 @@ export function OfferingFormModal({
           <FieldLabel htmlFor="vl-offering-tagline">Tagline (optional)</FieldLabel>
           <input id="vl-offering-tagline" maxLength={140} value={tagline} onChange={(e) => setTagline(e.target.value)} placeholder="What it does, in one line" className={inputClass} />
         </div>
-        <fieldset>
-          <legend className="mb-1.5 text-sm font-semibold text-slate-800">Colour</legend>
-          <div className="flex flex-wrap items-center gap-2">
-            {!offering && (
-              <button
-                type="button"
-                aria-pressed={!color}
-                onClick={() => setColor("")}
-                className={cn("min-h-9 rounded-full border px-3 text-xs font-bold", color ? "border-slate-200 text-slate-500" : "border-[#0f0fbd] bg-[#0f0fbd]/5 text-[#0f0fbd]")}
-              >
-                Auto
-              </button>
-            )}
-            {swatches.map((c) => (
-              <button
-                key={c}
-                type="button"
-                aria-label={`Colour ${c}`}
-                aria-pressed={color === c}
-                onClick={() => setColor(c)}
-                className={cn("flex h-9 w-9 items-center justify-center rounded-full text-white ring-offset-2", color === c && "ring-2 ring-slate-900")}
-                style={{ backgroundColor: c }}
-              >
-                {color === c && <Check className="h-4 w-4" aria-hidden />}
-              </button>
-            ))}
-          </div>
-        </fieldset>
       </form>
     </Modal>
   );

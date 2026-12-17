@@ -13,11 +13,10 @@ export interface VentureOffering {
   sequence: number;
 }
 
+/** What students fill in; the backend assigns each offering its own colour. */
 export interface OfferingInput {
   offering_name: string;
   tagline?: string;
-  /** Omit to let the backend pick the next palette colour. */
-  color_hex?: string;
 }
 
 export interface DeleteOfferingResult {

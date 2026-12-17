@@ -105,9 +105,9 @@ export default function CategoryPlanBanner({
 
   const activePlanPrice = Number(
     categoryInfo?.active_commission_plan_price ??
-      summary?.active_commission_plan_price ??
-      categoryInfo?.flat_reward_amount ??
-      15
+    summary?.active_commission_plan_price ??
+    categoryInfo?.flat_reward_amount ??
+    15
   );
 
   const currentTier = categoryInfo?.current_tier || summary?.current_tier;
@@ -142,8 +142,8 @@ export default function CategoryPlanBanner({
   // Tier progress math
   const totalReferrals = Number(
     categoryInfo?.total_referrals ??
-      summary?.total_referrals_lifetime ??
-      0
+    summary?.total_referrals_lifetime ??
+    0
   );
   const isTopTier = isTiered && (nextTier === null || nextTier === undefined);
 
