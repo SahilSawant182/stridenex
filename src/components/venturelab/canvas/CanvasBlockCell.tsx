@@ -5,15 +5,17 @@ import Link from "next/link";
 import { ArrowRight, BadgeCheck, Check, CheckCircle2, Circle, FlaskConical, Loader2, Pencil, PlayCircle, Plus, Trash2, Unlink, X } from "lucide-react";
 import type { BmcBlockId } from "@/types/venturelab";
 import type { BlockStatus, BMCBlockProgress, CanvasNote } from "@/services/canvas.services";
+import type { VentureOffering } from "@/services/offering.services";
 import { BMC_ACCENTS, BMC_BLOCKS, BMC_ICONS } from "@/lib/venturelab/constants";
 import { cn } from "@/lib/utils";
 import { useToast } from "@/context/ToastContext";
 import { Modal, VLButton } from "../shared/primitives";
-import { errMsg } from "./useCanvas";
+import { OfferingBadges, OfferingChips } from "../shared/offerings";
+import { errMsg, type NotePatch } from "./useCanvas";
 
 export interface BlockActions {
-  onAdd: (block: BmcBlockId, text: string, isAssumption: boolean) => Promise<void>;
-  onUpdate: (block: BmcBlockId, note: CanvasNote, patch: { item_text?: string; is_assumption?: number }) => Promise<void>;
+  onAdd: (block: BmcBlockId, text: string, isAssumption: boolean, tags: string[]) => Promise<void>;
+  onUpdate: (block: BmcBlockId, note: CanvasNote, patch: NotePatch) => Promise<void>;
   onDelete: (block: BmcBlockId, note: CanvasNote) => Promise<void>;
 }
 
@@ -159,28 +161,33 @@ function BlockProgressBar({ name, progress }: { name: string; progress: BMCBlock
 }
 
 /** One sticky note: text (tap to edit), status pill, edit/delete. */
-function Note({ block, note, readOnly, actions }: { block: BmcBlockId; note: CanvasNote; readOnly?: boolean; actions?: BlockActions }) {
+function Note({ block, note, readOnly, actions, offerings }: { block: BmcBlockId; note: CanvasNote; readOnly?: boolean; actions?: BlockActions; offerings: VentureOffering[] }) {
   const { showToast } = useToast();
   const [editing, setEditing] = useState(false);
   const [text, setText] = useState(note.item_text);
+  const [tags, setTags] = useState(note.offering_tags);
   const [saving, setSaving] = useState(false);
   const assumption = !!note.is_assumption;
 
   const startEdit = () => {
     setText(note.item_text);
+    setTags(note.offering_tags);
     setEditing(true);
   };
 
   const saveText = async (e?: React.FormEvent) => {
     e?.preventDefault();
     const clean = text.trim();
-    if (!actions || !clean || clean === note.item_text) {
+    const patch: NotePatch = {};
+    if (clean && clean !== note.item_text) patch.item_text = clean;
+    if ([...tags].sort().join() !== [...note.offering_tags].sort().join()) patch.offering_tags = tags;
+    if (!actions || !clean || !Object.keys(patch).length) {
       setEditing(false);
       return;
     }
     setSaving(true);
     try {
-      await actions.onUpdate(block, note, { item_text: clean });
+      await actions.onUpdate(block, note, patch);
       setEditing(false);
     } catch (err) {
       showToast(`Couldn’t save the note: ${errMsg(err)}`, "error");
@@ -204,25 +211,28 @@ function Note({ block, note, readOnly, actions }: { block: BmcBlockId; note: Can
   if (editing) {
     return (
       <li className="rounded-xl border border-[#0f0fbd]/30 bg-white p-2 shadow-sm">
-        <form onSubmit={saveText} className="flex items-center gap-1">
-          <label htmlFor={`vl-note-${note.row_id}`} className="sr-only">
-            Edit note
-          </label>
-          <input
-            id={`vl-note-${note.row_id}`}
-            autoFocus
-            value={text}
-            maxLength={200}
-            onChange={(e) => setText(e.target.value)}
-            onKeyDown={(e) => e.key === "Escape" && setEditing(false)}
-            className={fieldClass}
-          />
-          <NoteIcon label="Save note" type="submit" disabled={saving || !text.trim()}>
-            {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4 text-[#0f0fbd]" />}
-          </NoteIcon>
-          <NoteIcon label="Cancel editing" onClick={() => setEditing(false)} disabled={saving}>
-            <X className="h-4 w-4" />
-          </NoteIcon>
+        <form onSubmit={saveText} className="space-y-2">
+          <div className="flex items-center gap-1">
+            <label htmlFor={`vl-note-${note.row_id}`} className="sr-only">
+              Edit note
+            </label>
+            <input
+              id={`vl-note-${note.row_id}`}
+              autoFocus
+              value={text}
+              maxLength={200}
+              onChange={(e) => setText(e.target.value)}
+              onKeyDown={(e) => e.key === "Escape" && setEditing(false)}
+              className={fieldClass}
+            />
+            <NoteIcon label="Save note" type="submit" disabled={saving || !text.trim()}>
+              {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4 text-[#0f0fbd]" />}
+            </NoteIcon>
+            <NoteIcon label="Cancel editing" onClick={() => setEditing(false)} disabled={saving}>
+              <X className="h-4 w-4" />
+            </NoteIcon>
+          </div>
+          <OfferingChips offerings={offerings} selected={tags} onChange={setTags} disabled={saving} />
         </form>
       </li>
     );
@@ -248,6 +258,7 @@ function Note({ block, note, readOnly, actions }: { block: BmcBlockId; note: Can
           {note.item_text}
         </button>
       )}
+      <OfferingBadges badges={note.offering_badges} />
       <div className="mt-1.5 flex items-center justify-between gap-1">
         <StatusPill assumption={assumption} onToggle={readOnly ? undefined : toggle} />
         {!readOnly && (
@@ -272,6 +283,8 @@ export default function CanvasBlockCell({
   actions,
   revealClass,
   progress,
+  offerings,
+  activeOffering,
 }: {
   id: BmcBlockId;
   notes: CanvasNote[];
@@ -280,8 +293,12 @@ export default function CanvasBlockCell({
   revealClass?: string;
   /** Linked-milestone progress; omitted for old versions and older backends. */
   progress?: BMCBlockProgress;
+  offerings: VentureOffering[];
+  activeOffering: string | null;
 }) {
   const { showToast } = useToast();
+  const defaultTags = activeOffering ? [activeOffering] : [];
+  const [tags, setTags] = useState<string[]>(defaultTags);
   const [adding, setAdding] = useState(false);
   const [draft, setDraft] = useState("");
   const [assumption, setAssumption] = useState(true);
@@ -295,6 +312,7 @@ export default function CanvasBlockCell({
     setAdding(false);
     setDraft("");
     setAssumption(true);
+    setTags(defaultTags);
   };
 
   const add = async (e: React.FormEvent) => {
@@ -302,7 +320,7 @@ export default function CanvasBlockCell({
     if (!actions || !draft.trim() || saving) return;
     setSaving(true);
     try {
-      await actions.onAdd(id, draft, assumption);
+      await actions.onAdd(id, draft, assumption, tags);
       setDraft(""); // keep the form open for the next note
     } catch (err) {
       showToast(`Couldn’t add the note: ${errMsg(err)}`, "error");
@@ -375,7 +393,7 @@ export default function CanvasBlockCell({
 
       {notes.length === 0 && !adding ? (
         readOnly ? (
-          <p className="mt-3 flex flex-1 items-center justify-center rounded-xl border border-dashed border-slate-200 py-5 text-xs font-medium text-slate-400">Empty in this version</p>
+          <p className="mt-3 flex flex-1 items-center justify-center rounded-xl border border-dashed border-slate-200 py-5 text-xs font-medium text-slate-400">{activeOffering ? "Nothing for this offering" : "Nothing here yet"}</p>
         ) : (
           <button
             type="button"
@@ -390,7 +408,7 @@ export default function CanvasBlockCell({
         notes.length > 0 && (
           <ul className="mt-3 space-y-2">
             {notes.map((n) => (
-              <Note key={n.row_id} block={id} note={n} readOnly={readOnly} actions={actions} />
+              <Note key={n.row_id} block={id} note={n} readOnly={readOnly} actions={actions} offerings={offerings} />
             ))}
           </ul>
         )
@@ -416,6 +434,7 @@ export default function CanvasBlockCell({
             {segment(true, "Assumption", FlaskConical)}
             {segment(false, "Validated", BadgeCheck)}
           </fieldset>
+          <OfferingChips offerings={offerings} selected={tags} onChange={setTags} disabled={saving} />
           <div className="flex items-center justify-end gap-1.5">
             <VLButton size="sm" variant="ghost" onClick={cancel} disabled={saving}>
               Done
