@@ -438,6 +438,26 @@ export const getCommunity = async (payload: {
   });
 };
 
+/**
+ * Permanently delete a community (owner only). Frappe wraps whitelisted
+ * responses in `message`, so the inner payload is unwrapped here.
+ * Resolves to { success, message, data: { name } }; throws if success is false.
+ */
+export const deleteCommunity = async (communityId: string) => {
+  const res = await apiRequest({
+    method: "POST",
+    url: "method/stridenex_app.stridenex_app.doctype.community.community.delete_community",
+    data: { community: communityId },
+  });
+  const payload = res?.message && typeof res.message === "object" ? res.message : res;
+  if (payload?.success === false) {
+    throw new Error(
+      typeof payload?.message === "string" ? payload.message : "Failed to delete community"
+    );
+  }
+  return payload;
+};
+
 export const createPost = async (payload: {
   community: string;
   user: string;

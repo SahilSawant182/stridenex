@@ -3,9 +3,10 @@
 import { useState, useEffect } from "react";
 import { createPortal } from "react-dom";
 import { motion, AnimatePresence } from "framer-motion";
-import { Users, Plus, Loader2, X, Search, Globe, Lock, ShieldCheck } from "lucide-react";
-import { createCommunity, getCommunities, getCommunity } from "@/services/api.services";
+import { Users, Plus, Loader2, X, Search, Globe, Lock, ShieldCheck, Trash2 } from "lucide-react";
+import { createCommunity, getCommunities, getCommunity, deleteCommunity } from "@/services/api.services";
 import SharedCommunityDiscussionView from "./SharedCommunityDiscussionView";
+import DeleteCommunityConfirmModal from "./DeleteCommunityConfirmModal";
 import { useToast } from "@/context/ToastContext";
 import { Checkbox } from "@/components/ui/checkbox";
 
@@ -20,6 +21,7 @@ interface Community {
   community_type: string;
   user_type: string;
   community_owner: string;
+  owner?: string;
   member_count?: number;
   creation?: string;
 }
@@ -42,6 +44,8 @@ export default function SharedCommunityTabContent({ userType }: SharedCommunityT
   });
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [termsAccepted, setTermsAccepted] = useState(false);
+  const [communityToDelete, setCommunityToDelete] = useState<Community | null>(null);
+  const [isDeletingCommunity, setIsDeletingCommunity] = useState(false);
 
   useEffect(() => {
     fetchCommunities();
@@ -163,6 +167,33 @@ export default function SharedCommunityTabContent({ userType }: SharedCommunityT
     return Boolean(currentUserPrefix && ownerPrefix && currentUserPrefix === ownerPrefix);
   };
 
+  // Strict ownership check used to gate destructive actions (delete).
+  const isCommunityOwner = (c: any) => {
+    if (!currentUserEmail || !c) return false;
+    const owner = (c.community_owner || c.owner || "").trim().toLowerCase();
+    return Boolean(owner) && owner === currentUserEmail;
+  };
+
+  const handleConfirmDeleteCommunity = async () => {
+    if (!communityToDelete) return;
+    setIsDeletingCommunity(true);
+    try {
+      const res = await deleteCommunity(communityToDelete.name);
+      showToast(typeof res?.message === "string" ? res.message : "Community deleted successfully", "success");
+      setCommunityToDelete(null);
+      if (selectedCommunityId === communityToDelete.name) {
+        setSelectedCommunityId(null);
+        setCommunityDetails(null);
+      }
+      fetchCommunities();
+    } catch (error: any) {
+      const errMsg = error?.response?.data?.message?.message || error?.response?.data?.message || error?.message || "Failed to delete community";
+      showToast(typeof errMsg === "string" ? errMsg : "Failed to delete community", "error");
+    } finally {
+      setIsDeletingCommunity(false);
+    }
+  };
+
   const filteredCommunities = (Array.isArray(communities) ? communities : []).filter(c => {
     return (
       c.community_name?.toLowerCase().includes(searchQuery.toLowerCase()) ||
@@ -183,6 +214,11 @@ export default function SharedCommunityTabContent({ userType }: SharedCommunityT
             }} 
             onRefresh={() => {
               fetchCommunityDetails(selectedCommunityId);
+              fetchCommunities();
+            }}
+            onDeleted={() => {
+              setSelectedCommunityId(null);
+              setCommunityDetails(null);
               fetchCommunities();
             }}
           />
@@ -258,6 +294,20 @@ export default function SharedCommunityTabContent({ userType }: SharedCommunityT
                   <span className="px-3 py-1 bg-slate-100 text-slate-600 text-xs font-semibold rounded-full">
                     {community.community_type || "Public"}
                   </span>
+                  {isCommunityOwner(community) && (
+                    <button
+                      type="button"
+                      title="Delete Community"
+                      aria-label="Delete Community"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setCommunityToDelete(community);
+                      }}
+                      className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 transition-colors"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  )}
                 </div>
               </div>
               <h3 className="font-bold text-slate-800 text-lg mb-2 line-clamp-1">{community.community_name}</h3>
@@ -290,6 +340,14 @@ export default function SharedCommunityTabContent({ userType }: SharedCommunityT
           </p>
         </div>
       )}
+
+      <DeleteCommunityConfirmModal
+        isOpen={Boolean(communityToDelete)}
+        communityName={communityToDelete?.community_name}
+        isDeleting={isDeletingCommunity}
+        onCancel={() => !isDeletingCommunity && setCommunityToDelete(null)}
+        onConfirm={handleConfirmDeleteCommunity}
+      />
 
       {/* Create Modal */}
       {typeof document !== 'undefined' && createPortal(
