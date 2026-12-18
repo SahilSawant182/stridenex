@@ -3,8 +3,8 @@
 import { useState, useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import { motion, AnimatePresence } from "framer-motion";
-import { Users, Plus, Loader2, X, Search, Globe, Lock, ShieldCheck, Trash2 } from "lucide-react";
-import { createCommunity, getCommunities, getCommunity, deleteCommunity } from "@/services/api.services";
+import { Users, Plus, Loader2, X, Search, Globe, Lock, ShieldCheck, Trash2, AlertCircle } from "lucide-react";
+import { createCommunity, getCommunities, getCommunity, deleteCommunity, extractReadableMessage } from "@/services/api.services";
 import SharedCommunityDiscussionView from "./SharedCommunityDiscussionView";
 import DeleteCommunityConfirmModal from "./DeleteCommunityConfirmModal";
 import { useToast } from "@/context/ToastContext";
@@ -53,6 +53,7 @@ export default function SharedCommunityTabContent({ userType }: SharedCommunityT
   });
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [termsAccepted, setTermsAccepted] = useState(false);
+  const [createError, setCreateError] = useState<string | null>(null);
   const [communityToDelete, setCommunityToDelete] = useState<Community | null>(null);
   const [isDeletingCommunity, setIsDeletingCommunity] = useState(false);
 
@@ -135,6 +136,7 @@ export default function SharedCommunityTabContent({ userType }: SharedCommunityT
   const handleCreateCommunity = async (e: React.FormEvent) => {
     e.preventDefault();
     setIsSubmitting(true);
+    setCreateError(null);
     try {
       const email = typeof window !== "undefined" ? (localStorage.getItem("currentUser") || localStorage.getItem("userEmail") || "") : "";
       const response = await createCommunity({
@@ -142,17 +144,23 @@ export default function SharedCommunityTabContent({ userType }: SharedCommunityT
         user_type: capitalizedUserType,
         community_owner: email,
       });
-      const successMsg = response?.message?.message || response?.data?.message || "Community created successfully!";
+      if (response?.success === false) {
+        throw new Error(extractReadableMessage(response) || "Failed to create community");
+      }
+      const successMsg = "Community created successfully!";
       showToast(successMsg, "success");
       setIsModalOpen(false);
       setFormData({ community_name: "", description: "", community_type: "Public" });
       setTermsAccepted(false);
       fetchCommunities();
     } catch (error: any) {
-      const errMsg = error?.response?.data?.message?.message || error?.response?.data?.message || error.message || "Failed to create community";
-      const finalMsg = typeof errMsg === 'string' ? errMsg : "Failed to create community";
-      showToast(finalMsg, "error");
-      alert(finalMsg);
+      // Keep the modal open with the form intact so the user can fix the name and retry.
+      const raw = extractReadableMessage(error?.message) || "Failed to create community";
+      const msg = /already exists/i.test(raw) || error?.status === 409
+        ? "A community with this name already exists. Please choose a different name."
+        : raw;
+      setCreateError(msg);
+      showToast(msg, "error");
     } finally {
       setIsSubmitting(false);
     }
@@ -289,6 +297,7 @@ export default function SharedCommunityTabContent({ userType }: SharedCommunityT
         <button
           onClick={() => {
             setTermsAccepted(false);
+            setCreateError(null);
             setIsModalOpen(true);
           }}
           className="bg-accent hover:bg-accent-hover text-white px-5 py-2.5 rounded-xl font-semibold transition-all duration-300 flex items-center gap-2 shadow-sm shadow-accent/20"
@@ -469,7 +478,10 @@ export default function SharedCommunityTabContent({ userType }: SharedCommunityT
                       type="text"
                       required
                       value={formData.community_name}
-                      onChange={(e) => setFormData({ ...formData, community_name: e.target.value })}
+                      onChange={(e) => {
+                        setFormData({ ...formData, community_name: e.target.value });
+                        if (createError) setCreateError(null);
+                      }}
                       placeholder="e.g. React Developers"
                       className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-accent focus:bg-white transition-all"
                     />
@@ -548,7 +560,14 @@ export default function SharedCommunityTabContent({ userType }: SharedCommunityT
                   </div>
                 </form>
               </div>
-              
+
+              {createError && (
+                <div role="alert" className="mx-6 mb-4 flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-700">
+                  <AlertCircle className="w-4 h-4 mt-0.5 shrink-0" />
+                  <span>{createError}</span>
+                </div>
+              )}
+
               <div className="p-5 border-t border-slate-100 bg-slate-50 flex justify-end gap-3">
                 <button
                   type="button"
