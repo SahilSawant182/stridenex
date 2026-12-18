@@ -464,7 +464,12 @@ export default function CollegeDashboardPage() {
   // Format employability distribution dynamically
   const displayEmployabilityData = useMemo(() => {
     if (!employabilityDistribution) {
-      return employabilityData;
+      return [
+        { label: "Excellent (85–100)", value: 0, percentage: 0, color: "slate", subtitle: "0 (0%)", bgColor: "bg-slate-100", progressColor: "bg-slate-500" },
+        { label: "Good (70–84)", value: 0, percentage: 0, color: "slate", subtitle: "0 (0%)", bgColor: "bg-slate-100", progressColor: "bg-slate-500" },
+        { label: "Average (55–69)", value: 0, percentage: 0, color: "slate", subtitle: "0 (0%)", bgColor: "bg-slate-100", progressColor: "bg-slate-500" },
+        { label: "At-Risk (<55)", value: 0, percentage: 0, color: "amber", subtitle: "0 (0%)", bgColor: "bg-amber-50", progressColor: "bg-amber-500" },
+      ];
     }
     const data = employabilityDistribution;
     return [
@@ -526,7 +531,7 @@ export default function CollegeDashboardPage() {
 
   // Compute next drive details
   const nextDriveInfo = useMemo(() => {
-    if (!upcomingDrivesList || upcomingDrivesList.length === 0) return "Next: TCS - Mar 15";
+    if (!upcomingDrivesList || upcomingDrivesList.length === 0) return "No upcoming drives scheduled";
 
     const futureDrives = upcomingDrivesList
       .map((d: any) => {
@@ -597,7 +602,18 @@ export default function CollegeDashboardPage() {
     return sorted[0];
   }, [displaySkillGaps]);
   // Dynamically constructed stats widgets using API dashboardSummary
-  const dynamicStats = useMemo(() => {
+  const dynamicStats = useMemo<Array<{
+    id: number;
+    title: string;
+    value: string;
+    max?: number;
+    change?: number;
+    changeLabel?: string;
+    icon: React.ComponentType<{ className?: string }>;
+    iconBg: string;
+    iconColor: string;
+    trend: string;
+  }>>(() => {
     const formatApiValue = (val: any) => {
       if (val === undefined || val === null) {
         return "0";
@@ -610,8 +626,9 @@ export default function CollegeDashboardPage() {
         id: 1,
         title: "ACTIVE STUDENTS",
         value: dashboardSummary !== null && dashboardSummary !== undefined ? formatApiValue(dashboardSummary.active_students) : "0",
-        change: 0,
-        changeLabel: "this sem",
+        ...(dashboardSummary?.active_students_change !== undefined && dashboardSummary?.active_students_change !== null
+          ? { change: Number(dashboardSummary.active_students_change), changeLabel: "this sem" }
+          : {}),
         icon: Users,
         iconBg: "bg-slate-100",
         iconColor: "text-slate-600",
@@ -622,8 +639,9 @@ export default function CollegeDashboardPage() {
         title: "AVG EMPLOYABILITY",
         value: dashboardSummary !== null && dashboardSummary !== undefined ? formatApiValue(dashboardSummary.avg_employability) : "0",
         max: 100,
-        change: 0,
-        changeLabel: "vs last sem",
+        ...(dashboardSummary?.avg_employability_change !== undefined && dashboardSummary?.avg_employability_change !== null
+          ? { change: Number(dashboardSummary.avg_employability_change), changeLabel: "vs last sem" }
+          : {}),
         icon: TrendingUp,
         iconBg: "bg-slate-100",
         iconColor: "text-slate-600",
@@ -633,8 +651,9 @@ export default function CollegeDashboardPage() {
         id: 3,
         title: "AT-RISK STUDENTS",
         value: dashboardSummary !== null && dashboardSummary !== undefined ? formatApiValue(dashboardSummary.at_risk_students) : "0",
-        change: 0,
-        changeLabel: "need action",
+        ...(dashboardSummary?.at_risk_students_change !== undefined && dashboardSummary?.at_risk_students_change !== null
+          ? { change: Number(dashboardSummary.at_risk_students_change), changeLabel: "need action" }
+          : {}),
         icon: AlertTriangle,
         iconBg: "bg-amber-50",
         iconColor: "text-amber-600",
@@ -642,10 +661,11 @@ export default function CollegeDashboardPage() {
       },
       {
         id: 4,
-        title: "NEW THIS SEMESTER",
+        title: "NEW THIS MONTH",
         value: dashboardSummary !== null && dashboardSummary !== undefined ? formatApiValue(dashboardSummary.new_this_semester) : "0",
-        change: 0,
-        changeLabel: "this month",
+        ...(dashboardSummary?.new_this_month_change !== undefined && dashboardSummary?.new_this_month_change !== null
+          ? { change: Number(dashboardSummary.new_this_month_change), changeLabel: "this month" }
+          : {}),
         icon: GraduationCap,
         iconBg: "bg-slate-100",
         iconColor: "text-slate-600",
@@ -943,13 +963,17 @@ export default function CollegeDashboardPage() {
               <p className="text-2xl font-bold text-slate-800">
                 {placementStats?.placement_rate !== undefined
                   ? `${Number(placementStats.placement_rate).toFixed(1)}%`
-                  : "86%"}
+                  : "0%"}
               </p>
               <div className="flex items-center gap-1 mt-1">
-                <ArrowUp className="w-3 h-3 text-emerald-600" />
-                <p className="text-xs text-emerald-600">
-                  {placementStats?.placement_rate !== undefined ? "Live database metric" : "5% vs last year"}
-                </p>
+                {placementStats?.placement_rate !== undefined ? (
+                  <>
+                    <ArrowUp className="w-3 h-3 text-emerald-600" />
+                    <p className="text-xs text-emerald-600">Live database metric</p>
+                  </>
+                ) : (
+                  <p className="text-xs text-slate-500">No placement data</p>
+                )}
               </div>
             </div>
           </div>
@@ -965,7 +989,7 @@ export default function CollegeDashboardPage() {
               <p className="text-2xl font-bold text-slate-800">
                 {driveCounts?.upcoming_drives !== undefined
                   ? driveCounts.upcoming_drives
-                  : upcomingDrivesList.filter((d: any) => d.status === "Registrations Open").length || "12"}
+                  : upcomingDrivesList.filter((d: any) => d.status === "Registrations Open").length}
               </p>
               <p className="text-xs text-slate-600 mt-1">{nextDriveInfo}</p>
             </div>

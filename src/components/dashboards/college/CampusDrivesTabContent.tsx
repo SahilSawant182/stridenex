@@ -1481,13 +1481,6 @@ export default function CampusDrivesTabContent() {
           </div>
           <div className="flex items-center gap-3 shrink-0">
             <button
-              onClick={() => showToast("Redirecting to Company import pipeline...", "info")}
-              className="bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 font-bold px-4 py-2 h-11 rounded-xl flex items-center gap-2 text-sm shadow-sm transition-all"
-            >
-              <Download className="w-4 h-4 text-slate-400" />
-              Import Companies
-            </button>
-            <button
               onClick={() => setIsAddDriveModalOpen(true)}
               className="bg-orange-500 hover:bg-orange-600 text-white font-bold px-5 py-2 h-11 rounded-xl flex items-center gap-2 text-sm shadow-md transition-colors"
             >
