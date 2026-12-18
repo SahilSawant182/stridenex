@@ -850,9 +850,29 @@ export default function RoleBannerWidget({ role, customData, onlyModal = false }
     setModalLoading(true);
     try {
       if (role === "industry") {
+        const raw = customData?.rawIndustryData || {};
+        const sectorVal = formData.industry_sector || "";
+        const isKeepingOtherSector =
+          !raw.industry_sector &&
+          !!raw.other_industry_sector &&
+          sectorVal === raw.other_industry_sector;
+        const btVal = formData.business_type || "";
+        const isKeepingOtherBt =
+          !raw.business_type &&
+          !!raw.other_business_type &&
+          btVal === raw.other_business_type;
+
         // Transform the payload to match the requested nested structure
         const transformedPayload = {
           ...formData,
+          industry_sector: isKeepingOtherSector ? "" : sectorVal,
+          other_industry_sector: isKeepingOtherSector
+            ? (formData.other_industry_sector || sectorVal)
+            : (formData.other_industry_sector || ""),
+          business_type: isKeepingOtherBt ? "" : btVal,
+          other_business_type: isKeepingOtherBt
+            ? (formData.other_business_type || btVal)
+            : (formData.other_business_type || ""),
           specializations: (formData.specializations || []).map((s: string) => ({ specialization: s })),
           location: formData.location,
           operating_hours: (formData.operating_hours || []).map(({ name, ...rest }: any) => rest)
@@ -973,6 +993,8 @@ export default function RoleBannerWidget({ role, customData, onlyModal = false }
       const raw = customData?.rawIndustryData || {};
       return {
         ...raw,
+        industry_sector: raw.industry_sector || raw.other_industry_sector || "",
+        business_type: raw.business_type || raw.other_business_type || "",
         specializations: (raw.specializations || []).map((s: any) => s.specialization || s),
         location: raw.location || {
           address_line_1: "",

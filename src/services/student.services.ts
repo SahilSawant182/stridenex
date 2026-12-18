@@ -438,6 +438,18 @@ export const getCollegeEventList = async (college: string, studentEmail: string)
   }
 };
 
+export const getCollegeNotices = async (college: string, page: number = 1, pageSize: number = 10) => {
+  try {
+    const response = await apiService.get(
+      `method/stridenex_app.stridenex_app.doctype.college_notice.college_notice.get_college_notice_list?college=${encodeURIComponent(college)}&page=${page}&page_size=${pageSize}`
+    );
+    return response;
+  } catch (error) {
+    console.error(`Error fetching notices for college ${college}:`, error);
+    throw error;
+  }
+};
+
 /**
  * Create a new student skill.
  */

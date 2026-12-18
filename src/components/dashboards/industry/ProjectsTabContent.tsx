@@ -78,6 +78,8 @@ export default function ProjectsTabContent() {
   const [projectToEdit, setProjectToEdit] = useState<any | null>(null);
   const [isDeleting, setIsDeleting] = useState<string | null>(null);
   const [applicationCount, setApplicationCount] = useState<number>(0);
+  const [awardedCount, setAwardedCount] = useState<number>(0);
+  const [ppoCount, setPpoCount] = useState<number>(0);
   const [courseOptions, setCourseOptions] = useState<string[]>([]);
   const [departmentOptions, setDepartmentOptions] = useState<string[]>([]);
   const [modalValues, setModalValues] = useState<Record<string, any>>({});
@@ -209,6 +211,18 @@ export default function ProjectsTabContent() {
         setApplicationCount(totalApps);
       }
 
+      if (Array.isArray(appsList)) {
+        const awardedFromApps = appsList.filter((a: any) =>
+          String(a?.status || "").trim().toLowerCase() === "awarded" || Boolean(a?.is_awarded || a?.awarded)
+        ).length;
+        const ppoStatuses = ["selected", "accepted", "hired", "ppo", "converted to ppo"];
+        const ppoFromApps = appsList.filter((a: any) =>
+          ppoStatuses.includes(String(a?.status || "").trim().toLowerCase()) || Boolean(a?.converted_to_ppo || a?.is_ppo)
+        ).length;
+        setAwardedCount(prev => Math.max(prev, awardedFromApps));
+        setPpoCount(prev => Math.max(prev, ppoFromApps));
+      }
+
       const mappedProjectList = (projectList || []).map((proj: any) => {
         const projId = proj.name || "";
         const projTitle = proj.project_name || "";
@@ -220,7 +234,7 @@ export default function ProjectsTabContent() {
         });
         const applied = matchingApps.length;
         const shortlisted = matchingApps.filter((a: any) => 
-          ["shortlisted", "selected", "accepted", "tech interview", "hr"].includes((a.status || "").toLowerCase())
+          ["shortlisted", "selected", "accepted", "awarded", "tech interview", "hr"].includes((a.status || "").toLowerCase())
         ).length;
         return {
           ...proj,
@@ -253,9 +267,21 @@ export default function ProjectsTabContent() {
       
       let count = 0;
       if (countRes) {
-        const data = countRes?.data || countRes?.message?.data || countRes?.message || countRes;
-        if (typeof data === "object" && data !== null) {
-          count = Object.values(data).reduce((acc: number, val: any) => acc + (typeof val === "number" ? val : 0), 0);
+        const data = countRes?.data?.data || countRes?.message?.data || countRes?.data || countRes?.message || countRes;
+        if (typeof data === "object" && data !== null && !Array.isArray(data)) {
+          const normalized: Record<string, number> = {};
+          for (const [k, val] of Object.entries(data)) {
+            const num = Number(val);
+            if (!isNaN(num)) {
+              normalized[k.trim().toLowerCase()] = num;
+            }
+          }
+          count = Object.values(normalized).reduce((acc, val) => acc + val, 0);
+          const awardedFromCount = normalized["awarded"] || 0;
+          const ppoFromCount = ["selected", "accepted", "hired", "ppo", "converted to ppo"]
+            .reduce((acc, key) => acc + (normalized[key] || 0), 0);
+          if (awardedFromCount > 0) setAwardedCount(prev => Math.max(prev, awardedFromCount));
+          if (ppoFromCount > 0) setPpoCount(prev => Math.max(prev, ppoFromCount));
         }
       }
       if (count === 0 && appsRes?.data?.total_applications) {
@@ -455,8 +481,8 @@ export default function ProjectsTabContent() {
         {[
           { label: "ACTIVE PROJECTS", value: projects.filter(p => p.status === "Active").length.toString(), icon: Briefcase, border: "border-t-purple-400", bg: "bg-purple-50/50", iconBg: "bg-purple-50" },
           { label: "TOTAL APPLICATIONS", value: applicationCount.toString(), icon: Users, border: "border-t-blue-400", bg: "bg-blue-50/50", iconBg: "bg-blue-50", onClick: handleTotalApplicationsClick },
-          { label: "STUDENTS AWARDED", value: "0", icon: Trophy, border: "border-t-emerald-400", bg: "bg-emerald-50/50", iconBg: "bg-emerald-50" },
-          { label: "CONVERTED TO PPO", value: "0", icon: Target, border: "border-t-orange-400", bg: "bg-orange-50/50", iconBg: "bg-orange-50" },
+          { label: "STUDENTS AWARDED", value: awardedCount.toString(), icon: Trophy, border: "border-t-emerald-400", bg: "bg-emerald-50/50", iconBg: "bg-emerald-50" },
+          { label: "CONVERTED TO PPO", value: ppoCount.toString(), icon: Target, border: "border-t-orange-400", bg: "bg-orange-50/50", iconBg: "bg-orange-50" },
         ].map((stat, idx) => (
           <motion.div
             key={idx}

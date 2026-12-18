@@ -373,7 +373,7 @@ export default function CampusDrivesTabContent() {
         minCgpa,
         backlogs: maxBacklogs,
         branches,
-        passingYear: dbDrive.passing_year || 2026
+        passingYear: dbDrive.passing_year || new Date().getFullYear()
       },
       designations,
       required_skills,
@@ -1481,13 +1481,6 @@ export default function CampusDrivesTabContent() {
           </div>
           <div className="flex items-center gap-3 shrink-0">
             <button
-              onClick={() => showToast("Redirecting to Company import pipeline...", "info")}
-              className="bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 font-bold px-4 py-2 h-11 rounded-xl flex items-center gap-2 text-sm shadow-sm transition-all"
-            >
-              <Download className="w-4 h-4 text-slate-400" />
-              Import Companies
-            </button>
-            <button
               onClick={() => setIsAddDriveModalOpen(true)}
               className="bg-orange-500 hover:bg-orange-600 text-white font-bold px-5 py-2 h-11 rounded-xl flex items-center gap-2 text-sm shadow-md transition-colors"
             >
@@ -1607,7 +1600,9 @@ export default function CampusDrivesTabContent() {
                     {selectedDrive.company.charAt(0)}
                   </div>
                   <div className="space-y-2">
-                    <h2 className="text-xl font-bold tracking-tight">{selectedDrive.company} — Campus Drive 2025</h2>
+                    <h2 className="text-xl font-bold tracking-tight">
+                      {selectedDrive.company} — Campus Drive {selectedDrive.driveDate ? new Date(selectedDrive.driveDate).getFullYear() : new Date().getFullYear()}
+                    </h2>
                     <p className="text-slate-200 text-sm font-semibold">{selectedDrive.role}</p>
 
                     <div className="flex flex-wrap gap-3 pt-1 text-xs font-semibold text-slate-100">
@@ -2777,7 +2772,12 @@ export default function CampusDrivesTabContent() {
                   <BaseCard className="border-slate-200 p-5">
                     <h3 className="text-xs font-bold text-slate-400 uppercase tracking-widest mb-6 flex items-center gap-2">
                       <BarChart className="w-4 h-4 text-green-600" />
-                      Placement Funnel 2024–25
+                      Placement Funnel {(() => {
+                        const now = new Date();
+                        const y = now.getFullYear();
+                        const startYr = now.getMonth() >= 3 ? y : y - 1;
+                        return `${startYr}–${String(startYr + 1).slice(-2)}`;
+                      })()}
                     </h3>
                     <div className="space-y-6">
                       {funnelToRender.map((stage, idx) => {
@@ -2907,7 +2907,14 @@ export default function CampusDrivesTabContent() {
                     </div>
                     <div className="mt-5 pt-3 border-t border-slate-100 pb-1">
                       <h2 className="text-2xl font-black text-slate-800">{averageCtcDisplay}</h2>
-                      <p className="text-[10px] text-slate-400 font-semibold uppercase tracking-wider mt-1">Average CTC 2024–25</p>
+                      <p className="text-[10px] text-slate-400 font-semibold uppercase tracking-wider mt-1">
+                        Average CTC {(() => {
+                          const now = new Date();
+                          const y = now.getFullYear();
+                          const startYr = now.getMonth() >= 3 ? y : y - 1;
+                          return `${startYr}–${String(startYr + 1).slice(-2)}`;
+                        })()}
+                      </p>
                     </div>
                   </BaseCard>
                 </div>
