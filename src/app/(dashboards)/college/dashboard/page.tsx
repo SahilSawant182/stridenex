@@ -559,7 +559,13 @@ export default function CollegeDashboardPage() {
     }
     return topSkillGaps.skill_gaps.map((item: any, idx: number): SkillGapItem => {
       const name = item.skill_name || item.skill || item.name || "Unknown Skill";
-      const percentage = item.percentage !== undefined ? Number(item.percentage) : (item.gap_percentage !== undefined ? Number(item.gap_percentage) : (item.percent !== undefined ? Number(item.percent) : 0));
+      const rawPct =
+        item.lack_percent ??
+        item.percentage ??
+        item.gap_percentage ??
+        item.percent ??
+        0;
+      const percentage = Number.isFinite(Number(rawPct)) ? Number(rawPct) : 0;
 
       // Map icon dynamically based on name
       let icon = Code;

@@ -107,11 +107,13 @@ export default function Dropdown({
     setFetchError("");
     try {
       let responseData;
+      const requestedPageSize = Number((params as any)?.page_size) || 50;
       if (endpoint.includes('master.get_master_data')) {
         const body = {
           ...(params || {}),
           search: searchTxt,
-          page: pageNum
+          page: pageNum,
+          page_size: requestedPageSize
         };
         const response = await axios.post(endpoint, body, {
           headers: {
@@ -158,7 +160,7 @@ export default function Dropdown({
           nextFlag = pag.has_next === true;
           prevFlag = pag.has_prev === true;
           const totalCount = pag.total_count || 0;
-          const pageSize = pag.message.pagination.page_size || 20;
+          const pageSize = pag.page_size || requestedPageSize;
           totalPgs = Math.ceil(totalCount / pageSize) || 1;
         } else {
           if (Array.isArray(responseData)) {
@@ -183,7 +185,7 @@ export default function Dropdown({
           : []);
 
       setOptions(mappedOptions);
-      setHasNext(nextFlag || (Array.isArray(data) && data.length === 20));
+      setHasNext(nextFlag || (Array.isArray(data) && data.length >= requestedPageSize));
       setHasPrev(prevFlag || pageNum > 1);
       setTotalPages(totalPgs);
       setPage(pageNum);

@@ -246,20 +246,22 @@ export default function CampusDrivesTabContent() {
   const [eligibilityCgpa, setEligibilityCgpa] = useState("");
   const [eligibilityBacklog, setEligibilityBacklog] = useState("");
   const [eligibilityAcademicYear, setEligibilityAcademicYear] = useState("All");
-  const [availableBranches, setAvailableBranches] = useState<string[]>(["CS", "CSE", "ECE", "IT", "ME", "MBA", "Civil", "EE"]);
+  const [availableBranches, setAvailableBranches] = useState<string[]>([]);
 
   // Fetch available branches from master API
   useEffect(() => {
     const fetchBranches = async () => {
       try {
-        const res = await getMasterData("College Department");
+        const res = await getMasterData("College Department", {
+          page_size: 200,
+          fields: ["name", "department_name"],
+        });
         const raw = res?.data ?? res?.message?.data ?? res?.message ?? res;
         const arr = Array.isArray(raw) ? raw : (Array.isArray(raw?.data) ? raw.data : []);
-        if (arr.length > 0) {
-          const names = arr.map((item: any) => item.branch_name || item.branch || item.name || String(item)).filter(Boolean);
-          const uniqueBranches = Array.from(new Set([...names, "CS", "CSE", "ECE", "IT", "ME", "MBA", "Civil", "EE"]));
-          setAvailableBranches(uniqueBranches);
-        }
+        const names = arr
+          .map((item: any) => item.name || item.department_name || item.branch_name || item.branch || String(item))
+          .filter(Boolean);
+        setAvailableBranches(Array.from(new Set(names)));
       } catch (err) {
         console.error("Failed to fetch branches from master:", err);
       }
@@ -995,9 +997,7 @@ export default function CampusDrivesTabContent() {
       required: true,
       colSpan: 2,
       apiEndpoint: "method/stridenex_app.api_stridenex_app.college.master.get_master_data",
-      apiParams: { doctype: "College Department" },
-      allowCustom: true,
-      customPlaceholder: "Enter custom branch..."
+      apiParams: { doctype: "College Department", page_size: 100 }
     },
 
     {
@@ -2373,10 +2373,10 @@ export default function CampusDrivesTabContent() {
                         label="Branch"
                         placeholder="All Branches"
                         endpoint={`${BASE_URL}method/stridenex_app.api_stridenex_app.college.master.get_master_data`}
-                        params={{ doctype: "College Department" }}
+                        params={{ doctype: "College Department", page_size: 100 }}
                         mapOptions={(data) => data.map((item: any) => ({
-                          value: item.branch_name || item.branch || item.name,
-                          label: item.branch_name || item.branch || item.name
+                          value: item.name || item.department_name || item.branch_name || item.branch,
+                          label: item.department_name || item.branch_name || item.branch || item.name
                         }))}
                         value={eligibilityBranches}
                         onChange={setEligibilityBranches}

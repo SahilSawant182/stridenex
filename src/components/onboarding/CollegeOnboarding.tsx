@@ -1724,6 +1724,7 @@ export default function CollegeOnboarding({
                   const courses = data?.data?.courses
                     || data?.courses
                     || data?.message?.data?.courses
+                    || data?.message?.courses
                     || (Array.isArray(data?.data) ? data.data : [])
                     || (Array.isArray(data?.message) ? data.message : [])
                     || (Array.isArray(data) ? data : []);
