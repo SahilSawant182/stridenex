@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import { motion, AnimatePresence } from "framer-motion";
 import { Users, Plus, Loader2, X, Search, Globe, Lock, ShieldCheck, Trash2 } from "lucide-react";
@@ -31,6 +31,15 @@ export default function SharedCommunityTabContent({ userType }: SharedCommunityT
   const [isLoading, setIsLoading] = useState(true);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
+  const [page, setPage] = useState(1);
+  const [totalPages, setTotalPages] = useState(0);
+  const [totalCount, setTotalCount] = useState(0);
+  const [isLoadingMore, setIsLoadingMore] = useState(false);
+  // Latest search term, readable from async handlers without stale closures.
+  const debouncedSearchRef = useRef("");
+  // Increments per page-1 fetch so out-of-order responses are discarded.
+  const requestIdRef = useRef(0);
   
   const [selectedCommunityId, setSelectedCommunityId] = useState<string | null>(null);
   const [communityDetails, setCommunityDetails] = useState<any | null>(null);
@@ -48,32 +57,78 @@ export default function SharedCommunityTabContent({ userType }: SharedCommunityT
   const [isDeletingCommunity, setIsDeletingCommunity] = useState(false);
 
   useEffect(() => {
-    fetchCommunities();
-  }, [userType]);
+    const t = setTimeout(() => setDebouncedSearch(searchQuery.trim()), 350);
+    return () => clearTimeout(t);
+  }, [searchQuery]);
 
+  const getUserEmail = () =>
+    typeof window !== "undefined"
+      ? (localStorage.getItem("currentUser") || localStorage.getItem("userEmail") || localStorage.getItem("email") || localStorage.getItem("user") || "")
+      : "";
+
+  const capitalizedUserType = userType.charAt(0).toUpperCase() + userType.slice(1);
+
+  const PAGE_SIZE = 20;
+
+  /** Load page 1 for the current search, replacing the list. */
   const fetchCommunities = async () => {
+    const requestId = ++requestIdRef.current;
+    const search = debouncedSearchRef.current;
     setIsLoading(true);
     try {
-      const email = typeof window !== "undefined" ? (localStorage.getItem("currentUser") || localStorage.getItem("userEmail") || localStorage.getItem("email") || localStorage.getItem("user") || "") : "";
-      const capitalizedUserType = userType.charAt(0).toUpperCase() + userType.slice(1);
-      const response = await getCommunities({
-        user: email,
-        user_type: capitalizedUserType,
+      const { data, pagination } = await getCommunities({
+        user: getUserEmail(),
+        userType: capitalizedUserType,
+        page: 1,
+        pageSize: PAGE_SIZE,
+        search,
       });
-      if (response) {
-        let communitiesArray = response?.message?.data || response?.data?.data || response?.data || response?.message || [];
-        if (!Array.isArray(communitiesArray)) {
-          if (Array.isArray(response?.message?.communities)) communitiesArray = response.message.communities;
-          else if (Array.isArray(response?.data?.communities)) communitiesArray = response.data.communities;
-          else communitiesArray = [];
-        }
-
-        setCommunities(Array.isArray(communitiesArray) ? communitiesArray : []);
-      }
+      if (requestId !== requestIdRef.current) return;
+      setCommunities(data);
+      setPage(1);
+      setTotalPages(pagination.total_pages);
+      setTotalCount(pagination.total_count);
     } catch (error: any) {
+      if (requestId !== requestIdRef.current) return;
       showToast(error.message || "Failed to load communities", "error");
     } finally {
-      setIsLoading(false);
+      if (requestId === requestIdRef.current) setIsLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    debouncedSearchRef.current = debouncedSearch;
+    fetchCommunities();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [userType, debouncedSearch]);
+
+  /** Append the next page for the current search. */
+  const loadMoreCommunities = async () => {
+    if (isLoadingMore || isLoading || page >= totalPages) return;
+    const requestId = requestIdRef.current;
+    const nextPage = page + 1;
+    setIsLoadingMore(true);
+    try {
+      const { data, pagination } = await getCommunities({
+        user: getUserEmail(),
+        userType: capitalizedUserType,
+        page: nextPage,
+        pageSize: PAGE_SIZE,
+        search: debouncedSearchRef.current,
+      });
+      // A newer page-1 fetch (search change / refresh) replaced the list meanwhile.
+      if (requestId !== requestIdRef.current) return;
+      setCommunities((prev) => {
+        const seen = new Set(prev.map((c) => c.name));
+        return [...prev, ...data.filter((c: Community) => !seen.has(c.name))];
+      });
+      setPage(nextPage);
+      setTotalPages(pagination.total_pages);
+      setTotalCount(pagination.total_count);
+    } catch (error: any) {
+      showToast(error.message || "Failed to load more communities", "error");
+    } finally {
+      setIsLoadingMore(false);
     }
   };
 
@@ -82,7 +137,6 @@ export default function SharedCommunityTabContent({ userType }: SharedCommunityT
     setIsSubmitting(true);
     try {
       const email = typeof window !== "undefined" ? (localStorage.getItem("currentUser") || localStorage.getItem("userEmail") || "") : "";
-      const capitalizedUserType = userType.charAt(0).toUpperCase() + userType.slice(1);
       const response = await createCommunity({
         ...formData,
         user_type: capitalizedUserType,
@@ -194,12 +248,8 @@ export default function SharedCommunityTabContent({ userType }: SharedCommunityT
     }
   };
 
-  const filteredCommunities = (Array.isArray(communities) ? communities : []).filter(c => {
-    return (
-      c.community_name?.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      c.description?.toLowerCase().includes(searchQuery.toLowerCase())
-    );
-  });
+  const hasMore = page < totalPages && communities.length > 0;
+  const isSearchPending = searchQuery.trim() !== debouncedSearch;
 
   if (selectedCommunityId && communityDetails) {
     return (
@@ -255,22 +305,33 @@ export default function SharedCommunityTabContent({ userType }: SharedCommunityT
           placeholder="Search communities..."
           value={searchQuery}
           onChange={(e) => setSearchQuery(e.target.value)}
-          className="w-full pl-11 pr-4 py-3 bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-accent/20 focus:border-accent transition-all"
+          className="w-full pl-11 pr-11 py-3 bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-accent/20 focus:border-accent transition-all"
         />
+        {(isSearchPending || (isLoading && communities.length > 0)) && (
+          <Loader2 className="w-4 h-4 absolute right-4 top-1/2 -translate-y-1/2 animate-spin text-slate-400" />
+        )}
       </div>
 
-      {isLoading ? (
+      {!isLoading && totalCount > 0 && (
+        <p className="text-xs text-slate-500 -mt-2">
+          Showing {communities.length} of {totalCount} {totalCount === 1 ? "community" : "communities"}
+          {debouncedSearch && <> matching &ldquo;{debouncedSearch}&rdquo;</>}
+        </p>
+      )}
+
+      {isLoading && communities.length === 0 ? (
         <div className="flex flex-col items-center justify-center py-20">
           <Loader2 className="w-8 h-8 animate-spin text-accent" />
           <p className="text-slate-500 mt-4 font-medium">Loading communities...</p>
         </div>
-      ) : filteredCommunities.length > 0 ? (
+      ) : communities.length > 0 ? (
+        <>
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-          {filteredCommunities.map((community, index) => (
+          {communities.map((community, index) => (
             <motion.div
               initial={{ opacity: 0, y: 20 }}
               animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: index * 0.1 }}
+              transition={{ delay: (index % PAGE_SIZE) * 0.05 }}
               key={community.name || index}
               onClick={() => handleCommunityClick(community)}
               className="bg-white rounded-2xl p-6 border border-slate-100 shadow-sm hover:shadow-md transition-shadow group cursor-pointer relative"
@@ -331,12 +392,34 @@ export default function SharedCommunityTabContent({ userType }: SharedCommunityT
             </motion.div>
           ))}
         </div>
+        {hasMore && (
+          <div className="flex justify-center pt-2">
+            <button
+              type="button"
+              onClick={loadMoreCommunities}
+              disabled={isLoadingMore || isLoading}
+              className="px-6 py-2.5 rounded-xl font-semibold text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 transition-colors flex items-center gap-2 disabled:opacity-70 disabled:cursor-not-allowed"
+            >
+              {isLoadingMore ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  Loading...
+                </>
+              ) : (
+                "Load More"
+              )}
+            </button>
+          </div>
+        )}
+        </>
       ) : (
         <div className="text-center py-20 bg-white rounded-2xl border border-dashed border-slate-200">
           <Users className="w-12 h-12 text-slate-300 mx-auto mb-4" />
-          <h3 className="text-lg font-bold text-slate-800 mb-2">No communities found</h3>
+          <h3 className="text-lg font-bold text-slate-800 mb-2">
+            {debouncedSearch ? "No communities match your search" : "No communities yet"}
+          </h3>
           <p className="text-slate-500 max-w-sm mx-auto">
-            {searchQuery ? "Try adjusting your search terms." : "You haven't created or joined any communities yet."}
+            {debouncedSearch ? "Try adjusting your search terms." : "You haven't created or joined any communities yet."}
           </p>
         </div>
       )}

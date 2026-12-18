@@ -401,15 +401,65 @@ export const createCommunity = async (payload: {
   });
 };
 
-export const getCommunities = async (payload: {
+export interface CommunitiesPagination {
+  page: number;
+  page_size: number;
+  total_count: number;
+  total_pages: number;
+}
+
+/**
+ * Fetch one page of communities, filtered server-side by `search`
+ * (community_name / description). Frappe's `message` envelope is unwrapped and
+ * the result normalized to { success, data, pagination }.
+ */
+export const getCommunities = async ({
+  user,
+  userType,
+  page = 1,
+  pageSize = 20,
+  search = "",
+}: {
   user: string;
-  user_type?: string;
-}) => {
-  return apiRequest({
+  userType?: string;
+  page?: number;
+  pageSize?: number;
+  search?: string;
+}): Promise<{ success: boolean; data: any[]; pagination: CommunitiesPagination }> => {
+  const res = await apiRequest({
     method: "POST",
     url: "method/stridenex_app.stridenex_app.doctype.community.community.get_communities",
-    data: payload,
+    data: {
+      user,
+      ...(userType ? { user_type: userType } : {}),
+      page,
+      page_size: pageSize,
+      search: search.trim() || undefined,
+    },
   });
+
+  const payload = res?.message && typeof res.message === "object" && !Array.isArray(res.message) ? res.message : res;
+  if (payload?.success === false) {
+    throw new Error(typeof payload?.message === "string" ? payload.message : "Failed to load communities");
+  }
+
+  const data: any[] = Array.isArray(payload?.data)
+    ? payload.data
+    : Array.isArray(payload?.communities)
+      ? payload.communities
+      : Array.isArray(payload)
+        ? payload
+        : [];
+
+  const p = payload?.pagination || {};
+  const pagination: CommunitiesPagination = {
+    page: Number(p.page) || page,
+    page_size: Number(p.page_size) || pageSize,
+    total_count: Number(p.total_count ?? data.length) || 0,
+    total_pages: Number(p.total_pages ?? 1) || 0,
+  };
+
+  return { success: true, data, pagination };
 };
 
 export const joinCommunity = async (payload: { community: string; student: string }) => {
