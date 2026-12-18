@@ -64,6 +64,68 @@ const sendFormData = async (config: AxiosRequestConfig, resolvedAuthHeader: stri
 };
 
 // Generic API caller with token injection
+/**
+ * Backends sometimes put a JSON payload inside an error string, e.g.
+ * '{"message":{"success":false,"message":"Community already exists"}}'.
+ * Dig out the human-readable message; return the input unchanged if it isn't JSON.
+ */
+export const extractReadableMessage = (value: any, depth = 0): string | null => {
+  if (value == null || depth > 5) return null;
+  if (typeof value === "string") {
+    // Frappe HTML-escapes frappe.throw() text, so JSON may arrive as {&quot;message&quot;: ...}.
+    const trimmed = value
+      .trim()
+      .replace(/&quot;|&#34;|&#x22;/gi, '"')
+      .replace(/&#39;|&#x27;|&apos;/gi, "'")
+      .replace(/&lt;/gi, "<")
+      .replace(/&gt;/gi, ">")
+      .replace(/&amp;/gi, "&");
+    if (!trimmed) return null;
+    if (trimmed.startsWith("{") || trimmed.startsWith("[") || trimmed.startsWith('"')) {
+      try {
+        const parsed = JSON.parse(trimmed);
+        if (typeof parsed !== "string" || parsed !== trimmed) {
+          return extractReadableMessage(parsed, depth + 1) || trimmed;
+        }
+      } catch {
+        // not JSON: fall through and use the text as-is
+      }
+    }
+    return trimmed;
+  }
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const msg = extractReadableMessage(item, depth + 1);
+      if (msg) return msg;
+    }
+    return null;
+  }
+  if (typeof value === "object") {
+    return (
+      extractReadableMessage(value.message, depth + 1) ||
+      extractReadableMessage(value.error, depth + 1) ||
+      extractReadableMessage(value.detail, depth + 1)
+    );
+  }
+  return null;
+};
+
+/** Parse JSON-in-a-string payloads and report whether any `message` level has success === false. */
+const parseIfJson = (v: any) => {
+  if (typeof v !== "string") return v;
+  const t = v.trim();
+  if (!t.startsWith("{")) return v;
+  try { return JSON.parse(t); } catch { return v; }
+};
+const findFailure = (data: any): any | null => {
+  let cur = parseIfJson(data);
+  for (let i = 0; i < 5 && cur && typeof cur === "object"; i++) {
+    if (cur.success === false) return cur;
+    cur = parseIfJson(cur.message);
+  }
+  return null;
+};
+
 const apiRequest = async (config: AxiosRequestConfig) => {
   const apiKey = getCleanToken("apiKey") || getCleanToken("api_key");
   const apiSecret = getCleanToken("apiSecret") || getCleanToken("api_secret");
@@ -108,9 +170,10 @@ const apiRequest = async (config: AxiosRequestConfig) => {
   try {
     const response = await api({ ...config, headers });
     
-    if (response.data?.message?.success === false || response.data?.success === false) {
-      const errorMessage = response.data?.message?.message || response.data?.message || "Operation failed";
-      const customError = new Error(typeof errorMessage === 'string' ? errorMessage : JSON.stringify(errorMessage));
+    const failure = findFailure(response.data);
+    if (failure) {
+      const errorMessage = extractReadableMessage(failure) || "Operation failed";
+      const customError = new Error(errorMessage);
       (customError as any).status = 400; // Mock status
       (customError as any).response = { data: response.data };
       throw customError;
@@ -136,7 +199,10 @@ const apiRequest = async (config: AxiosRequestConfig) => {
     }
 
     if (error.response && error.response.data) {
-      const data = error.response.data;
+      let data = error.response.data;
+      if (typeof data === "string") {
+        try { data = JSON.parse(data); } catch { data = { message: data }; }
+      }
       // Extract the most meaningful error message from Frappe/ERPNext response
       let serverMessage = null;
 
@@ -172,6 +238,13 @@ const apiRequest = async (config: AxiosRequestConfig) => {
         } else {
           serverMessage = data.message || (data.exc && typeof data.exc === 'string' && !data.exc.includes("Traceback") ? data.exc : null);
         }
+      }
+
+      // Unwrap JSON embedded in the message (e.g. frappe.throw(json.dumps({...})))
+      if (serverMessage && typeof serverMessage === 'string') {
+        serverMessage = extractReadableMessage(serverMessage) || serverMessage;
+      } else if (serverMessage && typeof serverMessage === 'object') {
+        serverMessage = extractReadableMessage(serverMessage);
       }
 
       // Strip HTML tags from message
@@ -394,22 +467,90 @@ export const createCommunity = async (payload: {
   user_type: string;
   community_owner: string;
 }) => {
-  return apiRequest({
-    method: "POST",
-    url: "method/stridenex_app.stridenex_app.doctype.community.community.create_community",
-    data: payload,
-  });
+  const fallback = "Failed to create community";
+  try {
+    // apiRequest already returns the Axios body; unwrap Frappe's `message` envelope.
+    const res = await apiRequest({
+      method: "POST",
+      url: "method/stridenex_app.stridenex_app.doctype.community.community.create_community",
+      data: payload,
+    });
+    const result = res?.message && typeof res.message === "object" ? res.message : res;
+    if (result?.success === false) {
+      throw new Error(extractReadableMessage(result) || fallback);
+    }
+    return result;
+  } catch (error: any) {
+    // 400 / 409 / 500: surface the backend's reason (e.g. "Community already exists").
+    const msg =
+      extractReadableMessage(error?.response?.data?.message) ||
+      extractReadableMessage(error?.message) ||
+      fallback;
+    const wrapped = new Error(msg);
+    (wrapped as any).status = error?.response?.status ?? error?.status;
+    throw wrapped;
+  }
 };
 
-export const getCommunities = async (payload: {
+export interface CommunitiesPagination {
+  page: number;
+  page_size: number;
+  total_count: number;
+  total_pages: number;
+}
+
+/**
+ * Fetch one page of communities, filtered server-side by `search`
+ * (community_name / description). Frappe's `message` envelope is unwrapped and
+ * the result normalized to { success, data, pagination }.
+ */
+export const getCommunities = async ({
+  user,
+  userType,
+  page = 1,
+  pageSize = 20,
+  search = "",
+}: {
   user: string;
-  user_type?: string;
-}) => {
-  return apiRequest({
+  userType?: string;
+  page?: number;
+  pageSize?: number;
+  search?: string;
+}): Promise<{ success: boolean; data: any[]; pagination: CommunitiesPagination }> => {
+  const res = await apiRequest({
     method: "POST",
     url: "method/stridenex_app.stridenex_app.doctype.community.community.get_communities",
-    data: payload,
+    data: {
+      user,
+      ...(userType ? { user_type: userType } : {}),
+      page,
+      page_size: pageSize,
+      search: search.trim() || undefined,
+    },
   });
+
+  const payload = res?.message && typeof res.message === "object" && !Array.isArray(res.message) ? res.message : res;
+  if (payload?.success === false) {
+    throw new Error(typeof payload?.message === "string" ? payload.message : "Failed to load communities");
+  }
+
+  const data: any[] = Array.isArray(payload?.data)
+    ? payload.data
+    : Array.isArray(payload?.communities)
+      ? payload.communities
+      : Array.isArray(payload)
+        ? payload
+        : [];
+
+  const p = payload?.pagination || {};
+  const pagination: CommunitiesPagination = {
+    page: Number(p.page) || page,
+    page_size: Number(p.page_size) || pageSize,
+    total_count: Number(p.total_count ?? data.length) || 0,
+    total_pages: Number(p.total_pages ?? 1) || 0,
+  };
+
+  return { success: true, data, pagination };
 };
 
 export const joinCommunity = async (payload: { community: string; student: string }) => {
@@ -436,6 +577,26 @@ export const getCommunity = async (payload: {
     url: "method/stridenex_app.stridenex_app.doctype.community.community.get_community",
     data: payload,
   });
+};
+
+/**
+ * Permanently delete a community (owner only). Frappe wraps whitelisted
+ * responses in `message`, so the inner payload is unwrapped here.
+ * Resolves to { success, message, data: { name } }; throws if success is false.
+ */
+export const deleteCommunity = async (communityId: string) => {
+  const res = await apiRequest({
+    method: "POST",
+    url: "method/stridenex_app.stridenex_app.doctype.community.community.delete_community",
+    data: { community: communityId },
+  });
+  const payload = res?.message && typeof res.message === "object" ? res.message : res;
+  if (payload?.success === false) {
+    throw new Error(
+      typeof payload?.message === "string" ? payload.message : "Failed to delete community"
+    );
+  }
+  return payload;
 };
 
 export const createPost = async (payload: {

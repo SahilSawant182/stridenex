@@ -156,12 +156,8 @@ export default function CommunityTabContent() {
         user: email
       });
 
-      let communitiesArray = response?.message?.data || response?.data?.data || response?.data || response?.message || [];
-      if (!Array.isArray(communitiesArray)) {
-        if (Array.isArray(response?.message?.communities)) communitiesArray = response.message.communities;
-        else if (Array.isArray(response?.data?.communities)) communitiesArray = response.data.communities;
-        else communitiesArray = [];
-      }
+      // getCommunities already unwraps Frappe's envelope; this view still loads page 1 only.
+      const communitiesArray = response.data;
 
       if (Array.isArray(communitiesArray)) {
         const mappedChannels = communitiesArray.map((channel: any) => {

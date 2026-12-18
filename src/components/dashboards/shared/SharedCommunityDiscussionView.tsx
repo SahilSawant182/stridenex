@@ -3,11 +3,14 @@ import { ArrowLeft, MessageSquare, Plus, Folder, Hash, Search, FileText, Send, U
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/context/ToastContext";
 import DashboardDynamicModal from "@/components/dashboards/shared/DashboardDynamicModal";
-import { createCategory, getPosts, createPost, getPostDetail, postComment, leaveCommunity, apiService, updateCommunityMemberStatus, removeCommunityMember, toggleCommentLike } from "@/services/api.services";
+import DeleteCommunityConfirmModal from "@/components/dashboards/shared/DeleteCommunityConfirmModal";
+import { deleteCommunity, createCategory, getPosts, createPost, getPostDetail, postComment, leaveCommunity, apiService, updateCommunityMemberStatus, removeCommunityMember, toggleCommentLike } from "@/services/api.services";
 interface SharedCommunityDiscussionViewProps {
   community: any;
   onBack: () => void;
   onRefresh?: () => void;
+  /** Called after the community is deleted; falls back to onBack if not provided. */
+  onDeleted?: () => void;
 }
 
 const SUGGESTED_CATEGORIES = [
@@ -43,7 +46,7 @@ const SUGGESTED_CATEGORIES = [
   }
 ];
 
-export default function SharedCommunityDiscussionView({ community, onBack, onRefresh }: SharedCommunityDiscussionViewProps) {
+export default function SharedCommunityDiscussionView({ community, onBack, onRefresh, onDeleted }: SharedCommunityDiscussionViewProps) {
   const [activeTab, setActiveTab] = useState<"categories" | "discussions" | "members">("categories");
   const [searchQuery, setSearchQuery] = useState("");
   const [isCategoryModalOpen, setIsCategoryModalOpen] = useState(false);
@@ -63,6 +66,11 @@ export default function SharedCommunityDiscussionView({ community, onBack, onRef
       (currentUserPrefix && commOwnerPrefix && currentUserPrefix === commOwnerPrefix)
     )
   );
+
+  // Strict (case-insensitive) email match used to gate deleting the community.
+  const isStrictOwner = Boolean(currentUserEmail && commOwner && currentUserEmail === commOwner);
+  const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
+  const [isDeletingCommunity, setIsDeletingCommunity] = useState(false);
 
   const [showCustomCategoryForm, setShowCustomCategoryForm] = useState(false);
   const [selectedSuggestedCategory, setSelectedSuggestedCategory] = useState<number | null>(null);
@@ -425,6 +433,24 @@ export default function SharedCommunityDiscussionView({ community, onBack, onRef
   };
 
 
+  const handleDeleteCommunity = async () => {
+    const communityId = community?.id || community?.name;
+    if (!communityId) return;
+    setIsDeletingCommunity(true);
+    try {
+      const res = await deleteCommunity(communityId);
+      showToast(typeof res?.message === "string" ? res.message : "Community deleted successfully", "success");
+      setIsDeleteModalOpen(false);
+      if (onDeleted) onDeleted();
+      else onBack();
+    } catch (error: any) {
+      const errMsg = error?.response?.data?.message?.message || error?.response?.data?.message || error?.message || "Failed to delete community";
+      showToast(typeof errMsg === "string" ? errMsg : "Failed to delete community", "error");
+    } finally {
+      setIsDeletingCommunity(false);
+    }
+  };
+
   const categories = community?.categories || [];
   const tags = community?.tags || [];
 
@@ -459,6 +485,16 @@ export default function SharedCommunityDiscussionView({ community, onBack, onRef
             </span>
           </div>
         </div>
+        {isStrictOwner && (
+          <button
+            type="button"
+            onClick={() => setIsDeleteModalOpen(true)}
+            className="flex items-center gap-2 px-3 py-2 rounded-lg text-sm font-semibold text-red-600 border border-red-200 hover:bg-red-50 transition-colors"
+          >
+            <Trash2 className="w-4 h-4" />
+            <span className="hidden sm:inline">Delete Community</span>
+          </button>
+        )}
       </div>
 
       {/* Main Layout */}
@@ -1113,6 +1149,14 @@ export default function SharedCommunityDiscussionView({ community, onBack, onRef
         loading={isSubmittingTag}
         headerIcon={Hash}
         submitText="Create Tag"
+      />
+
+      <DeleteCommunityConfirmModal
+        isOpen={isDeleteModalOpen}
+        communityName={community?.community_name || community?.name}
+        isDeleting={isDeletingCommunity}
+        onCancel={() => !isDeletingCommunity && setIsDeleteModalOpen(false)}
+        onConfirm={handleDeleteCommunity}
       />
 
     </div>
