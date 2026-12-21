@@ -25,6 +25,7 @@ import {
 import { BASE_DOMAIN } from "@/services/api.services";
 import { Pagination } from "@/components/ui/Pagination";
 import { useToast } from "@/context/ToastContext";
+import { parseBackendError } from "@/utils/error.utils";
 
 
 const getFeedbackMessage = (res: any, defaultMsg: string): string => {
@@ -105,7 +106,7 @@ export default function RequestsTabContent() {
       fetchApprovedStats();
     } catch (err: any) {
       console.error("Failed to accept request", err);
-      const errMsg = err?.message || "Failed to accept request.";
+      const errMsg = parseBackendError(err, "Failed to accept request.");
       setFeedback({
         type: 'error',
         message: errMsg
@@ -172,18 +173,22 @@ export default function RequestsTabContent() {
       ]);
 
       let count = 0;
+      let hasStatsCount = false;
       if (statsRes?.message) {
         const s = statsRes.message;
         if (typeof s.approved_sessions_this_month === 'number') {
           count = s.approved_sessions_this_month;
+          hasStatsCount = true;
         } else if (typeof s.approved_this_month === 'number') {
           count = s.approved_this_month;
-        } else if (s.this_month && typeof s.this_month.sessions_completed === 'number') {
-          count = s.this_month.sessions_completed;
+          hasStatsCount = true;
+        } else if (typeof s.sessions_this_month === 'number') {
+          count = s.sessions_this_month;
+          hasStatsCount = true;
         }
       }
 
-      if (count === 0 && monthlyRes) {
+      if (!hasStatsCount && monthlyRes) {
         const monthlyList = monthlyRes?.message?.records 
           || monthlyRes?.message?.data 
           || (Array.isArray(monthlyRes?.message) ? monthlyRes.message : []) 
@@ -223,7 +228,7 @@ export default function RequestsTabContent() {
       fetchVerifyQueue();
     } catch (err: any) {
       console.error("Failed to verify skill:", err);
-      const errMsg = err?.message || "Failed to verify and endorse skill.";
+      const errMsg = parseBackendError(err, "Failed to verify and endorse skill.");
       setFeedback({
         type: 'error',
         message: errMsg
@@ -249,7 +254,7 @@ export default function RequestsTabContent() {
       fetchVerifyQueue();
     } catch (err: any) {
       console.error("Failed to reject skill evidence:", err);
-      const errMsg = err?.message || "Failed to reject skill evidence.";
+      const errMsg = parseBackendError(err, "Failed to reject skill evidence.");
       setFeedback({
         type: 'error',
         message: errMsg

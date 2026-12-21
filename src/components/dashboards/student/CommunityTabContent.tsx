@@ -1,7 +1,7 @@
 // components/dashboards/student/CommunityTabContent.tsx
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { createPortal } from "react-dom";
 import { motion, AnimatePresence } from "framer-motion";
@@ -10,7 +10,7 @@ import { FeedCard } from "@/components/dashboards/shared/FeedCard";
 import { CardHeader } from "@/components/dashboards/shared/CardHeader";
 import { apiService, getCommunities, joinCommunity, leaveCommunity } from "@/services/api.services";
 import { useToast } from "@/context/ToastContext";
-import { Loader2, AlertCircle, RefreshCw, X, ShieldCheck, Lock } from "lucide-react";
+import { Loader2, AlertCircle, RefreshCw, X, ShieldCheck, Lock, Search } from "lucide-react";
 import { Checkbox } from "@/components/ui/checkbox";
 
 // Email and Name Formatting Helper (returns name parts for line breaks)
@@ -138,6 +138,15 @@ export default function CommunityTabContent() {
   const [joinedCommunities, setJoinedCommunities] = useState<string[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
+  const [page, setPage] = useState(1);
+  const [totalPages, setTotalPages] = useState(0);
+  const [totalCount, setTotalCount] = useState(0);
+  const [isLoadingMore, setIsLoadingMore] = useState(false);
+  const debouncedSearchRef = useRef("");
+  const requestIdRef = useRef(0);
+  const PAGE_SIZE = 20;
 
   // Terms and conditions state
   const [showTermsModal, setShowTermsModal] = useState(false);
@@ -147,53 +156,99 @@ export default function CommunityTabContent() {
 
   const { showToast } = useToast();
 
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedSearch(searchQuery.trim()), 350);
+    return () => clearTimeout(t);
+  }, [searchQuery]);
+
+  const mapChannel = (channel: any) => {
+    const prettyName = [channel.community_name || channel.name];
+    const prettyNameStr = prettyName.join(" ");
+    return {
+      id: channel.name,
+      nameParts: prettyName,
+      rawName: channel.community_name,
+      category: channel.community_type || "Public",
+      description: channel.description || getFallbackDescription(channel.community_type, prettyNameStr),
+      icon: getFallbackIcon(channel.community_name, channel.community_type),
+      owner: channel.owner,
+      creation: channel.created_on,
+      memberCount: channel.member_count,
+      messageCount: 0,
+      isMember: channel.is_member === 1,
+      action: channel.action
+    };
+  };
+
   const fetchChannels = async () => {
+    const requestId = ++requestIdRef.current;
     setIsLoading(true);
     setError(null);
     try {
       const email = typeof window !== "undefined" ? (localStorage.getItem("currentUser") || localStorage.getItem("userEmail") || "") : "";
       const response = await getCommunities({
-        user: email
+        user: email,
+        page: 1,
+        pageSize: PAGE_SIZE,
+        search: debouncedSearchRef.current,
       });
+      if (requestId !== requestIdRef.current) return;
 
-      // getCommunities already unwraps Frappe's envelope; this view still loads page 1 only.
       const communitiesArray = response.data;
-
       if (Array.isArray(communitiesArray)) {
-        const mappedChannels = communitiesArray.map((channel: any) => {
-          const prettyName = [channel.community_name || channel.name];
-          const prettyNameStr = prettyName.join(" ");
-          return {
-            id: channel.name,
-            nameParts: prettyName,
-            rawName: channel.community_name,
-            category: channel.community_type || "Public",
-            description: channel.description || getFallbackDescription(channel.community_type, prettyNameStr),
-            icon: getFallbackIcon(channel.community_name, channel.community_type),
-            owner: channel.owner,
-            creation: channel.created_on,
-            memberCount: channel.member_count,
-            messageCount: 0,
-            isMember: channel.is_member === 1,
-            action: channel.action
-          };
-        });
-        setCommunities(mappedChannels);
+        setCommunities(communitiesArray.map(mapChannel));
+        setPage(1);
+        setTotalPages(response.pagination?.total_pages ?? 1);
+        setTotalCount(response.pagination?.total_count ?? communitiesArray.length);
       } else {
         throw new Error("Invalid response format received from server.");
       }
     } catch (err: any) {
+      if (requestId !== requestIdRef.current) return;
       console.error("Error fetching channels:", err);
       setError(err?.message || "Failed to load communities. Please try again.");
       showToast(err?.message || "Failed to load communities", "error");
     } finally {
-      setIsLoading(false);
+      if (requestId === requestIdRef.current) {
+        setIsLoading(false);
+      }
+    }
+  };
+
+  const loadMoreCommunities = async () => {
+    if (isLoadingMore || isLoading || page >= totalPages) return;
+    const requestId = requestIdRef.current;
+    const nextPage = page + 1;
+    setIsLoadingMore(true);
+    try {
+      const email = typeof window !== "undefined" ? (localStorage.getItem("currentUser") || localStorage.getItem("userEmail") || "") : "";
+      const response = await getCommunities({
+        user: email,
+        page: nextPage,
+        pageSize: PAGE_SIZE,
+        search: debouncedSearchRef.current,
+      });
+      if (requestId !== requestIdRef.current) return;
+      const mapped = (Array.isArray(response.data) ? response.data : []).map(mapChannel);
+      setCommunities((prev) => {
+        const seen = new Set(prev.map((c) => c.id));
+        return [...prev, ...mapped.filter((c) => !seen.has(c.id))];
+      });
+      setPage(nextPage);
+      setTotalPages(response.pagination?.total_pages ?? totalPages);
+      setTotalCount(response.pagination?.total_count ?? totalCount);
+    } catch (err: any) {
+      showToast(err?.message || "Failed to load more communities", "error");
+    } finally {
+      setIsLoadingMore(false);
     }
   };
 
   useEffect(() => {
+    debouncedSearchRef.current = debouncedSearch;
     fetchChannels();
-  }, []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [debouncedSearch]);
 
   const handleJoinCommunity = async (communityId: string) => {
     const community = communities.find(c => c.id === communityId);
@@ -322,7 +377,28 @@ export default function CommunityTabContent() {
           className="pb-2"
         />
 
-        {isLoading ? (
+        <div className="relative mt-2 mb-3">
+          <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+          <input
+            type="text"
+            placeholder="Search communities..."
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            className="w-full pl-10 pr-10 py-2.5 bg-white border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-all"
+          />
+          {(searchQuery.trim() !== debouncedSearch || (isLoading && communities.length > 0)) && (
+            <Loader2 className="w-4 h-4 absolute right-3.5 top-1/2 -translate-y-1/2 animate-spin text-slate-400" />
+          )}
+        </div>
+
+        {!isLoading && totalCount > 0 && (
+          <p className="text-xs text-slate-500 mb-3">
+            Showing {communities.length} of {totalCount} {totalCount === 1 ? "community" : "communities"}
+            {debouncedSearch && <> matching &ldquo;{debouncedSearch}&rdquo;</>}
+          </p>
+        )}
+
+        {isLoading && communities.length === 0 ? (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5 mt-4">
             <CommunityCardSkeleton />
             <CommunityCardSkeleton />
@@ -344,21 +420,55 @@ export default function CommunityTabContent() {
         ) : communities.length === 0 ? (
           <div className="flex flex-col items-center justify-center p-8 bg-slate-50 rounded-xl border border-dashed border-slate-200 mt-4 text-center">
             <span className="text-4xl mb-2">🏘️</span>
-            <h3 className="font-semibold text-slate-800 text-lg">No communities found</h3>
-            <p className="text-slate-500 text-sm mt-1">There are no channels available at the moment.</p>
+            <h3 className="font-semibold text-slate-800 text-lg">
+              {debouncedSearch ? "No communities match your search" : "No communities found"}
+            </h3>
+            <p className="text-slate-500 text-sm mt-1">
+              {debouncedSearch ? "Try adjusting your search terms." : "There are no channels available at the moment."}
+            </p>
+            {debouncedSearch && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery("")}
+                className="mt-4 px-4 py-2 rounded-lg text-sm font-semibold text-slate-700 bg-white border border-slate-200 hover:bg-slate-100 transition-colors"
+              >
+                Clear Search
+              </button>
+            )}
           </div>
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5 mt-4">
-            {communities.map((community) => (
-              <CommunityCard
-                key={community.id}
-                community={community}
-                isJoined={joinedCommunities.includes(community.id) || community.isMember || community.action === 'leave'}
-                action={community.action}
-                onJoin={handleJoinCommunity}
-              />
-            ))}
-          </div>
+          <>
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5 mt-4">
+              {communities.map((community) => (
+                <CommunityCard
+                  key={community.id}
+                  community={community}
+                  isJoined={joinedCommunities.includes(community.id) || community.isMember || community.action === 'leave'}
+                  action={community.action}
+                  onJoin={handleJoinCommunity}
+                />
+              ))}
+            </div>
+            {page < totalPages && (
+              <div className="flex justify-center pt-5">
+                <button
+                  type="button"
+                  onClick={loadMoreCommunities}
+                  disabled={isLoadingMore || isLoading}
+                  className="px-6 py-2.5 rounded-xl font-semibold text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 transition-colors flex items-center gap-2 disabled:opacity-70 disabled:cursor-not-allowed"
+                >
+                  {isLoadingMore ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      Loading...
+                    </>
+                  ) : (
+                    "Load More"
+                  )}
+                </button>
+              </div>
+            )}
+          </>
         )}
       </motion.div>
 

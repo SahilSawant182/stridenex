@@ -262,9 +262,12 @@ export default function MentorsTabContent() {
     setSlotCalendarData({});
     setIsLoadingOfferings(true);
     try {
-      const response = await getMentorOfferings(mentor.email);
+      const response = await getMentorOfferings(mentor.email, "Live");
       const data = response?.message?.data || response?.message || response?.data || [];
-      setMentorOfferings(Array.isArray(data) ? data : []);
+      const list = Array.isArray(data) ? data : [];
+      setMentorOfferings(
+        list.filter((o: any) => !o?.status || String(o.status).trim().toLowerCase() === "live")
+      );
     } catch (err) {
       console.error("Error loading mentor offerings:", err);
       setMentorOfferings([]);
@@ -842,7 +845,9 @@ export default function MentorsTabContent() {
               </div>
             </div>
           ) : (() => {
-            const activeOfferings = offerings.filter(o => !isOfferingExpired(o));
+            const activeOfferings = offerings.filter(
+              (o) => !isOfferingExpired(o) && (!o?.status || String(o.status).trim().toLowerCase() === "live")
+            );
             if (activeOfferings.length === 0) {
               return (
                 <div className="text-center py-20 text-slate-500 bg-white rounded-xl border border-slate-200 border-dashed">
@@ -1463,7 +1468,9 @@ export default function MentorsTabContent() {
                     <span>Loading mentor offerings...</span>
                   </div>
                 ) : (() => {
-                  const activeMentorOfferings = mentorOfferings.filter(o => !isOfferingExpired(o));
+                  const activeMentorOfferings = mentorOfferings.filter(
+                    (o) => !isOfferingExpired(o) && (!o?.status || String(o.status).trim().toLowerCase() === "live")
+                  );
                   if (activeMentorOfferings.length === 0) {
                     return (
                       <div className="text-center py-12 text-slate-500 bg-white rounded-xl border border-slate-200 border-dashed">

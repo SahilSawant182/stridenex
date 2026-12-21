@@ -422,14 +422,32 @@ export default function SharedCommunityTabContent({ userType }: SharedCommunityT
         )}
         </>
       ) : (
-        <div className="text-center py-20 bg-white rounded-2xl border border-dashed border-slate-200">
+        <div className="text-center py-20 bg-white rounded-2xl border border-dashed border-slate-200 px-6">
           <Users className="w-12 h-12 text-slate-300 mx-auto mb-4" />
           <h3 className="text-lg font-bold text-slate-800 mb-2">
             {debouncedSearch ? "No communities match your search" : "No communities yet"}
           </h3>
-          <p className="text-slate-500 max-w-sm mx-auto">
+          <p className="text-slate-500 max-w-sm mx-auto mb-6">
             {debouncedSearch ? "Try adjusting your search terms." : "You haven't created or joined any communities yet."}
           </p>
+          {debouncedSearch ? (
+            <button
+              type="button"
+              onClick={() => setSearchQuery("")}
+              className="px-5 py-2.5 rounded-xl font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 transition-colors"
+            >
+              Clear Search
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setIsModalOpen(true)}
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl font-semibold text-white bg-slate-900 hover:bg-slate-800 transition-colors shadow-sm"
+            >
+              <Plus className="w-4 h-4" />
+              Create Community
+            </button>
+          )}
         </div>
       )}
 

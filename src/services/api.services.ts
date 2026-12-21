@@ -482,8 +482,11 @@ export const createCommunity = async (payload: {
     return result;
   } catch (error: any) {
     // 400 / 409 / 500: surface the backend's reason (e.g. "Community already exists").
+    const rawData = error?.response?.data ?? error?.data;
     const msg =
-      extractReadableMessage(error?.response?.data?.message) ||
+      extractReadableMessage(rawData?._server_messages) ||
+      extractReadableMessage(rawData?.message) ||
+      extractReadableMessage(rawData) ||
       extractReadableMessage(error?.message) ||
       fallback;
     const wrapped = new Error(msg);

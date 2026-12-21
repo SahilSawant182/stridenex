@@ -27,6 +27,7 @@ import {
   Check
 } from "lucide-react";
 import { Pagination } from "@/components/ui/Pagination";
+import { parseBackendError } from "@/utils/error.utils";
 
 
 
@@ -338,7 +339,7 @@ export default function ScheduleTabContent() {
       showToast("Availability cleared successfully.", "success");
     } catch (err: any) {
       console.error("Failed to delete availability", err);
-      showToast(err.message || "Failed to clear availability.", "error");
+      showToast(parseBackendError(err, "Failed to clear availability."), "error");
     } finally {
       setLoading(false);
     }
@@ -414,8 +415,9 @@ export default function ScheduleTabContent() {
       await reloadSlotCalendar();
     } catch (err: any) {
       console.error("Failed to save availability", err);
-      setAvailabilityError(err.message || "Failed to save availability. Please try again.");
-      showToast(err.message || "Failed to save availability.", "error");
+      const errMsg = parseBackendError(err, "Failed to save availability. Please try again.");
+      setAvailabilityError(errMsg);
+      showToast(errMsg, "error");
     } finally {
       setSubmittingAvailability(false);
     }
@@ -548,7 +550,7 @@ export default function ScheduleTabContent() {
       }
     } catch (err: any) {
       console.error("Failed to block time", err);
-      showToast(err?.message || "Failed to block time.", "error");
+      showToast(parseBackendError(err, "Failed to block time."), "error");
     } finally {
       setSubmittingBlock(false);
     }

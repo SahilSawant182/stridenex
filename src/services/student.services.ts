@@ -781,11 +781,13 @@ export const getUserPackages = async (email: string) => {
 /**
  * Fetch mentor offerings list.
  */
-export const getMentorOfferings = async (mentorEmail: string) => {
+export const getMentorOfferings = async (mentorEmail: string, status?: string) => {
   try {
-    const response = await apiService.get(
-      `method/stridenex_app.stridenex_app.doctype.mentor_offering.mentor_offering.get_mentor_offerings?mentor=${encodeURIComponent(mentorEmail)}`
-    );
+    let url = `method/stridenex_app.stridenex_app.doctype.mentor_offering.mentor_offering.get_mentor_offerings?mentor=${encodeURIComponent(mentorEmail)}`;
+    if (status) {
+      url += `&status=${encodeURIComponent(status)}`;
+    }
+    const response = await apiService.get(url);
     return response;
   } catch (error) {
     console.error("Error fetching mentor offerings:", error);
