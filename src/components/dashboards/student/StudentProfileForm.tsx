@@ -13,7 +13,7 @@ import { useAuth } from "@/context/AuthContext";
 import ReferralPerformanceWidget from "@/components/dashboards/widgets/ReferralPerformanceWidget";
 import ReferralSectionField from "@/components/dashboards/widgets/ReferralSectionField";
 
-export default function StudentProfileForm() {
+export default function StudentProfileForm({ onSuccess }: { onSuccess?: () => void } = {}) {
   const { showToast } = useToast();
   const { userImage, updateUserImage } = useAuth();
   const [currentUser, setCurrentUser] = useState<string>("");
@@ -86,6 +86,7 @@ export default function StudentProfileForm() {
       await updateStudent(currentUser, payload);
       showToast("Profile updated successfully!", "success");
       await fetchStudentData(currentUser);
+      onSuccess?.();
     } catch (err: any) {
       console.error("Failed to update student:", err);
       const errMsg = err?.response?.data?.message || err?.message || "Failed to update profile";

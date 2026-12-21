@@ -10,6 +10,7 @@ import { Pagination } from "@/components/ui/Pagination";
 import Dropdown from "@/components/ui/Dropdown";
 import { BASE_URL } from "@/services/api.services";
 import { createPortal } from "react-dom";
+import { StudentSkillLedgerModal } from "@/components/dashboards/industry/StudentSkillEndorseSection";
 
 const container: Variants = {
   hidden: { opacity: 0 },
@@ -59,6 +60,7 @@ export default function FindTalentTabContent() {
   const [collegeTotalPages, setCollegeTotalPages] = useState(1);
   const [collegeHasNext, setCollegeHasNext] = useState(false);
   const [collegeHasPrev, setCollegeHasPrev] = useState(false);
+  const [ledgerStudent, setLedgerStudent] = useState<{ name: string; email: string; college?: string } | null>(null);
 
   const fetchColleges = async (pageNum = 1, searchTxt = "") => {
     try {
@@ -208,6 +210,7 @@ export default function FindTalentTabContent() {
 
     return {
       id: student.name || student.student_name || student.email_id || rawName,
+      email: student.email_id || student.name || "",
       initials,
       bgColor,
       name: fullName,
@@ -529,7 +532,17 @@ export default function FindTalentTabContent() {
 
                     {/* Action Buttons - Compact & Elegant */}
                     <div className="flex items-center gap-2 mt-4 pt-4 border-t border-slate-50">
-                      <button className="flex-1 bg-slate-50 hover:bg-slate-100 text-slate-700 font-bold py-2 rounded-xl transition-colors text-xs border border-slate-200">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setLedgerStudent({
+                            name: candidate.name,
+                            email: candidate.email,
+                            college: candidate.college,
+                          })
+                        }
+                        className="flex-1 bg-slate-50 hover:bg-slate-100 text-slate-700 font-bold py-2 rounded-xl transition-colors text-xs border border-slate-200"
+                      >
                         View Ledger
                       </button>
                       <button className="flex-1 bg-white border-2 border-[#f97316] text-[#f97316] hover:bg-[#f97316] hover:text-white font-bold py-2 rounded-xl transition-all flex items-center justify-center gap-2 text-xs group">
@@ -564,6 +577,14 @@ export default function FindTalentTabContent() {
           </div>
         )}
       </motion.div>
+      <StudentSkillLedgerModal
+        isOpen={Boolean(ledgerStudent)}
+        onClose={() => setLedgerStudent(null)}
+        studentName={ledgerStudent?.name || ""}
+        studentEmail={ledgerStudent?.email || ""}
+        studentCollege={ledgerStudent?.college}
+        companyName={industryData?.company_name || ""}
+      />
     </motion.div>
   );
 }

@@ -1080,3 +1080,40 @@ export const toggleMemberStatus = async (payload: {
     throw error;
   }
 };
+
+/** Fetch a student's Skill Ledger for Industry review & endorsement. */
+export const getStudentSkillLedger = async (studentEmail: string) => {
+  try {
+    const response = await baseApiService.post(
+      "method/nexedu.skill_ledger.doctype.student_skill.student_skill.get_skill_ledger",
+      { student: studentEmail }
+    );
+    return response;
+  } catch (error) {
+    console.error("Error fetching student skill ledger:", error);
+    throw error;
+  }
+};
+
+/** Endorse a student's skill as an Industry user. */
+export const addSkillEndorsement = async (payload: {
+  student_skill: string;
+  endorsed_level: "Beginner" | "Intermediate" | "Advanced";
+  endorser_role?: string;
+  endorser_company?: string;
+  comment?: string;
+}) => {
+  try {
+    const response = await baseApiService.post(
+      "method/nexedu.skill_ledger.doctype.skill_endorsement.skill_endorsement.add_endorsement",
+      {
+        ...payload,
+        endorser_role: payload.endorser_role || "Industry",
+      }
+    );
+    return response;
+  } catch (error) {
+    console.error("Error adding skill endorsement:", error);
+    throw error;
+  }
+};

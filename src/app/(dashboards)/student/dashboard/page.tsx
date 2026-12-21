@@ -225,10 +225,15 @@ export default function StudentDashboardPage() {
         const dataContainer = (res?.data && typeof res.data === 'object' && !Array.isArray(res.data)) ? res : (res?.message && typeof res.message === 'object' ? res.message : res);
         const internshipData = dataContainer?.data?.internships || dataContainer?.internships || [];
 
-        // Match mapping function
-        const mapped = internshipData.slice(0, 3).map((item: any, index: number) => {
-          const matches = [91, 84, 76];
-          const match = matches[index % matches.length];
+        // Sort by match score descending and map real match score
+        const sortedInternships = [...internshipData].sort(
+          (a: any, b: any) =>
+            Number(b.match_score ?? b.match_percentage ?? 0) -
+            Number(a.match_score ?? a.match_percentage ?? 0)
+        );
+
+        const mapped = sortedInternships.slice(0, 3).map((item: any) => {
+          const match = Math.round(Number(item.match_score ?? item.match_percentage ?? 0));
 
           let ringColor = "border-emerald-500";
           let matchColor = "text-emerald-600";
@@ -300,24 +305,20 @@ export default function StudentDashboardPage() {
           <StatsWidget
             title="Employability Score"
             data={{
-              value: statsData?.employability_score !== undefined ? statsData.employability_score : 73,
-              max: 100,
-              change: 8,
-              changeLabel: "this month"
+              value: statsData?.employability_score !== undefined ? statsData.employability_score : 0,
+              max: 100
             }}
           />
           <StatsWidget
             title="Profile Completeness"
             data={{
-              value: statsData?.profile_completeness !== undefined ? `${statsData.profile_completeness}%` : "78%",
-              change: 12,
-              changeLabel: "this week"
+              value: statsData?.profile_completeness !== undefined ? `${statsData.profile_completeness}%` : "0%"
             }}
           />
           <StatsWidget
             title="Total Skills"
             data={{
-              value: statsData?.total_skills !== undefined ? statsData.total_skills : 3
+              value: statsData?.total_skills !== undefined ? statsData.total_skills : 0
             }}
           />
           <StatsWidget
