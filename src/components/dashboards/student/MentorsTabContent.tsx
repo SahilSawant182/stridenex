@@ -568,9 +568,49 @@ export default function MentorsTabContent() {
       const response = await getNewGroupWorkshopOfferings({
         offering_type: offeringTypeFilter,
         search: offeringSearchQuery,
+        status: "Live",
       });
       const dataObj = response?.message?.data || [];
-      setOfferings(Array.isArray(dataObj) ? dataObj : []);
+      const list: any[] = Array.isArray(dataObj) ? dataObj : [];
+
+      const mentorsMissingStatus = Array.from(
+        new Set(
+          list
+            .filter((o: any) => o && !o.status && o.mentor)
+            .map((o: any) => String(o.mentor).trim())
+        )
+      );
+
+      let liveIdsByMentor: Record<string, Set<string>> = {};
+      if (mentorsMissingStatus.length > 0) {
+        const results = await Promise.allSettled(
+          mentorsMissingStatus.map(async (mentorEmail) => {
+            const mRes = await getMentorOfferings(mentorEmail, "Live");
+            const mList = mRes?.message?.data || mRes?.message || mRes?.data || [];
+            const liveSet = new Set<string>(
+              (Array.isArray(mList) ? mList : [])
+                .filter((mo: any) => !mo?.status || String(mo.status).trim().toLowerCase() === "live")
+                .map((mo: any) => String(mo.name || mo.title))
+            );
+            return { mentorEmail, liveSet };
+          })
+        );
+        results.forEach((r) => {
+          if (r.status === "fulfilled") {
+            liveIdsByMentor[r.value.mentorEmail] = r.value.liveSet;
+          }
+        });
+      }
+
+      setOfferings(
+        list.filter((o: any) => {
+          if (o?.status && String(o.status).trim().toLowerCase() !== "live") return false;
+          if (!o?.status && o?.mentor && liveIdsByMentor[String(o.mentor).trim()]) {
+            return liveIdsByMentor[String(o.mentor).trim()].has(String(o.name || o.title));
+          }
+          return true;
+        })
+      );
     } catch (err) {
       console.error("Error loading offerings:", err);
       setOfferings([]);
@@ -688,17 +728,40 @@ export default function MentorsTabContent() {
 
   const isOfferingExpired = (offering: any) => {
     if (!offering.start_date && !offering.end_date) return false;
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
+    const parseLocalYmd = (val: string): Date | null => {
+      const match = String(val).trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
+      if (match) {
+        return new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+      }
+      const d = new Date(val);
+      if (isNaN(d.getTime())) return null;
+      d.setHours(0, 0, 0, 0);
+      return d;
+    };
 
-    if (offering.end_date) {
-      const endDate = new Date(offering.end_date);
-      endDate.setHours(0, 0, 0, 0);
-      if (endDate < today) return true;
-    } else if (offering.start_date) {
-      const startDate = new Date(offering.start_date);
-      startDate.setHours(0, 0, 0, 0);
-      if (startDate < today) return true;
+    const now = new Date();
+    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const targetDateStr = offering.end_date || offering.start_date;
+    const targetDate = targetDateStr ? parseLocalYmd(targetDateStr) : null;
+    if (!targetDate) return false;
+
+    if (targetDate < today) return true;
+    if (targetDate.getTime() === today.getTime()) {
+      const timeStr = offering.end_time || offering.start_time;
+      if (timeStr) {
+        const parts = String(timeStr).trim().split(":").map(Number);
+        if (!isNaN(parts[0])) {
+          const endDt = new Date(
+            today.getFullYear(),
+            today.getMonth(),
+            today.getDate(),
+            parts[0],
+            parts[1] || 0,
+            parts[2] || 0
+          );
+          if (endDt < now) return true;
+        }
+      }
     }
     return false;
   };

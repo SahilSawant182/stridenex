@@ -751,6 +751,7 @@ export const getSessionNote = async (sessionName: string, studentEmail: string) 
 export const getNewGroupWorkshopOfferings = async (params: {
   offering_type?: string;
   search?: string;
+  status?: string;
 }) => {
   try {
     const response = await apiService.get(

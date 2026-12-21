@@ -78,10 +78,25 @@ export default function StudentProfileForm({ onSuccess }: { onSuccess?: () => vo
       }
 
       const payload = {
-        ...formData,
-        courses_type: formData.course_type || formData.courses_type,
+        name: currentUser,
+        first_name: formData.first_name || "",
+        last_name: formData.last_name || "",
+        email_id: formData.email_id || currentUser,
+        mobile_no: formData.mobile_no || "",
+        college: formData.college || "",
+        course_type: formData.course_type || formData.courses_type || "",
+        courses_type: formData.course_type || formData.courses_type || "",
+        stream: formData.stream || "",
+        course: formData.course || "",
+        department: formData.department || "",
+        semester: formData.semester || "",
+        current_year: formData.current_year || "",
+        date_of_birth: formData.date_of_birth || "",
+        gender: formData.gender || "",
+        linkedin: formData.linkedin || "",
+        github: formData.github || "",
+        cgpa: formData.cgpa !== undefined && formData.cgpa !== "" ? formData.cgpa : undefined,
         marksheet: marksheetUrl || null,
-        name: currentUser
       };
       await updateStudent(currentUser, payload);
       showToast("Profile updated successfully!", "success");
