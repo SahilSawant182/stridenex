@@ -146,7 +146,7 @@ function PartnerPageContent() {
     }
 
     if (typeof window !== "undefined") {
-      window.location.href = "https://testwebstridenex.quantcloud.in/login";
+      window.location.href = `${window.location.origin}/login`;
     }
   };
 

@@ -369,6 +369,9 @@ export default function CampusDrivesTabContent() {
       regDeadline: dbDrive.registeration_deadline ? dbDrive.registeration_deadline.split(" ")[0] : "",
       package: dbDrive.package_offered || "",
       type: dbDrive.job_type || "Full-Time",
+      branches: branchesList,
+      rawCriteria: dbDrive.criteria ?? "",
+      backlog: dbDrive.backlog,
       criteria: {
         minCgpa,
         backlogs: maxBacklogs,
@@ -537,16 +540,42 @@ export default function CampusDrivesTabContent() {
     }
   };
 
+  const buildDriveEligibilityParams = (drive: any) => {
+    const branch = Array.isArray(drive?.branches)
+      ? drive.branches
+          .map((b: any) => b?.branch_name || b?.branch || b?.department || (typeof b === "string" ? b : ""))
+          .filter(Boolean)
+          .join(",")
+      : (Array.isArray(drive?.criteria?.branches) ? drive.criteria.branches.filter(Boolean).join(",") : "");
+
+    const hasRawCriteria = drive?.rawCriteria !== undefined || typeof drive?.criteria === "string";
+    const cgpa = hasRawCriteria
+      ? String(drive?.rawCriteria ?? drive?.criteria ?? "").match(/[\d.]+/)?.[0] || ""
+      : (drive?.criteria?.minCgpa !== undefined ? drive.criteria.minCgpa : "");
+
+    const hasRawBacklog = "backlog" in (drive || {});
+    const backlog = hasRawBacklog
+      ? (drive?.backlog ?? "")
+      : (drive?.criteria?.backlogs !== undefined ? drive.criteria.backlogs : "");
+
+    return {
+      drive: drive?.name || "",
+      branch,
+      cgpa,
+      backlog,
+    };
+  };
+
   const fetchDriveEligibleStudents = async (driveName: string, drive: any, pageNum: number) => {
     const collegeName = collegeDetails?.name;
     if (!collegeName) return;
     setDriveEligibleLoading(true);
     try {
+      const eligibilityParams = buildDriveEligibilityParams(drive);
       const res = await getEligibleStudents({
+        ...eligibilityParams,
+        drive: eligibilityParams.drive || driveName,
         college: collegeName,
-        branch: drive.criteria?.branches?.[0] || "",
-        cgpa: drive.criteria?.minCgpa !== undefined ? drive.criteria.minCgpa : "",
-        backlog: drive.criteria?.backlogs !== undefined ? drive.criteria.backlogs : "",
         page: pageNum,
         page_size: eligiblePageSize
       });
@@ -578,10 +607,8 @@ export default function CampusDrivesTabContent() {
         getPlacementCounts(collegeName, drive.name),
         getPlacementList(collegeName, drive.name, "Applied"),
         getEligibleStudents({
+          ...buildDriveEligibilityParams(drive),
           college: collegeName,
-          branch: drive.criteria?.branches?.[0] || "",
-          cgpa: drive.criteria?.minCgpa !== undefined ? drive.criteria.minCgpa : "",
-          backlog: drive.criteria?.backlogs !== undefined ? drive.criteria.backlogs : "",
           page: 1,
           page_size: eligiblePageSize
         })
@@ -778,9 +805,11 @@ export default function CampusDrivesTabContent() {
       setTabEligibleLoading(true);
       const collegeName = collegeDetails?.name || collegeDetails?.email || currentUser || "guptateena960@gmail.com";
       const academicYearParam = eligibilityAcademicYear === "All" ? undefined : eligibilityAcademicYear;
+      const selectedDriveName = activeEligibilityDrive?.name || eligibilityDriveId || undefined;
       try {
         const [eligibleRes, nonEligibleRes] = await Promise.allSettled([
           getEligibleStudents({
+            drive: selectedDriveName,
             branch: eligibilityBranchesStr,
             cgpa: eligibilityCgpa,
             backlog: eligibilityBacklog,
@@ -788,6 +817,7 @@ export default function CampusDrivesTabContent() {
             academic_year: academicYearParam
           }),
           getNonEligibleStudents({
+            drive: selectedDriveName,
             branch: eligibilityBranchesStr,
             cgpa: eligibilityCgpa,
             backlog: eligibilityBacklog,
@@ -823,7 +853,7 @@ export default function CampusDrivesTabContent() {
     if (activeSubTab === "eligibility") {
       fetchTabEligibility();
     }
-  }, [eligibilityBranchesStr, eligibilityCgpa, eligibilityBacklog, eligibilityAcademicYear, activeSubTab, collegeDetails, currentUser]);
+  }, [eligibilityBranchesStr, eligibilityCgpa, eligibilityBacklog, eligibilityAcademicYear, eligibilityDriveId, activeSubTab, collegeDetails, currentUser]);
 
   // Filter drives list based on search query
   const filteredDrives = useMemo(() => {
@@ -1394,6 +1424,7 @@ export default function CampusDrivesTabContent() {
     showToast("Preparing eligible students CSV export...", "info");
     try {
       const res = await exportEligibleStudents({
+        drive: activeEligibilityDrive?.name || eligibilityDriveId || undefined,
         branch: eligibilityBranches.join(","),
         cgpa: eligibilityCgpa,
         backlog: eligibilityBacklog,
