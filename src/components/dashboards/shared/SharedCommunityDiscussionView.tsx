@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { useToast } from "@/context/ToastContext";
 import DashboardDynamicModal from "@/components/dashboards/shared/DashboardDynamicModal";
 import DeleteCommunityConfirmModal from "@/components/dashboards/shared/DeleteCommunityConfirmModal";
+import { parseBackendError } from "@/utils/error.utils";
 import { deleteCommunity, createCategory, getPosts, createPost, getPostDetail, postComment, leaveCommunity, apiService, updateCommunityMemberStatus, removeCommunityMember, toggleCommentLike } from "@/services/api.services";
 interface SharedCommunityDiscussionViewProps {
   community: any;
@@ -191,10 +192,22 @@ export default function SharedCommunityDiscussionView({ community, onBack, onRef
       showToast("Only the community creator can add categories.", "error");
       return;
     }
+    const targetName = String(formData.category_name || "").trim();
+    if (!targetName) return;
+
+    const alreadyInCommunity = (community?.categories || []).some(
+      (c: any) => String(c.category_name || c.name || "").trim().toLowerCase() === targetName.toLowerCase()
+    );
+    if (alreadyInCommunity) {
+      const msg = "This category is already present in your community.";
+      showToast(msg, "info");
+      return;
+    }
+
     try {
       setIsSubmittingCategory(true);
       const response = await createCategory({
-        category_name: formData.category_name,
+        category_name: targetName,
         description: formData.description,
         parent_category: community.id || community.name,
       });
@@ -210,10 +223,7 @@ export default function SharedCommunityDiscussionView({ community, onBack, onRef
         onRefresh();
       }
     } catch (error: any) {
-      const errMsg = error?.response?.data?.message?.message || error?.response?.data?.message || error.message || "Failed to create category";
-      const finalMsg = typeof errMsg === 'string' ? errMsg : "Failed to create category";
-      showToast(finalMsg, "error");
-      alert(finalMsg);
+      showToast(parseBackendError(error, "Failed to create category"), "error");
     } finally {
       setIsSubmittingCategory(false);
     }
@@ -242,10 +252,7 @@ export default function SharedCommunityDiscussionView({ community, onBack, onRef
         onRefresh();
       }
     } catch (error: any) {
-      const errMsg = error?.response?.data?.message?.message || error?.response?.data?.message || error.message || "Failed to create tag";
-      const finalMsg = typeof errMsg === 'string' ? errMsg : "Failed to create tag";
-      showToast(finalMsg, "error");
-      alert(finalMsg);
+      showToast(parseBackendError(error, "Failed to create tag"), "error");
     } finally {
       setIsSubmittingTag(false);
     }
@@ -325,8 +332,7 @@ export default function SharedCommunityDiscussionView({ community, onBack, onRef
         setPostDetails(detailResponse.data.data);
       }
     } catch (error: any) {
-      const errMsg = error?.response?.data?.message?.message || error?.response?.data?.message || error.message || "Failed to post comment";
-      showToast(typeof errMsg === 'string' ? errMsg : "Failed to post comment", "error");
+      showToast(parseBackendError(error, "Failed to post comment"), "error");
     } finally {
       setIsSubmittingComment(false);
     }
@@ -849,6 +855,21 @@ export default function SharedCommunityDiscussionView({ community, onBack, onRef
               {/* Tab Content */}
               {activeTab === "categories" && (
                 <div className="space-y-4">
+                  {isOwner && (
+                    <div className="flex items-center justify-between md:hidden">
+                      <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                        Categories ({categories.length})
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setIsCategoryModalOpen(true)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-[#FF6B00] hover:bg-orange-600 text-white shadow-sm transition-colors"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        Add Category
+                      </button>
+                    </div>
+                  )}
                   {categories.length > 0 ? (
                     categories.map((cat: any, idx: number) => (
                       <div key={idx} onClick={() => setSelectedCategory(cat)} className="flex flex-col md:flex-row md:items-stretch bg-white border border-slate-200/80 rounded-xl overflow-hidden hover:border-[#FF6B00]/50 transition-all shadow-sm hover:shadow-md cursor-pointer group">
@@ -889,7 +910,19 @@ export default function SharedCommunityDiscussionView({ community, onBack, onRef
                     <div className="text-center py-10 bg-white rounded-xl border border-slate-200 shadow-sm">
                       <Folder className="w-10 h-10 text-slate-400 mx-auto mb-3" />
                       <h3 className="text-sm font-semibold text-slate-800 mb-1">No categories yet</h3>
-                      <p className="text-xs text-slate-500">This community doesn&apos;t have any categories defined.</p>
+                      <p className="text-xs text-slate-500">
+                        {isOwner ? "Add a discussion category to get started." : "This community doesn\u0027t have any categories defined."}
+                      </p>
+                      {isOwner && (
+                        <button
+                          type="button"
+                          onClick={() => setIsCategoryModalOpen(true)}
+                          className="mt-4 inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold bg-[#FF6B00] hover:bg-orange-600 text-white shadow-sm transition-colors"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          Add Category
+                        </button>
+                      )}
                     </div>
                   )}
                 </div>
