@@ -784,6 +784,7 @@ export default function RoleBannerWidget({ role, customData, onlyModal = false }
       { name: "company_website", label: "Website", type: "url", icon: Globe, required: true, colSpan: 2 },
       { name: "employee_head_count", label: "Employee Count", type: "number", icon: Users, required: true },
       { name: "cin", label: "CIN", type: "text", icon: Mail, required: true },
+      { name: "gst_number", label: "GST Number", type: "text", icon: Shield, required: false },
       { name: "about", label: "About Company", type: "textarea", icon: FileText, required: true, colSpan: 2 },
       {
         name: "specializations",
@@ -864,6 +865,16 @@ export default function RoleBannerWidget({ role, customData, onlyModal = false }
           !!raw.other_business_type &&
           btVal === raw.other_business_type;
 
+        const syncedLocation = {
+          ...(formData.location || {}),
+          address_line_1: formData.address_line_1 ?? formData.location?.address_line_1 ?? "",
+          address_line_2: formData.address_line_2 ?? formData.location?.address_line_2 ?? "",
+          pincode: formData.pincode ?? formData.location?.pincode ?? "",
+          map_link: formData.map_link ?? formData.location?.map_link ?? "",
+          latitude: formData.latitude !== "" && formData.latitude !== undefined ? formData.latitude : (formData.location?.latitude ?? null),
+          longitude: formData.longitude !== "" && formData.longitude !== undefined ? formData.longitude : (formData.location?.longitude ?? null),
+        };
+
         // Transform the payload to match the requested nested structure
         const transformedPayload = {
           ...formData,
@@ -876,7 +887,7 @@ export default function RoleBannerWidget({ role, customData, onlyModal = false }
             ? (formData.other_business_type || btVal)
             : (formData.other_business_type || ""),
           specializations: (formData.specializations || []).map((s: string) => ({ specialization: s })),
-          location: formData.location,
+          location: syncedLocation,
           operating_hours: (formData.operating_hours || []).map(({ name, ...rest }: any) => rest)
         };
 
@@ -993,11 +1004,18 @@ export default function RoleBannerWidget({ role, customData, onlyModal = false }
 
     if (role === "industry") {
       const raw = customData?.rawIndustryData || {};
+      const loc = raw.location || {};
       return {
         ...raw,
         industry_sector: raw.industry_sector || raw.other_industry_sector || "",
         business_type: raw.business_type || raw.other_business_type || "",
         specializations: (raw.specializations || []).map((s: any) => s.specialization || s),
+        address_line_1: raw.address_line_1 ?? loc.address_line_1 ?? "",
+        address_line_2: raw.address_line_2 ?? loc.address_line_2 ?? "",
+        pincode: raw.pincode ?? loc.pincode ?? "",
+        map_link: raw.map_link ?? loc.map_link ?? "",
+        latitude: raw.latitude ?? loc.latitude ?? "",
+        longitude: raw.longitude ?? loc.longitude ?? "",
         location: raw.location || {
           address_line_1: "",
           address_line_2: "",
