@@ -1,12 +1,16 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import { CalendarDays, CheckCircle2, Circle, CircleDashed, LayoutGrid, Layers, MoreHorizontal, OctagonAlert, Pencil, PlayCircle, Trash2, type LucideIcon } from "lucide-react";
+import { CalendarDays, CheckCircle2, Circle, CircleDashed, FileCheck2, LayoutGrid, Layers, MoreHorizontal, OctagonAlert, Pencil, PlayCircle, Recycle, Trash2, type LucideIcon } from "lucide-react";
 import { MILESTONE_STATUSES, type MilestoneStatus, type VentureMilestone } from "@/services/execution.services";
 import { cn } from "@/lib/utils";
 import { bmcShortName } from "@/lib/venturelab/constants";
 import { Dropdown, DropdownContent, DropdownItem, DropdownLabel, DropdownSeparator, DropdownTrigger } from "../shared/primitives";
 import { dueInfo } from "./dates";
+import { milestoneTitle } from "./labels";
+export { milestoneLabel, milestoneTitle } from "./labels";
+import { ResourceChips, isSubmitted } from "./deliverables";
+
 
 export const MILESTONE_STATUS_META: Record<MilestoneStatus, { icon: LucideIcon; badge: string; bar: string; dot: string }> = {
   Pending: { icon: Circle, badge: "bg-slate-100 text-slate-700 ring-slate-200", bar: "bg-slate-400", dot: "bg-slate-200 text-slate-700" },
@@ -58,6 +62,8 @@ function MilestoneCard({
   onStatus,
   onEdit,
   onDelete,
+  onReuse,
+  gateCode,
   readOnly,
 }: {
   m: VentureMilestone;
@@ -68,8 +74,15 @@ function MilestoneCard({
   onStatus: (s: MilestoneStatus) => void;
   onEdit: () => void;
   onDelete: () => void;
+  /** "Mark as Already Done" (only offered when another offering could have done it). */
+  onReuse?: () => void;
+  /** Shown when milestones of several gates are listed together. */
+  gateCode?: string;
   readOnly?: boolean;
 }) {
+  const dels = m.deliverables ?? [];
+  const delsDone = dels.filter(isSubmitted).length;
+  const canReuse = !!onReuse && !readOnly && m.status !== "Completed";
   const s = MILESTONE_STATUS_META[m.status];
   const due = dueInfo(m.target_date, m.status === "Completed");
   // The backend sends fractions (33.33); show whole numbers.
@@ -77,7 +90,7 @@ function MilestoneCard({
   const next: MilestoneStatus | null = m.status === "Pending" || m.status === "Blocked" ? "In Progress" : m.status === "In Progress" ? "Completed" : null;
 
   return (
-    <li className="w-[78vw] max-w-[300px] shrink-0 snap-start sm:w-[264px]">
+    <li className="w-[78vw] max-w-[300px] shrink-0 snap-start sm:w-[264px]" data-milestone={m.milestone_code ?? m.name}>
       <div
         className={cn(
           "relative flex h-full flex-col rounded-2xl border bg-white p-4 shadow-sm transition",
@@ -92,11 +105,14 @@ function MilestoneCard({
             type="button"
             onClick={onSelect}
             aria-pressed={selected}
-            aria-label={`Show tasks for milestone ${m.sequence}: ${m.title}`}
+            aria-label={`Show tasks for milestone ${m.milestone_code ?? m.sequence}: ${milestoneTitle(m)}`}
             className="min-w-0 flex-1 text-left after:absolute after:inset-0 after:rounded-2xl focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-[#0f0fbd]/50"
           >
-            <span className="block text-[11px] font-bold uppercase tracking-wide text-slate-400">Milestone {m.sequence}</span>
-            <span className="mt-0.5 line-clamp-2 block text-sm font-extrabold leading-snug text-slate-900">{m.title}</span>
+            <span className="block text-[11px] font-bold uppercase tracking-wide text-slate-400">
+              {gateCode && <span className="mr-1 rounded bg-slate-100 px-1 text-slate-600">{gateCode}</span>}
+              {m.milestone_code ?? `Milestone ${m.sequence}`}
+            </span>
+            <span className="mt-0.5 line-clamp-2 block text-sm font-extrabold leading-snug text-slate-900">{milestoneTitle(m)}</span>
           </button>
           {!readOnly && (
             <Dropdown>
@@ -121,6 +137,11 @@ function MilestoneCard({
                   );
                 })}
                 <DropdownSeparator />
+                {canReuse && (
+                  <DropdownItem onSelect={onReuse}>
+                    <Recycle className="h-4 w-4" aria-hidden /> Mark as Already Done
+                  </DropdownItem>
+                )}
                 <DropdownItem onSelect={onEdit}>
                   <Pencil className="h-4 w-4" aria-hidden /> Edit milestone
                 </DropdownItem>
@@ -135,7 +156,13 @@ function MilestoneCard({
         <div className="mt-3 flex flex-wrap items-center gap-1.5">
           <MilestoneStatusBadge status={m.status} />
           {m.is_custom ? <span className="rounded-full bg-orange-50 px-2 py-0.5 text-[11px] font-bold text-orange-700 ring-1 ring-inset ring-orange-200">Custom</span> : null}
+          {m.is_reused ? (
+            <span data-reused title={m.reuse_note ?? "Reused from another offering"} className="inline-flex items-center gap-1 rounded-full bg-teal-50 px-2 py-0.5 text-[11px] font-bold text-teal-800 ring-1 ring-inset ring-teal-200">
+              <Recycle className="h-3 w-3" aria-hidden /> Already Done (Reused)
+            </span>
+          ) : null}
         </div>
+        {m.is_reused && m.reuse_note ? <p className="mt-1.5 line-clamp-2 text-[11px] italic text-teal-800">“{m.reuse_note}”</p> : null}
 
         {m.linked_bmc_blocks?.length ? (
           <div className="mt-2">
@@ -143,9 +170,17 @@ function MilestoneCard({
           </div>
         ) : null}
 
-        <p className={cn("mt-2 flex items-center gap-1.5 text-xs font-semibold", due.tone)}>
-          <CalendarDays className="h-3.5 w-3.5" aria-hidden /> {due.label}
+        <p className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs font-semibold">
+          <span className={cn("inline-flex items-center gap-1.5", due.tone)}>
+            <CalendarDays className="h-3.5 w-3.5" aria-hidden /> {due.label}
+          </span>
+          {dels.length > 0 && (
+            <span data-deliverable-count={`${delsDone}/${dels.length}`} className={cn("inline-flex items-center gap-1", delsDone === dels.length ? "text-emerald-700" : "text-slate-500")}>
+              <FileCheck2 className="h-3.5 w-3.5" aria-hidden /> {delsDone}/{dels.length} deliverables
+            </span>
+          )}
         </p>
+        <ResourceChips resources={m.recommended_resources} className="relative z-10 mt-2" />
 
         <div className="mt-3">
           <div className="flex items-center justify-between text-[11px] font-semibold text-slate-500">
@@ -172,6 +207,16 @@ function MilestoneCard({
             {next === "Completed" ? "Mark completed" : "Start milestone"}
           </button>
         )}
+        {canReuse && (
+          <button
+            type="button"
+            onClick={onReuse}
+            data-reuse={m.milestone_code ?? m.name}
+            className="relative z-10 mt-2 inline-flex min-h-8 items-center justify-center gap-1.5 rounded-xl text-[11px] font-bold text-teal-800 ring-1 ring-inset ring-teal-200 transition hover:bg-teal-50"
+          >
+            <Recycle className="h-3.5 w-3.5" aria-hidden /> Mark as Already Done
+          </button>
+        )}
       </div>
     </li>
   );
@@ -187,9 +232,14 @@ export default function MilestoneStrip({
   onStatus,
   onEdit,
   onDelete,
+  onReuse,
+  gateCodes,
   readOnly = false,
 }: {
   milestones: VentureMilestone[];
+  onReuse?: (m: VentureMilestone) => void;
+  /** gate id → code, to label cards when several gates are shown. */
+  gateCodes?: Record<string, string>;
   taskCounts: Record<string, number>;
   /** Done tasks per milestone (live, from the tasks we hold). */
   doneCounts?: Record<string, number>;
@@ -259,6 +309,8 @@ export default function MilestoneStrip({
           onStatus={(s) => onStatus(m, s)}
           onEdit={() => onEdit(m)}
           onDelete={() => onDelete(m)}
+          onReuse={onReuse ? () => onReuse(m) : undefined}
+          gateCode={m.gate ? gateCodes?.[m.gate] : undefined}
           readOnly={readOnly}
         />
       ))}

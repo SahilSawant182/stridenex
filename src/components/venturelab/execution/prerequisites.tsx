@@ -5,6 +5,7 @@ import { Flag, Link2, X } from "lucide-react";
 import type { TaskDependency, VentureMilestone, VentureTask } from "@/services/execution.services";
 import { cn } from "@/lib/utils";
 import { inputClass } from "../shared/primitives";
+import { milestoneLabel } from "./labels";
 
 /** Status tone for a prerequisite: Done green, in flight indigo, not started amber. */
 function statusTone(status: string) {
@@ -148,7 +149,7 @@ export default function Prerequisites({
             >
               <option value="">{candidates.length ? "Add a task this depends on…" : "No other tasks to depend on"}</option>
               {groups.map(({ m, tasks }) => (
-                <optgroup key={m.name} label={`M${m.sequence} · ${m.title}`}>
+                <optgroup key={m.name} label={milestoneLabel(m)}>
                   {tasks.map((t) => (
                     <option key={t.name} value={t.name}>
                       {t.title} ({t.status})

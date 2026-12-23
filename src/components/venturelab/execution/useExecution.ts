@@ -3,6 +3,10 @@
 import { useEffect, useRef, useState } from "react";
 import {
   executionService,
+  type BusinessGate,
+  type Deliverable,
+  type LeverSummary,
+  type SubmissionType,
   type TaskBlocker,
   type MilestoneStatus,
   type NewTaskPayload,
@@ -24,11 +28,42 @@ interface State {
   error: string | null;
   milestones: VentureMilestone[];
   tasks: VentureTask[];
+  /** Business Gates G1–G8 + FR (empty on roadmaps from before Blueprint v2.1). */
+  gates: BusinessGate[];
+  /** The backend's lever counters for the loaded scope (the strip recomputes them live). */
+  leverSummary: LeverSummary | null;
 }
 
-async function fetchAll(ventureId: string): Promise<State> {
-  const [milestones, { tasks }] = await Promise.all([executionService.getMilestones(ventureId), executionService.getTasks({ venture: ventureId })]);
-  return { loading: false, error: null, milestones, tasks };
+/**
+ * Which roadmap the hub shows:
+ *  - a Venture Offering id → that offering's roadmap;
+ *  - null → the venture's general roadmap (rows without an offering), when it has offerings;
+ *  - undefined → the venture has no offerings: everything.
+ */
+export type ExecScope = string | null | undefined;
+
+const inScope = (scope: ExecScope) => (row: { offering?: string | null }) => scope !== null || !row.offering;
+
+async function fetchScoped(ventureId: string, scope: ExecScope) {
+  const offering = scope ?? undefined;
+  const keep = inScope(scope);
+  const [milestones, tasksRes, gates] = await Promise.all([
+    executionService.getMilestones(ventureId, { offering }),
+    executionService.getTasks({ venture: ventureId, offering }),
+    // Older roadmaps (and older backends) have no gates; the hub works without them.
+    executionService.getGates(ventureId, offering).catch(() => [] as BusinessGate[]),
+  ]);
+  return {
+    milestones: milestones.filter(keep),
+    tasks: tasksRes.tasks.filter(keep),
+    gates: gates.filter(keep),
+    // Unscoped reads mix offerings, so the server's counters only fit an offering / a venture without any.
+    leverSummary: scope === null ? null : tasksRes.lever_summary,
+  };
+}
+
+async function fetchAll(ventureId: string, scope: ExecScope): Promise<State> {
+  return { loading: false, error: null, ...(await fetchScoped(ventureId, scope)) };
 }
 
 /**
@@ -97,37 +132,85 @@ export function taskGate(t: VentureTask, byName: Map<string, VentureTask>, miles
   return { blockers, openSubtasks };
 }
 
-/** Execution Hub data for one venture. Mount it keyed by venture id. */
-export function useExecution(ventureId: string) {
-  const [state, setState] = useState<State>({ loading: true, error: null, milestones: [], tasks: [] });
+/** Execution Hub data for one venture / offering. Mount it keyed by venture id + scope. */
+export function useExecution(ventureId: string, scope?: ExecScope) {
+  const [state, setState] = useState<State>({ loading: true, error: null, milestones: [], tasks: [], gates: [], leverSummary: null });
   const { setRoadmap, syncVenture } = useVentureLab();
   const { showToast } = useToast();
+  const offering = scope ?? undefined;
+  const keep = inScope(scope);
 
-  // Keep Overview, venture cards and the journey in step with every change made here.
+  /*
+   * Keep Overview, venture cards and the journey in step with every change made here.
+   * They summarise the whole venture, so when only one offering is loaded the summary is
+   * re-read (debounced) after changes instead of being built from this offering alone.
+   */
+  const scoped = scope !== undefined;
+  const settled = useRef(false);
   useEffect(() => {
-    if (!state.loading && !state.error) setRoadmap(ventureId, summarizeRoadmap(state.milestones, state.tasks));
-  }, [ventureId, state.loading, state.error, state.milestones, state.tasks, setRoadmap]);
+    if (state.loading || state.error) return;
+    if (!scoped) {
+      setRoadmap(ventureId, summarizeRoadmap(state.milestones, state.tasks));
+      return;
+    }
+    if (!settled.current) {
+      settled.current = true; // first load: the provider already holds the venture summary
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      Promise.all([executionService.getMilestones(ventureId), executionService.getTasks({ venture: ventureId })])
+        .then(([milestones, { tasks }]) => setRoadmap(ventureId, summarizeRoadmap(milestones, tasks)))
+        .catch(() => undefined);
+    }, 1500);
+    return () => window.clearTimeout(timer);
+  }, [ventureId, scoped, state.loading, state.error, state.milestones, state.tasks, setRoadmap]);
 
-  /** Re-read milestones so the server's own completion / status values win. */
+  /**
+   * Re-read milestones and gates so the server's own completion / status values win
+   * (a gate turns "Eligible for Review" once its work is done).
+   */
   const syncMilestones = () =>
-    executionService
-      .getMilestones(ventureId)
-      .then((milestones) => setState((p) => ({ ...p, milestones })))
+    Promise.all([executionService.getMilestones(ventureId, { offering }), executionService.getGates(ventureId, offering).catch(() => null)])
+      .then(([milestones, gates]) => setState((p) => ({ ...p, milestones: milestones.filter(keep), gates: gates ? gates.filter(keep) : p.gates })))
       .catch(() => undefined);
+
+  /**
+   * Local task edits since load. A background re-read that started before an edit (or
+   * while one was still saving) carries old task values, so it must not replace them.
+   */
+  const edits = useRef(0);
+
+  /** Re-read everything quietly (keeps what's on screen if it fails). */
+  const refreshAll = () => {
+    const seen = edits.current;
+    const clean = queues.current.size === 0;
+    return fetchScoped(ventureId, scope)
+      .then((next) =>
+        setState((p) =>
+          clean && edits.current === seen
+            ? { ...p, ...next }
+            : // Tasks / milestone progress changed meanwhile: take only the gates; the edit's own sync re-reads the rest.
+              { ...p, gates: next.gates, leverSummary: next.leverSummary },
+        ),
+      )
+      .catch(() => undefined);
+  };
 
   /** The backend may have moved the venture's stage forward (Execution / Launched). */
   const syncStage = () => void syncVenture(ventureId);
 
-  const reload = () => fetchAll(ventureId).then(setState);
+  const reload = () => fetchAll(ventureId, scope).then(setState);
 
   useEffect(() => {
     let live = true;
-    fetchAll(ventureId)
+    fetchAll(ventureId, scope)
       .then((s) => live && setState(s))
       .catch((e) => live && setState((p) => ({ ...p, loading: false, error: errMsg(e) })));
     return () => {
       live = false;
     };
+    // The scope is part of the hook's key: a new scope mounts a new hook.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ventureId]);
 
   const retry = () => {
@@ -136,22 +219,70 @@ export function useExecution(ventureId: string) {
   };
 
   /**
-   * Start Execution Process: the backend applies the standard 6-business-lever roadmap
-   * (milestones linked to BMC blocks + cross-linked tasks); then reload both.
+   * Start Execution Process: the backend applies Blueprint v2.1 (gates, milestones linked
+   * to BMC blocks, lever-tagged tasks) to this offering / venture; then reload everything.
    */
   const applyTemplate = async () => {
-    const res = await executionService.applyRoadmapTemplate(ventureId);
-    const next = await fetchAll(ventureId);
+    const res = await executionService.applyRoadmapTemplate(ventureId, offering);
+    const next = await fetchAll(ventureId, scope);
     setState(next);
     syncStage();
     return {
       ...res,
       total_milestones: res.total_milestones || next.milestones.length,
       total_tasks: res.total_tasks || next.tasks.filter((t) => !t.is_custom).length,
+      total_gates: res.total_gates || next.gates.length,
     };
   };
 
-  const createMilestone = async (title: string, targetDate: string, linkedBlocks?: string[]) => {
+  /* ---------------- Gates, reuse, deliverables ---------------- */
+
+  /** Mentor review, or self-approval (which unlocks the next gate). */
+  const submitGate = async (gate: BusinessGate, mode: "Mentor" | "Self", note?: string) => {
+    const res = await executionService.submitGateForReview(gate.name, mode, note);
+    setState((p) => ({ ...p, gates: p.gates.map((g) => (g.name === gate.name ? { ...g, status: res.status ?? g.status, approval_mode: mode } : g)) }));
+    await syncMilestones();
+    syncStage();
+    return res;
+  };
+
+  /** Reuse another offering's completed milestone: this one and its tasks become done. */
+  const markAlreadyDone = async (m: VentureMilestone, from: string, note?: string) => {
+    const res = await executionService.markMilestoneAlreadyDone(m.name, from, note);
+    setState((p) => ({
+      ...p,
+      milestones: p.milestones.map((x) => (x.name === m.name ? { ...x, status: "Completed", completion_percent: 100, is_reused: 1, reused_from_milestone: from, reuse_note: note?.trim() || null } : x)),
+      tasks: p.tasks.map((t) => (t.milestone === m.name ? { ...t, status: "Done" } : t)),
+    }));
+    await refreshAll();
+    syncStage();
+    return res;
+  };
+
+  /**
+   * Submit evidence (a File is uploaded first). The saved deliverable replaces its copy on
+   * the gate / milestone / task that holds it; then progress and gate status are re-read.
+   */
+  const submitDeliverable = async (d: Deliverable, input: { type: SubmissionType; text?: string; link?: string; file?: File }) => {
+    const file_url = input.file ? await executionService.uploadFile(input.file) : undefined;
+    const saved = await executionService.submitDeliverable({
+      deliverable_id: d.name,
+      submission_type: input.type,
+      ...(input.type === "Text" ? { text_content: input.text?.trim() } : input.type === "Link" ? { link_url: input.link?.trim() } : { file_url }),
+    });
+    const swap = (list?: Deliverable[]) => list?.map((x) => (x.name === d.name ? { ...x, ...saved, name: d.name } : x));
+    setState((p) => ({
+      ...p,
+      gates: p.gates.map((g) => ({ ...g, deliverables: swap(g.deliverables) ?? [] })),
+      milestones: p.milestones.map((m) => (m.deliverables ? { ...m, deliverables: swap(m.deliverables) } : m)),
+      tasks: p.tasks.map((t) => (t.deliverables ? { ...t, deliverables: swap(t.deliverables) } : t)),
+    }));
+    void refreshAll();
+    return saved;
+  };
+
+  /** `gate`: the Business Gate the milestone belongs to (Blueprint roadmaps). It joins the loaded offering. */
+  const createMilestone = async (title: string, targetDate: string, linkedBlocks?: string[], gate?: string) => {
     // Workaround: the backend's own max(sequence) lookup fails, so send the next number.
     const sequence = state.milestones.reduce((max, m) => Math.max(max, m.sequence || 0), 0) + 1;
     const m = await executionService.createMilestone({
@@ -160,11 +291,19 @@ export function useExecution(ventureId: string) {
       target_date: targetDate,
       sequence,
       ...(linkedBlocks ? { linked_bmc_blocks: linkedBlocks } : {}),
+      ...(offering ? { offering } : {}),
+      ...(gate ? { gate } : {}),
     });
-    // Older responses may not echo the links.
+    // Older responses may not echo the links / scope.
     if (m.name && linkedBlocks && !m.linked_bmc_blocks) m.linked_bmc_blocks = linkedBlocks;
+    if (m.name) {
+      m.offering ??= offering ?? null;
+      m.gate ??= gate ?? null;
+    }
     if (m.name) setState((p) => ({ ...p, milestones: [...p.milestones, m].sort((a, b) => a.sequence - b.sequence) }));
     else await reload();
+    // The gate now counts one more milestone.
+    if (gate) void syncMilestones();
     syncStage();
   };
 
@@ -203,8 +342,8 @@ export function useExecution(ventureId: string) {
     setState((p) => ({ ...p, milestones: p.milestones.filter((x) => x.name !== m.name) }));
     // Its tasks may have been removed or unlinked on the server.
     executionService
-      .getTasks({ venture: ventureId })
-      .then(({ tasks }) => setState((p) => ({ ...p, tasks })))
+      .getTasks({ venture: ventureId, offering })
+      .then(({ tasks }) => setState((p) => ({ ...p, tasks: tasks.filter(keep) })))
       .catch(() => {});
     syncStage();
   };
@@ -228,8 +367,10 @@ export function useExecution(ventureId: string) {
     return next;
   };
 
-  const setTask = (name: string, fn: (t: VentureTask) => VentureTask) =>
+  const setTask = (name: string, fn: (t: VentureTask) => VentureTask) => {
+    edits.current += 1;
     setState((p) => ({ ...p, tasks: p.tasks.map((t) => (t.name === name ? fn(t) : t)) }));
+  };
   const current = (name: string) => state.tasks.find((t) => t.name === name);
 
   const createTask = async (payload: Omit<NewTaskPayload, "venture">) => {
@@ -303,11 +444,13 @@ export function useExecution(ventureId: string) {
         return { ...d, depends_on_title: dep?.title, depends_on_status: dep?.status, depends_on_milestone: dep?.milestone ?? undefined };
       });
     } else delete local.dependencies;
-    const apply = () =>
+    const apply = () => {
+      edits.current += 1;
       setState((p) => {
         const tasks = p.tasks.map((t) => (t.name === task.name ? { ...t, ...local } : t));
         return { ...p, tasks, milestones: statusChanged ? recomputeMilestone(before.milestone, tasks, p.milestones) : p.milestones };
       });
+    };
     // Task and its milestone's progress move in the same render.
     if (!likelyRefused) apply();
     try {
@@ -324,7 +467,11 @@ export function useExecution(ventureId: string) {
         syncStage();
       }
       // Server-side blocked state for this task and anything that depends on it.
-      if (patch.dependencies) void executionService.getTasks({ venture: ventureId }).then(({ tasks }) => setState((p) => ({ ...p, tasks }))).catch(() => undefined);
+      if (patch.dependencies)
+        void executionService
+          .getTasks({ venture: ventureId, offering })
+          .then(({ tasks }) => setState((p) => ({ ...p, tasks: tasks.filter(keep) })))
+          .catch(() => undefined);
     } catch (e) {
       if (!likelyRefused) {
         setState((p) => {
@@ -441,6 +588,8 @@ export function useExecution(ventureId: string) {
     activeMilestone: milestones.find((m) => m.status === "In Progress") ?? null,
     /** A template has been applied once any non-custom milestone exists. */
     templateApplied: milestones.some((m) => !m.is_custom),
+    /** Blueprint v2.1 roadmaps come with Business Gates. */
+    hasGates: state.gates.length > 0,
   };
 
   return {
@@ -450,6 +599,10 @@ export function useExecution(ventureId: string) {
     gateOf,
     retry,
     applyTemplate,
+    submitGate,
+    markAlreadyDone,
+    submitDeliverable,
+    refreshAll,
     createMilestone,
     updateMilestone,
     deleteMilestone,

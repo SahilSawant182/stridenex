@@ -20,8 +20,14 @@ import { request, requestMessage } from "./frappe";
  *    ("End date cannot be earlier than start date").
  *  - update_task ignores `milestone` (a task can't be moved to another milestone).
  *  - delete_task refuses template tasks (is_custom = 0).
- *  - apply_roadmap_template takes only { venture }: every venture gets the standard
- *    6-business-lever template (6 milestones linked to BMC blocks, 12 tasks).
+ *  - apply_roadmap_template takes { venture, offering? } and applies the StrideNEX 24-Week
+ *    Execution Blueprint v2.1 (9 Business Gates G1–G8 + FR, 28 Canvas Milestones, 194 tasks)
+ *    once per venture / offering. Without `offering` the reads return every offering mixed.
+ *  - create_milestone takes optional `offering` and `gate`, so custom milestones can sit
+ *    inside an offering's roadmap and a Business Gate.
+ *  - A gate can be submitted only once its milestones and gate tasks are done and its
+ *    mandatory deliverables are submitted (status "Eligible for Review").
+ *  - submit_deliverable doesn't validate links, so the UI checks http(s) URLs itself.
  *  - Completion guards (all rejected with a readable message):
  *      a task can't be Done while a subtask or a prerequisite task isn't;
  *      a milestone can't be Completed while any of its tasks isn't Done.
@@ -33,6 +39,101 @@ const ARCHETYPE = "method/stridenex_app.entrepreneurship.doctype.venture_archety
 const TEMPLATE = "method/stridenex_app.entrepreneurship.doctype.venture_roadmap_template.venture_roadmap_template";
 const MILESTONE = "method/stridenex_app.entrepreneurship.doctype.venture_milestone.venture_milestone";
 const TASK = "method/stridenex_app.entrepreneurship.doctype.venture_task.venture_task";
+const GATE = "method/stridenex_app.entrepreneurship.doctype.venture_gate.venture_gate";
+const DELIVERABLE = "method/stridenex_app.entrepreneurship.doctype.venture_deliverable.venture_deliverable";
+const LMS = "method/stridenex_app.entrepreneurship.doctype.venture_lms_mapping.venture_lms_mapping";
+
+/** The 6 business levers every blueprint task is tagged with. */
+export const BUSINESS_LEVER_NAMES = [
+  "Leadership & Strategy",
+  "Operations & Product Delivery",
+  "Sales & Revenue",
+  "Marketing & Customer Growth",
+  "HR & Talent",
+  "Finance & Compliance",
+] as const;
+export type BusinessLever = (typeof BUSINESS_LEVER_NAMES)[number];
+export interface LeverStat {
+  total: number;
+  done: number;
+  left: number;
+  percent: number;
+}
+export type LeverSummary = Record<string, LeverStat>;
+
+export const DELIVERABLE_STATUSES = ["Pending", "Submitted", "Accepted", "Rework Required"] as const;
+export type SubmissionType = "File" | "Link" | "Text" | "Any";
+
+/** Evidence a gate, milestone or task asks for. */
+export interface Deliverable {
+  name: string;
+  title: string;
+  is_mandatory: number;
+  submission_type: SubmissionType;
+  file_url: string | null;
+  link_url: string | null;
+  text_content: string | null;
+  /** Pending · Submitted · Accepted · Rework Required (others shown as they come). */
+  status: string;
+  version_number: number;
+  submitted_on: string | null;
+  reviewer_comment: string | null;
+  /** Set when the evidence was copied from another offering's milestone. */
+  reused_from_deliverable?: string | null;
+}
+
+export type LmsResourceType = "Full Course" | "Chapter" | "Lesson" | "Video" | "External Link";
+export interface LmsResource {
+  name: string;
+  resource_type: LmsResourceType;
+  title: string;
+  url: string | null;
+  topic_label: string | null;
+  priority: "Recommended" | "Mandatory" | "Reference";
+}
+
+export const GATE_STATUSES = ["Locked", "In Progress", "Eligible for Review", "Under Review", "Rework Required", "Approved", "Hold", "Not Approved"] as const;
+export type GateStatus = (typeof GATE_STATUSES)[number];
+
+/** One of the 9 Business Gates (G1–G8 + FR). Named so it doesn't clash with a task's prerequisite "gate". */
+export interface BusinessGate {
+  name: string;
+  venture: string;
+  offering: string | null;
+  gate_code: string;
+  title: string;
+  sequence: number;
+  target_week: string | null;
+  execution_window: string | null;
+  objective: string | null;
+  acceptance_criteria: string[];
+  expected_deliverables: string[];
+  status: GateStatus;
+  completion_percent: number;
+  approval_mode: "Mentor" | "Self";
+  unlocked_on: string | null;
+  submitted_on: string | null;
+  reviewed_on: string | null;
+  decision: string | null;
+  reviewer_notes: string | null;
+  milestones_total: number;
+  milestones_completed: number;
+  gate_tasks_total: number;
+  gate_tasks_done: number;
+  deliverables: Deliverable[];
+  recommended_resources: LmsResource[];
+}
+
+/** A completed milestone of another offering that can stand in for this one. */
+export interface ReusableMilestone {
+  name: string;
+  title: string;
+  milestone_code: string | null;
+  offering: string | null;
+  offering_name: string | null;
+  completion_percent: number;
+  modified: string | null;
+}
 
 /** A solution type. The backend picks the roadmap template from it plus the venture's industry sector. */
 export interface VentureArchetype {
@@ -62,6 +163,15 @@ export interface VentureMilestone {
   linked_bmc_blocks?: string[];
   total_tasks?: number;
   done_tasks?: number;
+  /** Blueprint v2.1 fields (absent on older roadmaps). */
+  gate?: string | null;
+  offering?: string | null;
+  milestone_code?: string | null;
+  is_reused?: number;
+  reused_from_milestone?: string | null;
+  reuse_note?: string | null;
+  deliverables?: Deliverable[];
+  recommended_resources?: LmsResource[];
 }
 
 export const DEPENDENCY_TYPES = ["Finish to Start", "Start to Start"] as const;
@@ -96,6 +206,9 @@ export interface VentureTaskChecklist {
 /** What "Start Execution Process" (apply_roadmap_template) returns. */
 export interface ApplyRoadmapResponse {
   venture: string;
+  offering: string | null;
+  total_gates: number;
+  total_deliverables: number;
   /** The template the backend auto-selected. */
   template: string;
   /** The archetype now saved on the venture. */
@@ -138,6 +251,16 @@ export interface VentureTask {
   blocked_by?: TaskBlocker[];
   is_blocked?: boolean;
   incomplete_checklist_count?: number;
+  /** Blueprint v2.1 fields. Gate-scope tasks have no milestone. */
+  gate?: string | null;
+  offering?: string | null;
+  task_scope?: "Milestone" | "Gate" | null;
+  activity_code?: string | null;
+  expected_output?: string | null;
+  business_lever?: string | null;
+  review_status?: string | null;
+  deliverables?: Deliverable[];
+  recommended_resources?: LmsResource[];
 }
 
 /** Dependency rows as create_task / update_task take them (the list replaces the old one). */
@@ -157,9 +280,13 @@ export interface NewTaskPayload {
   order_in_column?: number;
   checklist?: { checklist_item: string; is_completed?: number }[];
   dependencies?: DependencyInput[];
+  business_lever?: string | null;
+  expected_output?: string | null;
 }
 
-export type TaskPatch = Partial<Pick<VentureTask, "title" | "status" | "priority" | "assigned_to" | "due_date" | "start_date" | "end_date" | "description" | "order_in_column">> & {
+export type TaskPatch = Partial<
+  Pick<VentureTask, "title" | "status" | "priority" | "assigned_to" | "due_date" | "start_date" | "end_date" | "description" | "order_in_column" | "business_lever" | "expected_output">
+> & {
   dependencies?: DependencyInput[];
 };
 
@@ -181,6 +308,83 @@ function toBlockNames(v: unknown): string[] | undefined {
 }
 
 const optNum = (v: unknown) => (v === undefined || v === null || v === "" ? undefined : num(v));
+const str = (v: unknown) => (typeof v === "string" && v.trim() ? v : null);
+const strList = (v: unknown): string[] => {
+  if (typeof v === "string") {
+    try {
+      return strList(JSON.parse(v));
+    } catch {
+      return v.split("\n").map((x) => x.trim()).filter(Boolean);
+    }
+  }
+  return Array.isArray(v) ? v.map((x) => (typeof x === "string" ? x : String((x as Record<string, unknown>)?.criterion ?? (x as Record<string, unknown>)?.title ?? ""))).filter((x) => x.trim()) : [];
+};
+
+export const toDeliverable = (d: Partial<Deliverable>): Deliverable => ({
+  name: d.name ?? "",
+  title: d.title || "Deliverable",
+  is_mandatory: d.is_mandatory ? 1 : 0,
+  submission_type: (["File", "Link", "Text", "Any"] as const).includes(d.submission_type as SubmissionType) ? (d.submission_type as SubmissionType) : "Any",
+  file_url: str(d.file_url),
+  link_url: str(d.link_url),
+  text_content: str(d.text_content),
+  status: d.status || "Pending",
+  version_number: num(d.version_number),
+  submitted_on: str(d.submitted_on),
+  reviewer_comment: str(d.reviewer_comment),
+  reused_from_deliverable: str(d.reused_from_deliverable),
+});
+const toDeliverables = (v: unknown) => (Array.isArray(v) ? v.filter((d) => d?.name).map(toDeliverable) : []);
+
+const toResource = (r: Partial<LmsResource> & { external_url?: string }): LmsResource => ({
+  name: r.name ?? "",
+  resource_type: (["Full Course", "Chapter", "Lesson", "Video", "External Link"] as const).includes(r.resource_type as LmsResourceType) ? (r.resource_type as LmsResourceType) : "External Link",
+  title: r.title || r.topic_label || "Learning resource",
+  url: str(r.url) ?? str(r.external_url),
+  topic_label: str(r.topic_label),
+  priority: r.priority === "Mandatory" || r.priority === "Reference" ? r.priority : "Recommended",
+});
+const toResources = (v: unknown) => (Array.isArray(v) ? v.filter((r) => r?.name || r?.title).map(toResource) : []);
+
+const toGate = (g: Partial<BusinessGate>): BusinessGate => ({
+  name: g.name ?? "",
+  venture: g.venture ?? "",
+  offering: str(g.offering),
+  gate_code: g.gate_code || "",
+  title: g.title || g.gate_code || "Business Gate",
+  sequence: num(g.sequence),
+  target_week: str(g.target_week),
+  execution_window: str(g.execution_window),
+  objective: str(g.objective),
+  acceptance_criteria: strList(g.acceptance_criteria),
+  expected_deliverables: strList(g.expected_deliverables),
+  status: (GATE_STATUSES as readonly string[]).includes(g.status as string) ? (g.status as GateStatus) : "Locked",
+  completion_percent: Math.max(0, Math.min(100, num(g.completion_percent))),
+  approval_mode: g.approval_mode === "Self" ? "Self" : "Mentor",
+  unlocked_on: str(g.unlocked_on),
+  submitted_on: str(g.submitted_on),
+  reviewed_on: str(g.reviewed_on),
+  decision: str(g.decision),
+  reviewer_notes: str(g.reviewer_notes),
+  milestones_total: num(g.milestones_total),
+  milestones_completed: num(g.milestones_completed),
+  gate_tasks_total: num(g.gate_tasks_total),
+  gate_tasks_done: num(g.gate_tasks_done),
+  deliverables: toDeliverables(g.deliverables),
+  recommended_resources: toResources(g.recommended_resources),
+});
+
+/** Lever counters as the backend sends them (missing levers read as 0). */
+const toLeverSummary = (v: unknown): LeverSummary | null => {
+  if (!v || typeof v !== "object") return null;
+  const out: LeverSummary = {};
+  for (const [k, raw] of Object.entries(v as Record<string, Partial<LeverStat>>)) {
+    const total = num(raw?.total);
+    const done = num(raw?.done);
+    out[k] = { total, done, left: num(raw?.left, total - done), percent: num(raw?.percent, total ? Math.round((done / total) * 100) : 0) };
+  }
+  return out;
+};
 
 const toMilestone = (m: Partial<VentureMilestone>): VentureMilestone => ({
   name: m.name ?? "",
@@ -195,6 +399,14 @@ const toMilestone = (m: Partial<VentureMilestone>): VentureMilestone => ({
   linked_bmc_blocks: toBlockNames(m.linked_bmc_blocks),
   total_tasks: optNum(m.total_tasks),
   done_tasks: optNum(m.done_tasks),
+  gate: str(m.gate),
+  offering: str(m.offering),
+  milestone_code: str(m.milestone_code),
+  is_reused: m.is_reused ? 1 : 0,
+  reused_from_milestone: str(m.reused_from_milestone),
+  reuse_note: str(m.reuse_note),
+  deliverables: Array.isArray(m.deliverables) ? toDeliverables(m.deliverables) : undefined,
+  recommended_resources: Array.isArray(m.recommended_resources) ? toResources(m.recommended_resources) : undefined,
 });
 
 const toDependencies = (rows: unknown): TaskDependency[] =>
@@ -245,6 +457,15 @@ const toTask = (t: Partial<VentureTask>): VentureTask => ({
   blocked_by: toBlockers(t.blocked_by),
   is_blocked: t.is_blocked === undefined || t.is_blocked === null ? undefined : !!Number(t.is_blocked),
   incomplete_checklist_count: optNum(t.incomplete_checklist_count),
+  gate: str(t.gate),
+  offering: str(t.offering),
+  task_scope: t.task_scope === "Gate" || t.task_scope === "Milestone" ? t.task_scope : null,
+  activity_code: str(t.activity_code),
+  expected_output: str(t.expected_output),
+  business_lever: str(t.business_lever),
+  review_status: str(t.review_status),
+  deliverables: Array.isArray(t.deliverables) ? toDeliverables(t.deliverables) : undefined,
+  recommended_resources: Array.isArray(t.recommended_resources) ? toResources(t.recommended_resources) : undefined,
 });
 
 let archetypesCache: Promise<VentureArchetype[]> | null = null;
@@ -273,14 +494,19 @@ export const executionService = {
   },
 
   /**
-   * 2. Start Execution Process: the backend applies the standard 6-business-lever
-   * template (6 milestones linked to BMC blocks + 12 tasks). Only once per venture.
+   * 2. Start Execution Process: applies Blueprint v2.1 (9 gates, 28 milestones, 194 tasks)
+   * to the venture, or to one offering. Only once per venture / offering.
    */
-  async applyRoadmapTemplate(ventureId: string): Promise<ApplyRoadmapResponse> {
-    const data = await request<Partial<ApplyRoadmapResponse> | null>(apiService.post(`${TEMPLATE}.apply_roadmap_template`, { venture: ventureId }));
+  async applyRoadmapTemplate(ventureId: string, offering?: string): Promise<ApplyRoadmapResponse> {
+    const data = await request<Partial<ApplyRoadmapResponse> | null>(
+      apiService.post(`${TEMPLATE}.apply_roadmap_template`, { venture: ventureId, ...(offering ? { offering } : {}) }),
+    );
     const milestones = (Array.isArray(data?.milestones) ? data.milestones : []).map(toMilestone);
     return {
       venture: data?.venture ?? ventureId,
+      offering: data?.offering ?? offering ?? null,
+      total_gates: num(data?.total_gates),
+      total_deliverables: num(data?.total_deliverables),
       template: data?.template ?? "",
       archetype: data?.archetype ?? null,
       total_milestones: num(data?.total_milestones, milestones.length),
@@ -289,17 +515,24 @@ export const executionService = {
     };
   },
 
-  /** 3. Milestones of a venture, in sequence order. */
-  async getMilestones(ventureId: string): Promise<VentureMilestone[]> {
-    const data = await request<VentureMilestone[] | { milestones?: VentureMilestone[] }>(
-      apiService.get(`${MILESTONE}.get_venture_milestones`, { params: { venture: ventureId } }),
-    );
+  /** 3. Milestones of a venture (optionally one offering / gate), in sequence order. */
+  async getMilestones(ventureId: string, scope: { offering?: string; gate?: string } = {}): Promise<VentureMilestone[]> {
+    const params = { venture: ventureId, ...(scope.offering ? { offering: scope.offering } : {}), ...(scope.gate ? { gate: scope.gate } : {}) };
+    const data = await request<VentureMilestone[] | { milestones?: VentureMilestone[] }>(apiService.get(`${MILESTONE}.get_venture_milestones`, { params }));
     const list = Array.isArray(data) ? data : (data?.milestones ?? []);
     return list.map(toMilestone).sort((a, b) => a.sequence - b.sequence);
   },
 
   /** 4. Create a custom milestone. `sequence` must be sent (backend max(sequence) bug). */
-  async createMilestone(payload: { venture: string; title: string; target_date: string; sequence: number; linked_bmc_blocks?: string[] }): Promise<VentureMilestone> {
+  async createMilestone(payload: {
+    venture: string;
+    title: string;
+    target_date: string;
+    sequence: number;
+    linked_bmc_blocks?: string[];
+    offering?: string;
+    gate?: string;
+  }): Promise<VentureMilestone> {
     return toMilestone(await request<VentureMilestone>(apiService.post(`${MILESTONE}.create_milestone`, payload)));
   },
 
@@ -322,13 +555,98 @@ export const executionService = {
     return request<unknown>(apiService.post(`${MILESTONE}.delete_milestone`, { name }));
   },
 
-  /** 7. Tasks of a venture, optionally filtered. */
-  async getTasks(params: { venture: string; milestone?: string; status?: string; priority?: string }): Promise<{ tasks: VentureTask[]; total: number }> {
-    const data = await request<{ tasks?: VentureTask[]; total?: number } | VentureTask[]>(
-      apiService.get(`${TASK}.get_venture_tasks`, { params: { ...params, page_length: 100 } }),
+  /**
+   * 7. Tasks of a venture, optionally filtered. page_length 500 so a whole blueprint
+   * (194 tasks) arrives in one page. `lever_summary` covers the same scope (minus the lever filter).
+   */
+  async getTasks(params: {
+    venture: string;
+    offering?: string;
+    gate?: string;
+    milestone?: string;
+    business_lever?: string;
+    status?: string;
+    priority?: string;
+  }): Promise<{ tasks: VentureTask[]; total: number; lever_summary: LeverSummary | null }> {
+    const clean = Object.fromEntries(Object.entries(params).filter(([, v]) => v));
+    const data = await request<{ tasks?: VentureTask[]; total?: number; lever_summary?: unknown } | VentureTask[]>(
+      apiService.get(`${TASK}.get_venture_tasks`, { params: { ...clean, page_length: 500 } }),
     );
     const tasks = (Array.isArray(data) ? data : (data?.tasks ?? [])).map(toTask);
-    return { tasks, total: Array.isArray(data) ? tasks.length : num(data?.total, tasks.length) };
+    return {
+      tasks,
+      total: Array.isArray(data) ? tasks.length : num(data?.total, tasks.length),
+      lever_summary: Array.isArray(data) ? null : toLeverSummary(data?.lever_summary),
+    };
+  },
+
+  /* ---------------- Blueprint v2.1: gates, reuse, deliverables, learning ---------------- */
+
+  /** Business Gates (G1–G8 + FR) of a venture / offering, in order. */
+  async getGates(ventureId: string, offering?: string): Promise<BusinessGate[]> {
+    const data = await request<BusinessGate[] | { gates?: BusinessGate[] } | null>(
+      apiService.get(`${GATE}.get_venture_gates`, { params: { venture: ventureId, ...(offering ? { offering } : {}) } }),
+    );
+    const list = Array.isArray(data) ? data : (data?.gates ?? []);
+    return list.map(toGate).sort((a, b) => a.sequence - b.sequence);
+  },
+
+  /** Send a gate for mentor review, or self-approve it (which unlocks the next gate). */
+  async submitGateForReview(gate: string, approvalMode: "Mentor" | "Self", note?: string) {
+    return request<{ name: string; gate_code: string; status: GateStatus; approval_mode: string; decision: string | null; unlocked_next_gate: string | null }>(
+      apiService.post(`${GATE}.submit_gate_for_review`, { gate, approval_mode: approvalMode, ...(note?.trim() ? { note: note.trim() } : {}) }),
+    );
+  },
+
+  /** Completed milestones of the venture's other offerings that could stand in for `target`. */
+  async getReusableMilestones(ventureId: string, target: string): Promise<ReusableMilestone[]> {
+    const data = await request<ReusableMilestone[] | null>(
+      apiService.get(`${MILESTONE}.get_reusable_milestones`, { params: { venture: ventureId, target_milestone: target } }),
+    );
+    return (Array.isArray(data) ? data : []).map((m) => ({
+      name: m.name,
+      title: m.title || m.name,
+      milestone_code: str(m.milestone_code),
+      offering: str(m.offering),
+      offering_name: str(m.offering_name),
+      completion_percent: num(m.completion_percent),
+      modified: str(m.modified),
+    }));
+  },
+
+  /** Mark a milestone done by reusing another offering's completed one (its tasks become Done). */
+  async markMilestoneAlreadyDone(milestone: string, from: string, note?: string) {
+    return request<{ name: string; status: MilestoneStatus; completion_percent: number; is_reused: number; reused_from_milestone: string; reuse_note: string | null }>(
+      apiService.post(`${MILESTONE}.mark_milestone_already_done`, { milestone, reused_from_milestone: from, ...(note?.trim() ? { reuse_note: note.trim() } : {}) }),
+    );
+  },
+
+  /** Deliverables of a venture, narrowed by entity. */
+  async getDeliverables(params: { venture: string; offering?: string; entity_type?: "Gate" | "Milestone" | "Task"; gate?: string; milestone?: string; task?: string }): Promise<Deliverable[]> {
+    const clean = Object.fromEntries(Object.entries(params).filter(([, v]) => v));
+    return toDeliverables(await request<unknown>(apiService.get(`${DELIVERABLE}.get_deliverables`, { params: clean })));
+  },
+
+  /** Submit (or resubmit) evidence; returns the saved deliverable (status Submitted, next version). */
+  async submitDeliverable(payload: { deliverable_id: string; submission_type: SubmissionType; file_url?: string; link_url?: string; text_content?: string }): Promise<Deliverable> {
+    const body = Object.fromEntries(Object.entries(payload).filter(([, v]) => v !== undefined && v !== ""));
+    return toDeliverable((await request<Partial<Deliverable> | null>(apiService.post(`${DELIVERABLE}.submit_deliverable`, body))) ?? { name: payload.deliverable_id });
+  },
+
+  /** Upload an evidence file through Frappe's upload_file; returns its file_url. */
+  async uploadFile(file: File): Promise<string> {
+    const form = new FormData();
+    form.append("file", file);
+    form.append("is_private", "0");
+    const msg = await requestMessage<unknown>(apiService.post("method/upload_file", form, { headers: { "Content-Type": "multipart/form-data" } }));
+    const url = (msg as { file_url?: string }).file_url;
+    if (!url) throw new Error("The file didn’t upload. Please try again.");
+    return url;
+  },
+
+  /** Learning resources mapped to a gate / milestone / task (by code or id). */
+  async getLmsRecommendations(entityType: "Gate" | "Milestone" | "Task", entityRef: string): Promise<LmsResource[]> {
+    return toResources(await request<unknown>(apiService.get(`${LMS}.get_lms_recommendations`, { params: { entity_type: entityType, entity_ref: entityRef } })));
   },
 
   /* ---------------- Task CRUD & checklists ---------------- */

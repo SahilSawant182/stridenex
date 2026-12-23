@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
   ArrowRight,
@@ -14,6 +14,7 @@ import {
   ListChecks,
   ListPlus,
   Loader2,
+  ShieldCheck,
   Map as MapIcon,
   Plus,
   Rocket,
@@ -21,19 +22,23 @@ import {
   Target,
   X,
 } from "lucide-react";
-import type {
-  MilestoneStatus,
-  TaskStatus,
-  VentureMilestone,
-  VentureTask,
+import {
+  executionService,
+  type BusinessGate,
+  type Deliverable,
+  type MilestoneStatus,
+  type TaskStatus,
+  type VentureMilestone,
+  type VentureTask,
 } from "@/services/execution.services";
+import { offeringService, type VentureOffering } from "@/services/offering.services";
 import { BUSINESS_LEVERS, stageBadge } from "@/lib/venturelab/constants";
 import { cn } from "@/lib/utils";
 import { useToast } from "@/context/ToastContext";
 import { useAuth } from "@/context/AuthContext";
 import { useVentureLab } from "../VentureLabProvider";
 import { Badge, Card, EmptyState, Modal, VLButton } from "../shared/primitives";
-import { errMsg, useExecution } from "./useExecution";
+import { errMsg, useExecution, type ExecScope } from "./useExecution";
 import MilestoneStrip from "./MilestoneStrip";
 import TaskKanbanBoard, { FilterSelect } from "./TaskKanbanBoard";
 import { assigneeOptions } from "./assignee";
@@ -41,6 +46,11 @@ import TaskFormModal, { type TaskFormValues } from "./TaskFormModal";
 import TaskDetailModal from "./TaskDetailModal";
 import { useLocalChoice } from "../shared/useLocalFlag";
 import TaskGanttChart from "./TaskGanttChart";
+import OfferingSwitcher, { GENERAL } from "./OfferingSwitcher";
+import { GatePanel, GateStepper, defaultGate } from "./gates";
+import { LeverStrip } from "./levers";
+import { DeliverableModal } from "./deliverables";
+import ReuseMilestoneModal from "./ReuseMilestoneModal";
 
 const TASK_VIEWS = ["board", "list", "gantt"] as const;
 type TaskView = (typeof TASK_VIEWS)[number];
@@ -58,12 +68,88 @@ const legacyView = (): TaskView | null => {
 import MilestoneFormModal, {
   type MilestoneFormValues,
 } from "./MilestoneFormModal";
+import { milestoneLabel } from "./labels";
 
 export default function ExecutionView() {
   const { activeVenture } = useVentureLab();
   if (!activeVenture) return null;
   // Keyed so switching ventures loads that venture's own roadmap.
-  return <ExecutionBody key={activeVenture.id} />;
+  return <ExecutionScope key={activeVenture.id} ventureId={activeVenture.id} />;
+}
+
+const scopeKey = (ventureId: string) => `stridenex:venturelab:exec-offering:${ventureId}`;
+
+/**
+ * Picks the roadmap to show: one per Venture Offering (Blueprint v2.1 is applied per
+ * offering), the venture's general roadmap (rows without an offering), or — for ventures
+ * without offerings — the venture's only roadmap, as before.
+ */
+function ExecutionScope({ ventureId }: { ventureId: string }) {
+  const [offerings, setOfferings] = useState<VentureOffering[] | null>(null);
+  /** Offering ids (and GENERAL) that already have milestones. */
+  const [started, setStarted] = useState<Set<string>>(new Set());
+  const [choice, setChoice] = useState<string | null>(null);
+
+  const probe = () =>
+    executionService
+      .getMilestones(ventureId)
+      .then((ms) => {
+        const next = new Set(ms.map((m) => m.offering ?? GENERAL));
+        setStarted(next);
+        return next;
+      })
+      .catch(() => new Set<string>());
+
+  useEffect(() => {
+    let live = true;
+    Promise.all([offeringService.list(ventureId).catch(() => [] as VentureOffering[]), probe()]).then(([list, have]) => {
+      if (!live) return;
+      setOfferings(list);
+      let saved: string | null = null;
+      try {
+        saved = window.localStorage.getItem(scopeKey(ventureId));
+      } catch {
+        /* private mode */
+      }
+      const valid = (k: string | null) => !!k && (list.some((o) => o.name === k) || (k === GENERAL && have.has(GENERAL)));
+      setChoice(valid(saved) ? saved : (list.find((o) => have.has(o.name))?.name ?? (have.has(GENERAL) ? GENERAL : (list[0]?.name ?? null))));
+    });
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ventureId]);
+
+  if (!offerings) {
+    return (
+      <div className="flex h-[50vh] items-center justify-center text-slate-500" role="status">
+        <Loader2 className="mr-2 h-5 w-5 animate-spin" aria-hidden /> Loading your roadmap…
+      </div>
+    );
+  }
+
+  const pick = (k: string) => {
+    setChoice(k);
+    try {
+      window.localStorage.setItem(scopeKey(ventureId), k);
+    } catch {
+      /* private mode */
+    }
+  };
+  const scope: ExecScope = !offerings.length ? undefined : choice === GENERAL ? null : (choice ?? undefined);
+  const offering = typeof scope === "string" ? offerings.find((o) => o.name === scope) : undefined;
+
+  return (
+    <div className="space-y-4">
+      {offerings.length > 0 && (
+        <div className="min-w-0">
+          <p className="mb-1.5 text-[11px] font-bold uppercase tracking-[0.14em] text-slate-500">Product / service roadmap</p>
+          <OfferingSwitcher offerings={offerings} selected={choice ?? ""} started={started} showGeneral={started.has(GENERAL)} onSelect={pick} />
+        </div>
+      )}
+      <ExecutionBody key={`${ventureId}:${choice ?? ""}`} scope={scope} offering={offering} offerings={offerings} onRoadmapChanged={() => void probe()} />
+    </div>
+  );
 }
 
 function Metric({
@@ -133,12 +219,40 @@ function Metric({
   );
 }
 
-function ExecutionBody() {
+function ExecutionBody({
+  scope,
+  offering,
+  offerings,
+  onRoadmapChanged,
+}: {
+  scope: ExecScope;
+  offering?: VentureOffering;
+  offerings: VentureOffering[];
+  /** A roadmap was started here: refresh the switcher's "Not started" marks. */
+  onRoadmapChanged: () => void;
+}) {
   const { activeVenture, syncVenture, canEdit } = useVentureLab();
   const { currentUser } = useAuth();
   const venture = activeVenture!;
   const { showToast } = useToast();
-  const x = useExecution(venture.id);
+  const x = useExecution(venture.id, scope);
+  /** A gate id, "all" (every unlocked gate), or null = the default gate. */
+  const [gateSel, setGateSel] = useState<string | null>(null);
+  const [lever, setLever] = useState<string | null>(null);
+  const [evidence, setEvidence] = useState<Deliverable | null>(null);
+  const [reusing, setReusing] = useState<VentureMilestone | null>(null);
+
+  // Tell the student when finishing work makes a gate ready for review.
+  const gateStatuses = useRef<Map<string, string> | null>(null);
+  useEffect(() => {
+    if (x.loading) return;
+    const prev = gateStatuses.current;
+    gateStatuses.current = new Map(x.gates.map((g) => [g.name, g.status]));
+    if (!prev) return;
+    for (const g of x.gates) {
+      if (g.status === "Eligible for Review" && prev.has(g.name) && prev.get(g.name) !== g.status) showToast(`${g.gate_code} is ready for review 🎉`, "success");
+    }
+  }, [x.loading, x.gates, showToast]);
   /** "" all · "__me" · "__none" unassigned · a student id. */
   const [assignee, setAssignee] = useState("");
 
@@ -191,9 +305,25 @@ function ExecutionBody() {
 
   const { stats } = x;
   const hasRoadmap = x.milestones.length > 0;
-  const selected = filter
-    ? (x.milestones.find((m) => m.name === filter) ?? null)
-    : null;
+  const hasGates = x.gates.length > 0;
+  const gateById = new Map(x.gates.map((g) => [g.name, g]));
+  const gateCodes = Object.fromEntries(x.gates.map((g) => [g.name, g.gate_code]));
+  const activeGate = gateSel ?? defaultGate(x.gates) ?? "all";
+  const currentGate = activeGate === "all" ? null : (gateById.get(activeGate) ?? null);
+  const unlocked = new Set(x.gates.filter((g) => g.status !== "Locked").map((g) => g.name));
+  /** Rows of the selected gate, or of every unlocked gate (plus custom rows without a gate). */
+  const inGate = (row: { gate?: string | null }) => !hasGates || (activeGate === "all" ? !row.gate || unlocked.has(row.gate) : row.gate === activeGate);
+  const gateOrder = (row: { gate?: string | null }) => (row.gate ? (gateById.get(row.gate)?.sequence ?? 99) : 100);
+  const viewMilestones = x.milestones.filter(inGate).sort((a, b) => gateOrder(a) - gateOrder(b) || a.sequence - b.sequence);
+  const gateTasks = x.tasks.filter(inGate);
+  const selectedRaw = filter ? (x.milestones.find((m) => m.name === filter) ?? null) : null;
+  // A milestone filter from another gate doesn't apply here.
+  const selected = selectedRaw && viewMilestones.some((m) => m.name === selectedRaw.name) ? selectedRaw : null;
+  const scopedToOffering = typeof scope === "string";
+  const canAddMilestone = canEdit;
+  /** New custom milestones join the gate on screen (or the gate being worked on, in All view). */
+  const milestoneGate = hasGates ? (currentGate?.name ?? defaultGate(x.gates) ?? undefined) : undefined;
+  const canReuse = canEdit && scopedToOffering && offerings.length >= 2;
   const me = currentUser
     ? x.assignable.find(
         (m) =>
@@ -208,8 +338,11 @@ function ExecutionBody() {
       : assignee === "__none"
         ? !t.assigned_to
         : t.assigned_to === (assignee === "__me" ? me?.student : assignee);
-  const shownTasks = x.tasks.filter(
-    (t) => (!selected || t.milestone === selected.name) && assigneeOf(t),
+  const shownTasks = gateTasks.filter(
+    (t) =>
+      (!selected || t.milestone === selected.name) &&
+      assigneeOf(t) &&
+      (!lever || t.business_lever === lever),
   );
   const taskCounts = x.tasks.reduce<Record<string, number>>(
     (acc, t) =>
@@ -283,8 +416,17 @@ function ExecutionBody() {
       await x.updateMilestone(form.milestone, v);
       showToast("Milestone updated", "success");
     } else {
-      await x.createMilestone(v.title, v.target_date, v.linked_bmc_blocks);
-      showToast("Milestone added", "success");
+      await x.createMilestone(
+        v.title,
+        v.target_date,
+        v.linked_bmc_blocks,
+        milestoneGate,
+      );
+      const g = milestoneGate ? gateById.get(milestoneGate) : undefined;
+      showToast(
+        g ? `Milestone added to ${g.gate_code}` : "Milestone added",
+        "success",
+      );
     }
     setForm(null);
   };
@@ -309,11 +451,15 @@ function ExecutionBody() {
     try {
       const res = await x.applyTemplate();
       showToast(
-        `6-lever roadmap ready: ${res.total_milestones} milestones, ${res.total_tasks} tasks`,
+        res.total_gates
+          ? `Blueprint ready${offering ? ` for ${offering.offering_name}` : ""}: ${res.total_gates} gates, ${res.total_milestones} milestones, ${res.total_tasks} tasks`
+          : `Roadmap ready: ${res.total_milestones} milestones, ${res.total_tasks} tasks`,
         "success",
       );
       setPickerOpen(false);
       setFilter(null);
+      setGateSel(null);
+      onRoadmapChanged();
       // Stage → Execution.
       void syncVenture(venture.id);
     } catch (e) {
@@ -359,6 +505,28 @@ function ExecutionBody() {
       )}
     </VLButton>
   );
+
+  const reviewGate = async (g: BusinessGate, mode: "Mentor" | "Self", note?: string) => {
+    try {
+      const res = await x.submitGate(g, mode, note);
+      if (mode === "Self") {
+        const next = res.unlocked_next_gate ? gateById.get(res.unlocked_next_gate) : undefined;
+        showToast(`${g.gate_code} approved${next ? ` — ${next.gate_code} unlocked` : ""} ✓`, "success");
+        if (next) setGateSel(next.name);
+      } else {
+        showToast(`${g.gate_code} sent to your mentor for review`, "success");
+      }
+    } catch (e) {
+      showToast(errMsg(e), "error");
+      throw e;
+    }
+  };
+
+  const confirmReuse = async (m: VentureMilestone, from: { name: string; offering_name: string | null }, note: string) => {
+    await x.markAlreadyDone(m, from.name, note);
+    showToast(`“${m.milestone_code ?? m.title}” marked done — reused from ${from.offering_name ?? "another offering"}`, "success");
+    setReusing(null);
+  };
 
   const confirmDelete = async () => {
     if (!deleting) return;
@@ -429,13 +597,15 @@ function ExecutionBody() {
                     : "Generate Roadmap"}
                 </VLButton>
               )}
-              <VLButton
-                variant="outline"
-                className="rounded-xl"
-                onClick={() => openForm()}
-              >
-                <Plus className="h-4 w-4" aria-hidden /> Custom Milestone
-              </VLButton>
+              {canAddMilestone && (
+                <VLButton
+                  variant="outline"
+                  className="rounded-xl"
+                  onClick={() => openForm()}
+                >
+                  <Plus className="h-4 w-4" aria-hidden /> Custom Milestone
+                </VLButton>
+              )}
               {hasRoadmap && (
                 <VLButton
                   className="col-span-2 rounded-xl bg-gradient-to-r from-[#0f0fbd] to-[#4f46e5] shadow-md shadow-[#0f0fbd]/20 hover:opacity-95"
@@ -530,65 +700,138 @@ function ExecutionBody() {
             </span>
             <div className="min-w-0">
               <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-[#0f0fbd]">
-                Start Your Execution Roadmap
+                {offering
+                  ? `Start execution for ${offering.offering_name}`
+                  : "Start Your Execution Roadmap"}
               </p>
               <h2
                 id="vl-onboard"
                 className="mt-0.5 text-lg font-extrabold tracking-tight text-slate-900 sm:text-xl"
               >
-                Launch Your 6-Lever Execution Roadmap
+                Launch 24-Week Execution Blueprint (G1–G8 + Final Review)
               </h2>
               <p className="mt-1 max-w-2xl text-sm text-slate-600">
-                Initialize your venture’s execution across the 6 core business
-                levers, automatically linked to your Business Model Canvas.
+                9 Business Gates, 28 Canvas Milestones linked to your Business
+                Model Canvas, and guided tasks across the 6 business levers.
+                Finish a gate’s work, then submit it for review to unlock the
+                next one.
               </p>
             </div>
           </div>
-          <div className="relative mt-5">{leverChips}</div>
+          <ol
+            aria-label="Business gates"
+            className="relative mt-5 flex flex-wrap gap-1.5"
+          >
+            {["G1", "G2", "G3", "G4", "G5", "G6", "G7", "G8", "FR"].map(
+              (code, i) => (
+                <li
+                  key={code}
+                  className={cn(
+                    "inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-extrabold ring-1 ring-inset",
+                    i === 0
+                      ? "bg-[#0f0fbd] text-white ring-[#0f0fbd]"
+                      : "bg-white text-slate-600 ring-slate-200",
+                  )}
+                >
+                  <ShieldCheck className="h-3 w-3" aria-hidden /> {code}
+                </li>
+              ),
+            )}
+          </ol>
+          <div className="relative mt-3">{leverChips}</div>
           <p className="relative mt-4 inline-flex items-start gap-1.5 text-xs font-medium text-slate-500">
             <Link2 className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
             Each lever moves the canvas blocks it’s linked to. Starter tasks
             depend on each other across levers.
           </p>
           <div className="relative mt-5 flex flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-between">
-            <VLButton
-              variant="ghost"
-              size="sm"
-              className="rounded-xl"
-              onClick={() => openForm()}
-              disabled={applyBusy}
-            >
-              <Plus className="h-4 w-4" aria-hidden /> Start from scratch
-              instead
-            </VLButton>
+            {canAddMilestone ? (
+              <VLButton
+                variant="ghost"
+                size="sm"
+                className="rounded-xl"
+                onClick={() => openForm()}
+                disabled={applyBusy}
+              >
+                <Plus className="h-4 w-4" aria-hidden /> Start from scratch
+                instead
+              </VLButton>
+            ) : (
+              <span />
+            )}
             {startButton}
           </div>
         </section>
       ) : (
         /* State B: roadmap */
         <>
+          {hasGates && (
+            <section aria-labelledby="vl-gates" className="space-y-3">
+              <div className="flex items-end justify-between gap-2">
+                <h2
+                  id="vl-gates"
+                  className="text-lg font-extrabold tracking-tight text-slate-900"
+                >
+                  Business Gates
+                </h2>
+                <span className="hidden text-xs font-semibold text-slate-500 sm:inline">
+                  Approve a gate to unlock the next
+                </span>
+              </div>
+              <GateStepper
+                gates={x.gates}
+                selected={activeGate}
+                onSelect={(g) => {
+                  setGateSel(g);
+                  setFilter(null);
+                }}
+                onLocked={() =>
+                  showToast(
+                    "Complete and approve the previous Business Gate to unlock this gate",
+                    "info",
+                  )
+                }
+              />
+              {currentGate && (
+                <GatePanel
+                  key={currentGate.name}
+                  gate={currentGate}
+                  readOnly={!canEdit}
+                  onEvidence={setEvidence}
+                  onReview={(mode, note) => reviewGate(currentGate, mode, note)}
+                />
+              )}
+            </section>
+          )}
+
           <section aria-labelledby="vl-roadmap" className="space-y-3">
             <div className="flex items-end justify-between gap-2">
               <h2
                 id="vl-roadmap"
                 className="text-lg font-extrabold tracking-tight text-slate-900"
               >
-                Roadmap
+                {hasGates
+                  ? currentGate
+                    ? `${currentGate.gate_code} Canvas Milestones`
+                    : "Canvas Milestones"
+                  : "Roadmap"}
               </h2>
               <span className="text-xs font-semibold text-slate-500">
                 Tap a milestone to filter its tasks
               </span>
             </div>
             <MilestoneStrip
-              milestones={x.milestones}
+              milestones={viewMilestones}
               taskCounts={taskCounts}
               doneCounts={doneCounts}
-              totalTasks={x.tasks.length}
-              selected={filter}
+              totalTasks={gateTasks.length}
+              selected={selected?.name ?? null}
               onSelect={setFilter}
               onStatus={(m, s) => void setStatus(m, s)}
               onEdit={(m) => openForm(m)}
               onDelete={setDeleting}
+              onReuse={canReuse ? setReusing : undefined}
+              gateCodes={activeGate === "all" ? gateCodes : undefined}
               readOnly={!canEdit}
             />
           </section>
@@ -610,13 +853,14 @@ function ExecutionBody() {
                     aria-label={`Clear filter: ${selected.title}`}
                   >
                     <span className="max-w-[220px] truncate">
-                      M{selected.sequence} · {selected.title}
+                      {milestoneLabel(selected)}
                     </span>
                     <X className="h-3.5 w-3.5" aria-hidden />
                   </button>
                 ) : (
                   <span className="text-xs font-semibold text-slate-500">
-                    All milestones · {x.tasks.length} tasks
+                    {currentGate ? currentGate.gate_code : "All milestones"} ·{" "}
+                    {gateTasks.length} tasks
                   </span>
                 )}
                 <div className="w-44" data-assignee-filter>
@@ -667,10 +911,17 @@ function ExecutionBody() {
                 </div>
               </div>
             </div>
+            {(hasGates || x.tasks.some((t) => t.business_lever)) && (
+              <LeverStrip
+                tasks={gateTasks}
+                selected={lever}
+                onSelect={setLever}
+              />
+            )}
             {view === "gantt" ? (
               <TaskGanttChart
                 tasks={shownTasks}
-                milestones={x.milestones}
+                milestones={viewMilestones}
                 ventureCreatedAt={venture.createdAt}
                 onOpen={(t) => setOpenTask(t.name)}
                 gateOf={x.gateOf}
@@ -678,7 +929,7 @@ function ExecutionBody() {
             ) : (
               <TaskKanbanBoard
                 tasks={shownTasks}
-                milestones={x.milestones}
+                milestones={viewMilestones}
                 filteredBy={selected}
                 view={view}
                 onOpen={(t) => setOpenTask(t.name)}
@@ -697,9 +948,14 @@ function ExecutionBody() {
         <TaskFormModal
           key={taskForm.key}
           open
-          milestones={x.milestones}
-          defaultMilestone={filter}
+          milestones={viewMilestones.length ? viewMilestones : x.milestones}
+          defaultMilestone={
+            selected?.name ??
+            viewMilestones.find((m) => m.status !== "Completed")?.name ??
+            null
+          }
           defaultStatus={taskForm.status}
+          defaultLever={lever}
           assignable={x.assignable}
           allTasks={x.tasks}
           onClose={() => setTaskForm(null)}
@@ -718,6 +974,7 @@ function ExecutionBody() {
           allTasks={x.tasks}
           milestones={x.milestones}
           gate={x.gateOf(detailTask)}
+          gateCode={detailTask.gate ? gateCodes[detailTask.gate] : undefined}
           onOpenTask={(name) => setOpenTask(name)}
           actions={{
             onUpdate: (patch) => x.updateTask(detailTask, patch),
@@ -727,7 +984,29 @@ function ExecutionBody() {
               x.updateChecklistItem(detailTask, row, patch),
             onDeleteItem: (row) => x.deleteChecklistItem(detailTask, row),
             onDelete: () => x.deleteTask(detailTask),
+            onSubmitEvidence: canEdit
+              ? (d, input) => x.submitDeliverable(d, input)
+              : undefined,
           }}
+        />
+      )}
+
+      {evidence && canEdit && (
+        <DeliverableModal
+          key={evidence.name}
+          deliverable={evidence}
+          onClose={() => setEvidence(null)}
+          onSubmit={(input) => x.submitDeliverable(evidence, input)}
+        />
+      )}
+
+      {reusing && canReuse && (
+        <ReuseMilestoneModal
+          ventureId={venture.id}
+          milestone={reusing}
+          offerings={offerings}
+          onClose={() => setReusing(null)}
+          onConfirm={(from, note) => confirmReuse(reusing, from, note)}
         />
       )}
 
@@ -749,8 +1028,8 @@ function ExecutionBody() {
         open={pickerOpen && canEdit}
         onOpenChange={(o) => !o && !applyBusy && setPickerOpen(false)}
         size="lg"
-        title="Launch Your 6-Lever Execution Roadmap"
-        description={`Adds the 6 business-lever milestones (linked to your canvas) and their starter tasks to ${venture.name}, next to your own milestones. This can be done once.`}
+        title="Launch 24-Week Execution Blueprint"
+        description={`Adds the 9 Business Gates (G1–G8 + Final Review), their Canvas Milestones and lever-tagged tasks to ${offering?.offering_name ?? venture.name}, next to your own milestones. This can be done once.`}
       >
         <div className="space-y-5">
           {leverChips}

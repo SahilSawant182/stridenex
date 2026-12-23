@@ -2,12 +2,14 @@
 
 import { useRef, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
-import { Check, Eye, Flag, Hourglass, Loader2, Lock, Pencil, Plus, Trash2, X } from "lucide-react";
+import { Check, Eye, Flag, Hourglass, Loader2, Lock, Pencil, Plus, ShieldCheck, Target, Trash2, X } from "lucide-react";
 import {
+  BUSINESS_LEVER_NAMES,
   TASK_PRIORITIES,
   TASK_STATUSES,
   type TaskPatch,
   type DependencyInput,
+  type Deliverable,
   type TaskStatus,
   type VentureMilestone,
   type VentureTask,
@@ -21,6 +23,9 @@ import { errMsg, type TaskGate } from "./useExecution";
 import Prerequisites from "./prerequisites";
 import { RANGE_ERROR, dueInfo, fmtDay, isBadRange } from "./dates";
 import { AssigneeChip, type AssigneeOption } from "./assignee";
+import { LeverTag } from "./levers";
+import { DeliverableList, DeliverableModal, ResourceChips, type EvidenceInput } from "./deliverables";
+import { milestoneLabel } from "./labels";
 
 export interface TaskDetailActions {
   onUpdate: (patch: TaskPatch) => Promise<void>;
@@ -30,6 +35,8 @@ export interface TaskDetailActions {
   onUpdateItem: (row: VentureTaskChecklist, patch: { checklist_item?: string; is_completed?: 0 | 1 }) => Promise<void>;
   onDeleteItem: (row: VentureTaskChecklist) => Promise<void>;
   onDelete: () => Promise<void>;
+  /** Hand in evidence for one of the task's deliverables. */
+  onSubmitEvidence?: (d: Deliverable, input: EvidenceInput) => Promise<unknown>;
 }
 
 const label = "text-[11px] font-bold uppercase tracking-wide text-slate-500";
@@ -183,6 +190,7 @@ export default function TaskDetailModal({
   allTasks = [],
   milestones = [],
   gate,
+  gateCode,
   onOpenTask,
   readOnly = false,
 }: {
@@ -195,6 +203,8 @@ export default function TaskDetailModal({
   milestones?: VentureMilestone[];
   /** Open prerequisites / subtasks standing between this task and Done. */
   gate?: TaskGate;
+  /** Business Gate code (G1…) of a gate-level task, shown in place of a milestone. */
+  gateCode?: string;
   /** Open another task (a prerequisite) in this drawer. */
   onOpenTask?: (name: string) => void;
   /** Who the task can be assigned to (Owner + accepted Editors). */
@@ -211,6 +221,7 @@ export default function TaskDetailModal({
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [depsBusy, setDepsBusy] = useState(false);
+  const [evidenceFor, setEvidenceFor] = useState<Deliverable | null>(null);
   const titleRef = useRef<HTMLTextAreaElement>(null);
 
   const done = task.checklist.filter((c) => c.is_completed).length;
@@ -324,6 +335,7 @@ export default function TaskDetailModal({
           <div className="flex items-center gap-2 border-b border-slate-100 px-4 py-3 sm:px-6">
             <span className={cn("h-2.5 w-2.5 rounded-full", STATUS_TONE[task.status].dot)} aria-hidden />
             <span className="text-xs font-bold text-slate-600">{task.status}</span>
+            {task.activity_code && <span data-activity-code className="rounded-md bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] font-bold text-slate-600">{task.activity_code}</span>}
             {task.is_custom ? (
               <span className="rounded-full bg-orange-50 px-2 py-0.5 text-[10px] font-bold text-orange-700 ring-1 ring-inset ring-orange-200">Custom</span>
             ) : (
@@ -367,10 +379,23 @@ export default function TaskDetailModal({
                   !readOnly && "hover:border-slate-200 focus:border-[#0f0fbd] focus:ring-4 focus:ring-[#0f0fbd]/10",
                 )}
               />
-              {milestone && (
+              {milestone ? (
                 <p className="mt-1 inline-flex items-center gap-1.5 text-xs font-semibold text-slate-500">
-                  <Flag className="h-3.5 w-3.5" aria-hidden /> M{milestone.sequence} · {milestone.title}
+                  <Flag className="h-3.5 w-3.5" aria-hidden /> {milestoneLabel(milestone)}
                 </p>
+              ) : task.task_scope === "Gate" ? (
+                <p className="mt-1 inline-flex items-center gap-1.5 text-xs font-semibold text-slate-500">
+                  <ShieldCheck className="h-3.5 w-3.5" aria-hidden /> Gate task{gateCode ? ` · ${gateCode}` : ""}
+                </p>
+              ) : null}
+              {task.expected_output && (
+                <div data-expected-output className="mt-3 flex items-start gap-2 rounded-xl bg-indigo-50/60 p-3 ring-1 ring-inset ring-indigo-100">
+                  <Target className="mt-0.5 h-4 w-4 shrink-0 text-[#0f0fbd]" aria-hidden />
+                  <div className="min-w-0">
+                    <p className="text-[11px] font-bold uppercase tracking-wide text-[#0f0fbd]">Expected output</p>
+                    <p className="mt-0.5 break-words text-sm text-slate-700">{task.expected_output}</p>
+                  </div>
+                </div>
               )}
             </div>
 
@@ -455,7 +480,47 @@ export default function TaskDetailModal({
                   ))}
                 </div>
               </fieldset>
+              <div className="sm:col-span-2">
+                <label htmlFor={readOnly ? undefined : "vl-td-lever"} className={label}>
+                  Business lever
+                </label>
+                {readOnly ? (
+                  <p className="mt-1.5 flex min-h-11 items-center text-sm text-slate-700">
+                    {task.business_lever ? <LeverTag lever={task.business_lever} className="text-xs" /> : <span className="text-slate-400">—</span>}
+                  </p>
+                ) : (
+                  <select id="vl-td-lever" value={task.business_lever ?? ""} onChange={(e) => void update({ business_lever: e.target.value || null }, "business lever")} className={cn(inputClass, "mt-1.5")}>
+                    <option value="">No lever</option>
+                    {BUSINESS_LEVER_NAMES.map((l) => (
+                      <option key={l}>{l}</option>
+                    ))}
+                    {task.business_lever && !(BUSINESS_LEVER_NAMES as readonly string[]).includes(task.business_lever) && <option>{task.business_lever}</option>}
+                  </select>
+                )}
+              </div>
             </div>
+
+            {/* Deliverables */}
+            {task.deliverables && task.deliverables.length > 0 && (
+              <section aria-labelledby="vl-td-deliv" data-task-deliverables>
+                <h3 id="vl-td-deliv" className={label}>
+                  Deliverables
+                </h3>
+                <div className="mt-2">
+                  <DeliverableList deliverables={task.deliverables} readOnly={readOnly || !actions.onSubmitEvidence} onSubmit={setEvidenceFor} compact />
+                </div>
+              </section>
+            )}
+
+            {/* Recommended learning */}
+            {task.recommended_resources && task.recommended_resources.length > 0 && (
+              <section aria-labelledby="vl-td-learn">
+                <h3 id="vl-td-learn" className={label}>
+                  Recommended learning
+                </h3>
+                <ResourceChips resources={task.recommended_resources} className="mt-2" />
+              </section>
+            )}
 
             {/* Prerequisites */}
             <Prerequisites
@@ -554,6 +619,10 @@ export default function TaskDetailModal({
           </div>
         </Dialog.Content>
       </Dialog.Portal>
+
+      {evidenceFor && actions.onSubmitEvidence && (
+        <DeliverableModal key={evidenceFor.name} deliverable={evidenceFor} onClose={() => setEvidenceFor(null)} onSubmit={(input) => actions.onSubmitEvidence!(evidenceFor, input)} />
+      )}
 
       <Modal
         open={confirmDelete}
