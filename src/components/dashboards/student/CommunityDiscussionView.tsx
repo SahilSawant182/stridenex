@@ -3,6 +3,7 @@ import { ArrowLeft, MessageSquare, Plus, Folder, Hash, Search, FileText, Send, U
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/context/ToastContext";
 import DashboardDynamicModal from "@/components/dashboards/shared/DashboardDynamicModal";
+import { parseBackendError } from "@/utils/error.utils";
 import { createCategory, getPosts, createPost, getPostDetail, postComment, leaveCommunity, apiService, updateCommunityMemberStatus, toggleCommentLike } from "@/services/api.services";
 interface CommunityDiscussionViewProps {
   community: any;
@@ -127,10 +128,21 @@ export default function CommunityDiscussionView({ community, onBack, onRefresh }
   const { showToast } = useToast();
 
   const handleCreateCategory = async (formData: Record<string, any>) => {
+    const targetName = String(formData.category_name || "").trim();
+    if (!targetName) return;
+
+    const alreadyInCommunity = (community?.categories || []).some(
+      (c: any) => String(c.category_name || c.name || "").trim().toLowerCase() === targetName.toLowerCase()
+    );
+    if (alreadyInCommunity) {
+      showToast("This category is already present in your community.", "info");
+      return;
+    }
+
     try {
       setIsSubmittingCategory(true);
       const response = await createCategory({
-        category_name: formData.category_name,
+        category_name: targetName,
         description: formData.description,
         parent_category: community.id || community.name,
       });
@@ -148,10 +160,7 @@ export default function CommunityDiscussionView({ community, onBack, onRefresh }
         window.location.reload();
       }
     } catch (error: any) {
-      const errMsg = error?.response?.data?.message?.message || error?.response?.data?.message || error.message || "Failed to create category";
-      const finalMsg = typeof errMsg === 'string' ? errMsg : "Failed to create category";
-      showToast(finalMsg, "error");
-      alert(finalMsg);
+      showToast(parseBackendError(error, "Failed to create category"), "error");
     } finally {
       setIsSubmittingCategory(false);
     }
@@ -256,8 +265,7 @@ export default function CommunityDiscussionView({ community, onBack, onRefresh }
         setPostDetails(detailResponse.data.data);
       }
     } catch (error: any) {
-      const errMsg = error?.response?.data?.message?.message || error?.response?.data?.message || error.message || "Failed to post comment";
-      showToast(typeof errMsg === 'string' ? errMsg : "Failed to post comment", "error");
+      showToast(parseBackendError(error, "Failed to post comment"), "error");
     } finally {
       setIsSubmittingComment(false);
     }
