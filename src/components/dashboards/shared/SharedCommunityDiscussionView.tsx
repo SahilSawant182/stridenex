@@ -393,7 +393,7 @@ export default function SharedCommunityDiscussionView({ community, onBack, onRef
 
   useEffect(() => {
     if (selectedCategory) {
-      fetchPosts(selectedCategory.category_name || selectedCategory.name);
+      fetchPosts(selectedCategory.name || selectedCategory.category_name);
     }
   }, [selectedCategory]);
 
@@ -411,12 +411,13 @@ export default function SharedCommunityDiscussionView({ community, onBack, onRef
         return;
       }
 
+      const categoryId = selectedCategory.name || selectedCategory.category_name;
       const response = await createPost({
         community: community.id,
         user: studentEmail,
         content: newPostContent,
         post_type: "Text",
-        category: selectedCategory.category_name || selectedCategory.name
+        category: categoryId
       });
       
       if (response?.message?.success === false || response?.success === false) {
@@ -427,7 +428,7 @@ export default function SharedCommunityDiscussionView({ community, onBack, onRef
       showToast(typeof successMsg === 'string' ? successMsg : "Post created successfully!", "success");
       setNewPostContent("");
       // Refresh posts
-      fetchPosts(selectedCategory.category_name || selectedCategory.name);
+      fetchPosts(categoryId);
     } catch (error: any) {
       const errMsg = error?.response?.data?.message?.message || error?.response?.data?.message || error.message || "Failed to create post";
       const finalMsg = typeof errMsg === 'string' ? errMsg : "Failed to create post";

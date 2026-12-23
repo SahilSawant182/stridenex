@@ -6,8 +6,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { LogOut, Building2, User, Mail, Phone, Briefcase, MapPin, Users, Copy, CheckCircle2, TrendingUp, BookOpen, Target, CreditCard, Smartphone } from "lucide-react";
 import Link from "next/link";
 import Image from "next/image";
-import axios from "axios";
-import { BASE_URL } from "@/services/api.services";
+import { apiService, BASE_URL } from "@/services/api.services";
 import Dropdown from "@/components/ui/Dropdown";
 import ReferralSectionField from "@/components/dashboards/widgets/ReferralSectionField";
 import ReferralPerformanceWidget from "@/components/dashboards/widgets/ReferralPerformanceWidget";
@@ -91,11 +90,13 @@ function PartnerPageContent() {
       setLoading(true);
       setError("");
 
-      const res = await axios.get(`${BASE_URL}method/stridenex_app.stridenex_app.doctype.stridenex_partner.stridenex_partner.get_partner`, {
-        params: { email: currentUser }
-      });
+      const resData = await apiService.get(
+        "method/stridenex_app.stridenex_app.doctype.stridenex_partner.stridenex_partner.get_partner",
+        {
+          params: { email: currentUser },
+        }
+      );
 
-      const resData = res.data;
       const partnerObj = resData?.message?.data?.partner || resData?.data?.partner || resData?.partner;
       const userObj = resData?.message?.data?.user || resData?.data?.user || resData?.user;
       const isSuccess = resData?.message?.status === "success" || resData?.status === 200 || resData?.success === true || !!partnerObj;
@@ -110,7 +111,7 @@ function PartnerPageContent() {
       }
     } catch (err: any) {
       console.error("Failed to fetch partner data", err);
-      setError("Failed to load partner details. Please try again.");
+      setError(err?.message || "Failed to load partner details. Please try again.");
     } finally {
       setLoading(false);
     }
@@ -125,6 +126,27 @@ function PartnerPageContent() {
   };
 
   const handleBackToMobile = async () => {
+    const bridge =
+      typeof window !== "undefined"
+        ? (window as unknown as { ReactNativeWebView?: { postMessage?: (msg: string) => void } })
+            .ReactNativeWebView
+        : undefined;
+
+    if (bridge && typeof bridge.postMessage === "function") {
+      try {
+        localStorage.clear();
+        sessionStorage.clear();
+      } catch {}
+      try {
+        bridge.postMessage(
+          JSON.stringify({ type: "BACK_TO_MOBILE_LOGIN", action: "logout" })
+        );
+      } catch (e) {
+        console.error("Failed to post message to mobile", e);
+      }
+      return;
+    }
+
     try {
       await logout("/login");
     } catch (e) {
@@ -134,16 +156,6 @@ function PartnerPageContent() {
       localStorage.clear();
       sessionStorage.clear();
     } catch {}
-
-    try {
-      if (typeof window !== "undefined" && (window as any).ReactNativeWebView) {
-        (window as any).ReactNativeWebView.postMessage(
-          JSON.stringify({ type: "BACK_TO_MOBILE_LOGIN", action: "logout" })
-        );
-      }
-    } catch (e) {
-      console.error("Failed to post message to mobile", e);
-    }
 
     if (typeof window !== "undefined") {
       window.location.href = `${window.location.origin}/login`;
@@ -184,19 +196,41 @@ function PartnerPageContent() {
         state: editData.state
       };
 
-      const res = await axios.put(`${BASE_URL}method/stridenex_app.stridenex_app.doctype.stridenex_partner.stridenex_partner.edit_stridenex_partner`, payload);
+      const resData = await apiService.put(
+        "method/stridenex_app.stridenex_app.doctype.stridenex_partner.stridenex_partner.edit_stridenex_partner",
+        payload
+      );
 
-      if (res.data && (res.data.status === 200 || res.data.data?.success)) {
-        setPartnerData({ ...partnerData, ...editData });
+      const isSuccess = Boolean(
+        resData &&
+          (resData.status === 200 ||
+            resData.status === "success" ||
+            resData.success === true ||
+            resData.data?.success ||
+            resData.message?.status === 200 ||
+            resData.message?.status === "success" ||
+            resData.message?.success === true ||
+            resData.message?.data?.success)
+      );
+
+      if (isSuccess) {
+        setPartnerData({ ...(partnerData || editData), ...editData });
         setIsEditing(false);
         setEditSuccess("Profile updated successfully!");
         setTimeout(() => setEditSuccess(""), 3000);
       } else {
-        setEditError(res.data?.message || "Failed to update profile.");
+        setEditError(
+          (typeof resData?.message === "string" ? resData.message : resData?.message?.message) ||
+            "Failed to update profile."
+        );
       }
     } catch (e: any) {
       console.error("Failed to edit partner data", e);
-      setEditError(e?.response?.data?.message?.message || "Failed to update profile. Please try again.");
+      const serverMsg =
+        e?.response?.data?.message?.message ||
+        (typeof e?.response?.data?.message === "string" ? e.response.data.message : null) ||
+        e?.message;
+      setEditError(serverMsg || "Failed to update profile. Please try again.");
     } finally {
       setEditLoading(false);
     }

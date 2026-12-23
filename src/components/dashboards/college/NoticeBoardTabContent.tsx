@@ -285,6 +285,7 @@ export default function NoticeBoardTabContent() {
 
       const payload = {
         event: formData.event,
+        description: formData.description || "",
         college: collegeId,
         start_date: formData.start_date,
         end_date: formData.end_date,
@@ -317,6 +318,7 @@ export default function NoticeBoardTabContent() {
 
   const eventFields: DynamicField[] = useMemo(() => [
     { name: "event", label: "Event Name", type: "text", required: true, colSpan: 2, placeholder: "e.g., Startup Pitch Battle" },
+    { name: "description", label: "About the Event / Description", type: "textarea", required: false, colSpan: 2, placeholder: "Add detailed event information..." },
     {
       name: "event_type",
       label: "Event Type",
@@ -341,6 +343,7 @@ export default function NoticeBoardTabContent() {
     if (editingEvent) {
       return {
         event: editingEvent.event,
+        description: editingEvent.description || "",
         event_type: editingEvent.event_type,
         participation_scope: editingEvent.participation_scope,
         start_date: editingEvent.start_date,

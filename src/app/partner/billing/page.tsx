@@ -89,6 +89,27 @@ function PartnerBillingPageContent() {
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
 
   const handleBackToMobile = async () => {
+    const bridge =
+      typeof window !== "undefined"
+        ? (window as unknown as { ReactNativeWebView?: { postMessage?: (msg: string) => void } })
+            .ReactNativeWebView
+        : undefined;
+
+    if (bridge && typeof bridge.postMessage === "function") {
+      try {
+        localStorage.clear();
+        sessionStorage.clear();
+      } catch {}
+      try {
+        bridge.postMessage(
+          JSON.stringify({ type: "BACK_TO_MOBILE_LOGIN", action: "logout" })
+        );
+      } catch (e) {
+        console.error("Failed to post message to mobile", e);
+      }
+      return;
+    }
+
     try {
       await logout("/login");
     } catch (e) {
@@ -98,16 +119,6 @@ function PartnerBillingPageContent() {
       localStorage.clear();
       sessionStorage.clear();
     } catch {}
-
-    try {
-      if (typeof window !== "undefined" && (window as any).ReactNativeWebView) {
-        (window as any).ReactNativeWebView.postMessage(
-          JSON.stringify({ type: "BACK_TO_MOBILE_LOGIN", action: "logout" })
-        );
-      }
-    } catch (e) {
-      console.error("Failed to post message to mobile", e);
-    }
 
     if (typeof window !== "undefined") {
       window.location.href = `${window.location.origin}/login`;
@@ -179,13 +190,16 @@ function PartnerBillingPageContent() {
             : null) ||
           null;
         setReferralCode(ref);
-      } else if (summaryRes.status === "fulfilled") {
-        setReferralCode(
-          summaryRes.value.referal_code || summaryRes.value.referral_code || null
-        );
+      } else {
+        errors.push(profileRes.reason?.message || "Failed to load partner profile");
+        if (summaryRes.status === "fulfilled") {
+          setReferralCode(
+            summaryRes.value.referal_code || summaryRes.value.referral_code || null
+          );
+        }
       }
 
-      if (errors.length === 4) {
+      if (errors.length >= 4) {
         setError(errors[0] || "Unable to load partner billing data. Please try again.");
       }
     } catch (err: unknown) {
