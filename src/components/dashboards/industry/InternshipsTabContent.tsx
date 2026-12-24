@@ -19,9 +19,20 @@ import {
   Award,
   CircleDot,
   Pen,
-  Trash2
+  Trash2,
+  Trophy
 } from "lucide-react";
-import { getInternshipList, createInternship, updateInternship, deleteInternship, getMasterData, createSkill, getDepartmentsByCourse } from "@/services/industry.services";
+import {
+  getInternshipList,
+  getApplicationsCount,
+  getApplicationStatusCount,
+  createInternship,
+  updateInternship,
+  deleteInternship,
+  getMasterData,
+  createSkill,
+  getDepartmentsByCourse
+} from "@/services/industry.services";
 import { useIndustry } from "@/context/IndustryContext";
 import DashboardDynamicModal, { DynamicField } from "@/components/dashboards/shared/DashboardDynamicModal";
 import { Pagination } from "@/components/ui/Pagination";
@@ -49,6 +60,12 @@ export default function InternshipsTabContent() {
   const searchParams = useSearchParams();
 
   const [internships, setInternships] = useState<any[]>([]);
+  const [internshipStats, setInternshipStats] = useState({
+    active: 0,
+    applications: 0,
+    openings: 0,
+    closingSoon: 0,
+  });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -177,11 +194,15 @@ export default function InternshipsTabContent() {
     try {
       setLoading(true);
       setError(null);
-      const response = await getInternshipList(industry, currentPage, PAGE_SIZE);
+      const [response, countRes, statusCountRes] = await Promise.all([
+        getInternshipList(industry, currentPage, PAGE_SIZE),
+        getApplicationsCount({ opportunity_type: "Internship", industry }).catch(() => null),
+        getApplicationStatusCount(industry).catch(() => null),
+      ]);
 
       const dataObj = response?.data || response?.message?.data || response?.message || {};
       
-      let internshipList = [];
+      let internshipList: any[] = [];
       let serverPaged = false;
       let totalPages = 1;
       let totalCount = 0;
@@ -194,7 +215,7 @@ export default function InternshipsTabContent() {
         setPagination(dataObj.pagination);
       } else {
         // Fallback to array check
-        let rawData = [];
+        let rawData: any[] = [];
         if (Array.isArray(dataObj)) {
           rawData = dataObj;
         } else if (Array.isArray(dataObj?.internships)) {
@@ -220,6 +241,64 @@ export default function InternshipsTabContent() {
 
       setInternships(internshipList);
       setIsServerPaged(serverPaged);
+
+      let statsList = internshipList;
+      if (serverPaged && totalCount > internshipList.length) {
+        try {
+          const allRes = await getInternshipList(industry, 1, Math.max(totalCount, 100));
+          const allObj = allRes?.data || allRes?.message?.data || allRes?.message || {};
+          if (Array.isArray(allObj?.internships)) {
+            statsList = allObj.internships;
+          } else if (Array.isArray(allObj)) {
+            statsList = allObj;
+          }
+        } catch (_) {}
+      }
+
+      const sumCountObj = (res: any) => {
+        if (!res) return 0;
+        const cData = res?.data?.data || res?.message?.data || res?.data || res?.message || res;
+        if (cData && typeof cData === "object" && !Array.isArray(cData)) {
+          return Object.values(cData).reduce((acc: number, val: any) => {
+            const num = Number(val);
+            return acc + (!isNaN(num) ? num : 0);
+          }, 0);
+        }
+        return 0;
+      };
+
+      const totalApplications =
+        sumCountObj(countRes) ||
+        sumCountObj(statusCountRes) ||
+        statsList.reduce((acc: number, curr: any) => acc + (Number(curr.total_applications) || 0), 0);
+
+      const parseLocalDate = (val?: string): Date | null => {
+        if (!val || typeof val !== "string") return null;
+        const match = val.trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
+        if (match) {
+          return new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+        }
+        const parsed = new Date(val);
+        if (isNaN(parsed.getTime())) return null;
+        return new Date(parsed.getFullYear(), parsed.getMonth(), parsed.getDate());
+      };
+
+      const now = new Date();
+      const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+      const sevenDaysEnd = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 7, 23, 59, 59, 999);
+
+      const closingSoon = statsList.filter((i: any) => {
+        if (i.status !== "Active") return false;
+        const deadlineDate = parseLocalDate(i.application_deadline);
+        return deadlineDate !== null && deadlineDate >= todayStart && deadlineDate <= sevenDaysEnd;
+      }).length;
+
+      setInternshipStats({
+        active: statsList.filter((i: any) => i.status === "Active").length,
+        applications: totalApplications,
+        openings: statsList.reduce((acc: number, curr: any) => acc + (Number(curr.openings) || 0), 0),
+        closingSoon,
+      });
     } catch (err: any) {
       console.error("Error fetching internships:", err);
       const isNotFound = err?.status === 404 || err?.message?.includes("not found");
@@ -249,8 +328,9 @@ export default function InternshipsTabContent() {
     setModalLoading(true);
     setModalError(null);
     try {
+      const { skills: _staleSkills, ...cleanFormData } = formData;
       const payload = {
-        ...formData,
+        ...cleanFormData,
         industry: companyName,
         internship_name: formData.title,
         title: formData.title,
@@ -344,14 +424,18 @@ export default function InternshipsTabContent() {
 
   const modalInitialValues = useMemo(() => {
     if (editingInternship) {
+      const rawSkills =
+        Array.isArray(editingInternship.required_skills) && editingInternship.required_skills.length > 0
+          ? editingInternship.required_skills
+          : Array.isArray(editingInternship.skills)
+            ? editingInternship.skills
+            : [];
       return {
         ...editingInternship,
         industry: companyName || editingInternship.industry,
-        required_skills: Array.isArray(editingInternship.skills)
-          ? editingInternship.skills.map((s: any) => s.skill || s.skills)
-          : Array.isArray(editingInternship.required_skills)
-            ? editingInternship.required_skills.map((s: any) => s.skill || s.skills)
-            : [],
+        required_skills: rawSkills
+          .map((s: any) => (typeof s === "string" ? s : s?.skill || s?.skills || ""))
+          .filter(Boolean),
         course: Array.isArray(editingInternship.course)
           ? editingInternship.course.map((c: any) => c.course || c)
           : [],
@@ -405,6 +489,30 @@ export default function InternshipsTabContent() {
       </div>
 
       {/* Error Display */}
+
+      {/* KPI Stats Grid aligned with Mobile */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        {[
+          { label: "ACTIVE ROLES", value: internshipStats.active.toString(), icon: Briefcase, border: "border-t-teal-500", iconBg: "bg-teal-50" },
+          { label: "APPLICATIONS", value: internshipStats.applications.toString(), icon: Users, border: "border-t-slate-400", iconBg: "bg-slate-100" },
+          { label: "OPENINGS", value: internshipStats.openings.toString(), icon: Trophy, border: "border-t-emerald-500", iconBg: "bg-emerald-50" },
+          { label: "CLOSING SOON", value: internshipStats.closingSoon.toString(), icon: Clock, border: "border-t-amber-500", iconBg: "bg-amber-50" },
+        ].map((stat, idx) => (
+          <motion.div
+            key={idx}
+            variants={item}
+            className={`bg-white rounded-xl border border-slate-200 ${stat.border} border-t-2 p-5 shadow-sm flex items-start justify-between group`}
+          >
+            <div className="space-y-2">
+              <p className="text-[10px] text-slate-400 font-bold uppercase tracking-widest">{stat.label}</p>
+              <p className="text-2xl font-bold text-slate-800">{stat.value}</p>
+            </div>
+            <div className={`p-3 ${stat.iconBg} rounded-xl group-hover:bg-white transition-colors border border-transparent group-hover:border-slate-100`}>
+              <stat.icon className="w-5 h-5 text-slate-500" />
+            </div>
+          </motion.div>
+        ))}
+      </div>
 
       <motion.div variants={item} className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
         <div className="overflow-x-auto overflow-y-auto max-h-[480px] hide-scrollbar">

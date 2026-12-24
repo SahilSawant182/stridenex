@@ -33,7 +33,8 @@ function ProfileDetailsPopover({ role, currentUser, fullName, config, onClose }:
           setData(res?.data || res?.message?.data || res?.message);
         } else if (role === 'industry') {
           const res = await getIndustryByEmail(currentUser);
-          setData(res?.data || res?.message?.data || res?.message);
+          const raw = res?.data || res?.message?.data || res?.message;
+          setData(Array.isArray(raw) ? raw[0] : raw);
         } else if (role === 'mentor') {
           const res = await getMentorByEmail(currentUser);
           setData(res?.data || res?.message?.data || res?.message);
@@ -62,9 +63,11 @@ function ProfileDetailsPopover({ role, currentUser, fullName, config, onClose }:
   }, [role, currentUser]);
 
   const getAddress = (d: any) => {
-    if (d.location && d.location.address_line_1) {
-      const { address_line_1, address_line_2, pincode } = d.location;
-      return [address_line_1, address_line_2, pincode].filter(Boolean).join(", ");
+    const line1 = d.location?.address_line_1 || d.address_line_1;
+    const line2 = d.location?.address_line_2 || d.address_line_2;
+    const pin = d.location?.pincode || d.pincode;
+    if (line1) {
+      return [line1, line2, pin].filter(Boolean).join(", ");
     }
     const parts = [];
     if (d.city) parts.push(d.city);
@@ -173,7 +176,9 @@ function ProfileDetailsPopover({ role, currentUser, fullName, config, onClose }:
           <div className="border-t border-slate-100 pt-3">
             <div>
               <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-1">Company Size</p>
-              <p className="text-sm font-bold text-slate-700">{data.employee_head_count || "Not set"} Employees</p>
+              <p className="text-sm font-bold text-slate-700">
+                {data.employee_head_count ? `${data.employee_head_count} Employees` : "Not set"}
+              </p>
             </div>
           </div>
 
@@ -546,7 +551,7 @@ export default function Navbar({ role }: NavbarProps) {
       </div>
 
       <div className="flex items-center gap-3">
-        <NotificationDropdown ownerEmail={currentUser || ''} />
+        <NotificationDropdown />
 
         <div className="relative" ref={menuRef}>
           <button

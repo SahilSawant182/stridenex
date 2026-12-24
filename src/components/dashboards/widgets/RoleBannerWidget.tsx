@@ -28,7 +28,8 @@ import {
   Linkedin,
   User,
   CreditCard,
-  Eye
+  Eye,
+  X
 } from "lucide-react";
 import { useEffect, useState, useMemo } from "react";
 import { getStudentByEmail, updateStudent, mapYearToWord, getDashboardStats } from "@/services/student.services";
@@ -46,6 +47,7 @@ import { buildProfileImageUrl, uploadFileApi, BASE_DOMAIN } from "@/services/api
 import { createPortal } from "react-dom";
 import ReferralPerformanceWidget from "@/components/dashboards/widgets/ReferralPerformanceWidget";
 import ReferralSectionField from "@/components/dashboards/widgets/ReferralSectionField";
+import StudentProfileForm from "@/components/dashboards/student/StudentProfileForm";
 
 const ReferralCodeDisplay = ({ referal_code, showToast }: { referal_code: string, showToast: any }) => {
   const [copied, setCopied] = useState(false);
@@ -782,6 +784,7 @@ export default function RoleBannerWidget({ role, customData, onlyModal = false }
       { name: "company_website", label: "Website", type: "url", icon: Globe, required: true, colSpan: 2 },
       { name: "employee_head_count", label: "Employee Count", type: "number", icon: Users, required: true },
       { name: "cin", label: "CIN", type: "text", icon: Mail, required: true },
+      { name: "gst_number", label: "GST Number", type: "text", icon: Shield, required: false },
       { name: "about", label: "About Company", type: "textarea", icon: FileText, required: true, colSpan: 2 },
       {
         name: "specializations",
@@ -850,11 +853,41 @@ export default function RoleBannerWidget({ role, customData, onlyModal = false }
     setModalLoading(true);
     try {
       if (role === "industry") {
+        const raw = customData?.rawIndustryData || {};
+        const sectorVal = formData.industry_sector || "";
+        const isKeepingOtherSector =
+          !raw.industry_sector &&
+          !!raw.other_industry_sector &&
+          sectorVal === raw.other_industry_sector;
+        const btVal = formData.business_type || "";
+        const isKeepingOtherBt =
+          !raw.business_type &&
+          !!raw.other_business_type &&
+          btVal === raw.other_business_type;
+
+        const syncedLocation = {
+          ...(formData.location || {}),
+          address_line_1: formData.address_line_1 ?? formData.location?.address_line_1 ?? "",
+          address_line_2: formData.address_line_2 ?? formData.location?.address_line_2 ?? "",
+          pincode: formData.pincode ?? formData.location?.pincode ?? "",
+          map_link: formData.map_link ?? formData.location?.map_link ?? "",
+          latitude: formData.latitude !== "" && formData.latitude !== undefined ? formData.latitude : (formData.location?.latitude ?? null),
+          longitude: formData.longitude !== "" && formData.longitude !== undefined ? formData.longitude : (formData.location?.longitude ?? null),
+        };
+
         // Transform the payload to match the requested nested structure
         const transformedPayload = {
           ...formData,
+          industry_sector: isKeepingOtherSector ? "" : sectorVal,
+          other_industry_sector: isKeepingOtherSector
+            ? (formData.other_industry_sector || sectorVal)
+            : (formData.other_industry_sector || ""),
+          business_type: isKeepingOtherBt ? "" : btVal,
+          other_business_type: isKeepingOtherBt
+            ? (formData.other_business_type || btVal)
+            : (formData.other_business_type || ""),
           specializations: (formData.specializations || []).map((s: string) => ({ specialization: s })),
-          location: formData.location,
+          location: syncedLocation,
           operating_hours: (formData.operating_hours || []).map(({ name, ...rest }: any) => rest)
         };
 
@@ -971,9 +1004,18 @@ export default function RoleBannerWidget({ role, customData, onlyModal = false }
 
     if (role === "industry") {
       const raw = customData?.rawIndustryData || {};
+      const loc = raw.location || {};
       return {
         ...raw,
+        industry_sector: raw.industry_sector || raw.other_industry_sector || "",
+        business_type: raw.business_type || raw.other_business_type || "",
         specializations: (raw.specializations || []).map((s: any) => s.specialization || s),
+        address_line_1: raw.address_line_1 ?? loc.address_line_1 ?? "",
+        address_line_2: raw.address_line_2 ?? loc.address_line_2 ?? "",
+        pincode: raw.pincode ?? loc.pincode ?? "",
+        map_link: raw.map_link ?? loc.map_link ?? "",
+        latitude: raw.latitude ?? loc.latitude ?? "",
+        longitude: raw.longitude ?? loc.longitude ?? "",
         location: raw.location || {
           address_line_1: "",
           address_line_2: "",
@@ -1190,7 +1232,7 @@ export default function RoleBannerWidget({ role, customData, onlyModal = false }
   // Get metrics from customData or use defaults
   const metrics = customData?.metrics || (
     role === "student" && studentData ? [
-      { key: "employability", value: studentData.employability_score !== undefined && studentData.employability_score !== null ? studentData.employability_score : 73, label: "Employability", icon: TrendingUp },
+      { key: "employability", value: studentData.employability_score !== undefined && studentData.employability_score !== null ? studentData.employability_score : 0, label: "Employability", icon: TrendingUp },
       { key: "cgpa", value: studentData.cgpa || 0, label: "Current CGPA", icon: Award },
       { key: "semester", value: studentData.semester || "N/A", label: "Semester", icon: Calendar }
     ] : role === "mentor" && (mentorData || mentorStats) ? [
@@ -1277,9 +1319,41 @@ export default function RoleBannerWidget({ role, customData, onlyModal = false }
     );
   }
 
+  const renderStudentProfileModal = () => {
+    if (role !== "student" || !isModalOpen || typeof document === "undefined") return null;
+    return createPortal(
+      <div
+        className="fixed inset-0 z-[999] flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm"
+        onClick={handleCloseUpdateProfileModal}
+      >
+        <div
+          className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-3xl max-h-[90vh] overflow-y-auto relative"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <button
+            type="button"
+            onClick={handleCloseUpdateProfileModal}
+            aria-label="Close Edit Profile"
+            className="absolute top-4 right-4 z-10 p-2 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-600 transition-colors"
+          >
+            <X className="w-4 h-4" />
+          </button>
+          <StudentProfileForm
+            onSuccess={() => {
+              fetchStudentData();
+              setIsModalOpen(false);
+            }}
+          />
+        </div>
+      </div>,
+      document.body
+    );
+  };
+
   if (onlyModal) {
     return (
       <>
+        {renderStudentProfileModal()}
         {(role === "industry" || role === "college" || role === "mentor") && (
           <DashboardDynamicModal
             isOpen={isModalOpen}
@@ -1535,6 +1609,7 @@ export default function RoleBannerWidget({ role, customData, onlyModal = false }
           }}
         />
       )}
+      {renderStudentProfileModal()}
       {renderCompletenessPopup()}
     </motion.div>
   );

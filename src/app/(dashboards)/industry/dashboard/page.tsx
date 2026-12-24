@@ -21,10 +21,16 @@ import { BaseCard } from "@/components/dashboards/shared/BaseCard";
 import { CardHeader } from "@/components/dashboards/shared/CardHeader";
 import { useIndustry } from "@/context/IndustryContext";
 import { useAuth } from "@/context/AuthContext";
-import { getApplicationStatusCount } from "@/services/industry.services";
+import {
+  getApplications,
+  getApplicationsCount,
+  getApplicationStatusCount,
+  getFindTalentList,
+} from "@/services/industry.services";
 import { useRouter } from "next/navigation";
 import LmsUpgradeModal from "@/components/modals/LmsUpgradeModal";
 import { checkLmsAccess } from "@/utils/lmsAccess";
+import IndustryGuidelineTour from "@/components/dashboards/industry/IndustryGuidelineTour";
 
 const container: Variants = {
   hidden: { opacity: 0 },
@@ -96,8 +102,37 @@ export default function IndustryOverviewPage() {
   const [pipelineStages, setPipelineStages] = useState(initialPipelineStages);
   const [loadingPipeline, setLoadingPipeline] = useState(false);
 
-  const [appliedCount, setAppliedCount] = useState<number>(0);
+  const [searchableStudentsCount, setSearchableStudentsCount] = useState<number>(0);
+  const [loadingStudents, setLoadingStudents] = useState<boolean>(true);
+  const [applicationsReceivedCount, setApplicationsReceivedCount] = useState<number>(0);
+  const [inPipelineCount, setInPipelineCount] = useState<number>(0);
+  const [offersExtendedCount, setOffersExtendedCount] = useState<number>(0);
   const [showUpgradeModal, setShowUpgradeModal] = useState(false);
+  const [isFirstLoginUser, setIsFirstLoginUser] = useState<boolean>(false);
+
+  useEffect(() => {
+    const emailToCheck = currentUser || (typeof window !== "undefined" ? localStorage.getItem("currentUser") : null);
+    if (!emailToCheck) return;
+
+    const userKey = `has_seen_industry_tour_${emailToCheck}`;
+    const hasSeen = typeof window !== "undefined" && (
+      localStorage.getItem(userKey) === "true" ||
+      sessionStorage.getItem(`completed_industry_tour_${emailToCheck}`) === "true"
+    );
+
+    if (hasSeen) {
+      setIsFirstLoginUser(false);
+      return;
+    }
+
+    const storedFirst = typeof window !== "undefined" && (
+      localStorage.getItem(`is_first_login_${emailToCheck}`) === "true" ||
+      sessionStorage.getItem(`is_first_login_${emailToCheck}`) === "true" ||
+      sessionStorage.getItem("just_signed_up") === "true"
+    );
+
+    setIsFirstLoginUser(!!storedFirst);
+  }, [currentUser]);
 
   const handleLmsStudioClick = async () => {
     try {
@@ -113,48 +148,178 @@ export default function IndustryOverviewPage() {
   };
 
   useEffect(() => {
+    const fetchSearchableStudents = async () => {
+      try {
+        setLoadingStudents(true);
+        const response: any = await getFindTalentList({ page: 1, page_size: 1 });
+        const dataObj =
+          response?.message?.data ||
+          response?.data?.data ||
+          response?.data ||
+          response?.message ||
+          response ||
+          {};
+        const total =
+          dataObj?.pagination?.total_count ??
+          dataObj?.pagination?.total ??
+          response?.data?.pagination?.total_count ??
+          response?.data?.pagination?.total ??
+          response?.message?.pagination?.total_count ??
+          response?.message?.pagination?.total ??
+          response?.pagination?.total_count ??
+          response?.pagination?.total ??
+          0;
+        setSearchableStudentsCount(Number(total) || 0);
+      } catch (err) {
+        console.error("Error fetching searchable students count:", err);
+      } finally {
+        setLoadingStudents(false);
+      }
+    };
+
+    fetchSearchableStudents();
+  }, []);
+
+  useEffect(() => {
     const fetchPipelineCounts = async () => {
-      if (industryData?.company_name) {
-        try {
-          setLoadingPipeline(true);
-          const response = await getApplicationStatusCount(industryData.company_name);
-          const apiData = response?.data || response?.message || {};
+      const companyName = industryData?.company_name || industryData?.name;
+      if (!companyName) return;
 
-          // Update total applied count for the stats card
-          setAppliedCount(Number(apiData["Applied"]) || 0);
+      try {
+        setLoadingPipeline(true);
+        const [
+          jobAppsCountRes,
+          internAppsCountRes,
+          projAppsCountRes,
+          generalAppsCountRes,
+          statusCountRes,
+          appsListRes,
+        ] = await Promise.allSettled([
+          getApplicationsCount({ industry: companyName, opportunity_type: "Job" }),
+          getApplicationsCount({ industry: companyName, opportunity_type: "Internship" }),
+          getApplicationsCount({ industry: companyName, opportunity_type: "Project" }),
+          getApplicationsCount({ industry: companyName } as any),
+          getApplicationStatusCount(companyName),
+          getApplications({ industry: companyName } as any),
+        ]);
 
-          // Calculate max count for relative widths (funnel effect)
-          const counts = Object.values(apiData).map(v => Number(v) || 0);
-          const maxCount = Math.max(...counts, 1); // Avoid division by zero
+        const extractCounts = (settledRes: PromiseSettledResult<any>): Record<string, number> => {
+          if (settledRes.status !== "fulfilled" || !settledRes.value) return {};
+          const val = settledRes.value;
+          const data = val?.data?.data || val?.message?.data || val?.data || val?.message || val;
+          if (data && typeof data === "object" && !Array.isArray(data)) {
+            const res: Record<string, number> = {};
+            for (const [k, v] of Object.entries(data)) {
+              const num = Number(v);
+              if (!isNaN(num)) {
+                res[k] = num;
+              }
+            }
+            return res;
+          }
+          return {};
+        };
 
-          const updatedStages = initialPipelineStages.map(stage => {
-            const count = Number(apiData[stage.apiKey]) || 0;
-            return {
-              ...stage,
-              count,
-              width: `${Math.max((count / maxCount) * 100, 5)}%`
-            };
-          });
+        const jobCounts = extractCounts(jobAppsCountRes);
+        const internCounts = extractCounts(internAppsCountRes);
+        const projCounts = extractCounts(projAppsCountRes);
+        const generalCounts = extractCounts(generalAppsCountRes);
+        const statusCounts = extractCounts(statusCountRes);
 
-          setPipelineStages(updatedStages);
-        } catch (err) {
-          console.error("Error fetching pipeline counts:", err);
-        } finally {
-          setLoadingPipeline(false);
+        let rawAppsList: any[] = [];
+        if (appsListRes.status === "fulfilled" && appsListRes.value) {
+          const val = appsListRes.value;
+          const data = val?.data?.data || val?.message?.data || val?.data || val?.message || val;
+          if (Array.isArray(data)) {
+            rawAppsList = data;
+          } else if (data && typeof data === "object" && Array.isArray(data.data)) {
+            rawAppsList = data.data;
+          }
         }
+
+        const aggregatedStatusMap: Record<string, number> = {};
+        const addCountsToMap = (counts: Record<string, number>) => {
+          for (const [status, count] of Object.entries(counts)) {
+            const normKey = status.trim();
+            aggregatedStatusMap[normKey] = (aggregatedStatusMap[normKey] || 0) + count;
+          }
+        };
+
+        const oppTypeTotal =
+          Object.values(jobCounts).reduce((a, b) => a + b, 0) +
+          Object.values(internCounts).reduce((a, b) => a + b, 0) +
+          Object.values(projCounts).reduce((a, b) => a + b, 0);
+
+        if (oppTypeTotal > 0) {
+          addCountsToMap(jobCounts);
+          addCountsToMap(internCounts);
+          addCountsToMap(projCounts);
+        } else if (Object.keys(generalCounts).length > 0) {
+          addCountsToMap(generalCounts);
+        } else if (Object.keys(statusCounts).length > 0) {
+          addCountsToMap(statusCounts);
+        }
+
+        const aggregatedTotal = Object.values(aggregatedStatusMap).reduce((a, b) => a + b, 0);
+        if (rawAppsList.length > aggregatedTotal) {
+          Object.keys(aggregatedStatusMap).forEach((k) => delete aggregatedStatusMap[k]);
+          for (const app of rawAppsList) {
+            const status = String(app?.status || "Applied").trim();
+            aggregatedStatusMap[status] = (aggregatedStatusMap[status] || 0) + 1;
+          }
+        }
+
+        const getStageCount = (...keys: string[]) => {
+          let sum = 0;
+          const targets = keys.map((k) => k.toLowerCase().trim());
+          for (const [k, v] of Object.entries(aggregatedStatusMap)) {
+            if (targets.includes(k.toLowerCase().trim())) {
+              sum += Number(v) || 0;
+            }
+          }
+          return sum;
+        };
+
+        const totalApplications = Object.values(aggregatedStatusMap).reduce((a, b) => a + (Number(b) || 0), 0);
+        const inPipeline = getStageCount("Shortlisted", "Tech Interview", "Final", "HR");
+        const totalHired = getStageCount("Selected", "Accepted", "Hired");
+
+        setApplicationsReceivedCount(totalApplications);
+        setInPipelineCount(inPipeline);
+        setOffersExtendedCount(totalHired);
+
+        const counts = initialPipelineStages.map((stage) =>
+          stage.apiKey === "Selected"
+            ? getStageCount("Selected", "Accepted", "Hired")
+            : getStageCount(stage.apiKey)
+        );
+        const maxCount = Math.max(...counts, 1);
+
+        const updatedStages = initialPipelineStages.map((stage, idx) => {
+          const count = counts[idx];
+          return {
+            ...stage,
+            count,
+            width: `${Math.max((count / maxCount) * 100, 5)}%`
+          };
+        });
+
+        setPipelineStages(updatedStages);
+      } catch (err) {
+        console.error("Error fetching pipeline counts:", err);
+      } finally {
+        setLoadingPipeline(false);
       }
     };
 
     fetchPipelineCounts();
-  }, [industryData?.company_name]);
+  }, [industryData?.company_name, industryData?.name]);
 
   const industryStats = [
     {
       id: 1,
       title: "SEARCHABLE STUDENTS",
-      value: "0",
-      change: 0,
-      changeLabel: "this month",
+      value: loadingStudents ? "..." : searchableStudentsCount.toLocaleString(),
       icon: Users,
       iconBg: "bg-blue-50",
       iconColor: "text-blue-600",
@@ -163,9 +328,7 @@ export default function IndustryOverviewPage() {
     {
       id: 2,
       title: "APPLICATIONS RECEIVED",
-      value: loadingPipeline ? "..." : appliedCount.toString(),
-      change: 0,
-      changeLabel: "new applicants",
+      value: loadingPipeline ? "..." : applicationsReceivedCount.toLocaleString(),
       icon: ClipboardList,
       iconBg: "bg-slate-100",
       iconColor: "text-slate-600",
@@ -173,10 +336,8 @@ export default function IndustryOverviewPage() {
     },
     {
       id: 3,
-      title: "AVG SKILL MATCH",
-      value: "0%",
-      change: 0,
-      changeLabel: "vs 00% industry",
+      title: "IN PIPELINE / SHORTLISTED",
+      value: loadingPipeline ? "..." : inPipelineCount.toLocaleString(),
       icon: Award,
       iconBg: "bg-orange-50",
       iconColor: "text-orange-500",
@@ -184,10 +345,8 @@ export default function IndustryOverviewPage() {
     },
     {
       id: 4,
-      title: "TIME TO SHORTLIST",
-      value: "0d",
-      change: 0,
-      changeLabel: "vs 0 days manual",
+      title: "OFFERS EXTENDED",
+      value: loadingPipeline ? "..." : offersExtendedCount.toLocaleString(),
       icon: Zap,
       iconBg: "bg-emerald-50",
       iconColor: "text-emerald-500",
@@ -210,8 +369,6 @@ export default function IndustryOverviewPage() {
             title={stat.title}
             data={{
               value: stat.value,
-              change: stat.change,
-              changeLabel: stat.changeLabel,
               icon: stat.icon,
               iconBg: stat.iconBg,
               iconColor: stat.iconColor,
@@ -298,6 +455,7 @@ export default function IndustryOverviewPage() {
         onClose={() => setShowUpgradeModal(false)}
         role="industry"
       />
+      <IndustryGuidelineTour industryEmail={currentUser || undefined} isFirstLogin={isFirstLoginUser} />
     </motion.div>
   );
 }

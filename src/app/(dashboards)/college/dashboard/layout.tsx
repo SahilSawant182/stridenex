@@ -4,6 +4,8 @@ import { motion } from "framer-motion";
 import { usePathname } from "next/navigation";
 import HorizontalTabs from "@/components/dashboards/shared/HorizontalTabs";
 import RoleBannerWidget from "@/components/dashboards/widgets/RoleBannerWidget";
+import StorageQuotaWidget from "@/components/dashboards/shared/quota/StorageQuotaWidget";
+import StorageUpgradeModal from "@/components/dashboards/shared/quota/StorageUpgradeModal";
 
 export default function CollegeDashboardSubLayout({
     children,
@@ -12,6 +14,7 @@ export default function CollegeDashboardSubLayout({
 }) {
     const pathname = usePathname();
     const isOverview = pathname === "/college/dashboard" || pathname === "/college/dashboard/";
+    const showStorageWidget = /^\/college\/dashboard\/(plans?|settings)\/?$/.test(pathname);
 
     return (
         <div className="max-w-[1440px] mx-auto space-y-6 pb-12">
@@ -26,6 +29,10 @@ export default function CollegeDashboardSubLayout({
             >
                 <HorizontalTabs role="college" />
             </motion.div>
+
+            {/* File storage quota (renders nothing for unrestricted accounts) */}
+            {showStorageWidget && <StorageQuotaWidget />}
+            <StorageUpgradeModal />
 
             {/* Dynamic Tab Content injected here */}
             <div className="pt-2">

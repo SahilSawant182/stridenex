@@ -21,6 +21,8 @@ import {
   UserCheck,
   FolderGit2,
   Award,
+  CreditCard,
+  Rocket,
   type LucideIcon
 } from "lucide-react";
 
@@ -61,11 +63,13 @@ export const studentConfig: RoleConfig = {
     { name: "Shorts", href: "/student/dashboard/shorts", icon: Video },
     { name: "Community", href: "/student/dashboard/community", icon: Users },
     { name: "Events", href: "/student/dashboard/events", icon: Calendar },
+    { name: "Plans", href: "/student/dashboard/plans", icon: CreditCard },
+    { name: "VentureLab", href: "/venturelab", icon: Rocket },
     // { name: "Stories", href: "/student/dashboard/stories", icon: BookOpen },
   ],
   bottomLinks: [
     { name: "Settings", href: "/student/settings", icon: Settings },
-    { name: "Support", href: "/support", icon: HelpCircle },
+    { name: "Support", href: "/student/dashboard/support", icon: HelpCircle },
   ],
 };
 
@@ -89,7 +93,7 @@ export const collegeConfig: RoleConfig = {
   ],
   bottomLinks: [
     { name: "Settings", href: "/college/dashboard/settings", icon: Settings },
-    { name: "Support", href: "/support", icon: HelpCircle },
+    { name: "Support", href: "/college/dashboard/support", icon: HelpCircle },
   ],
 };
 
@@ -107,12 +111,13 @@ export const mentorConfig: RoleConfig = {
     { name: "Requests", href: "/mentor/dashboard/requests", icon: HelpCircle },
     { name: "Session History", href: "/mentor/dashboard/session-history", icon: BookOpen },
     { name: "Payouts & Commission", href: "/mentor/dashboard/payouts", icon: MessageSquare },
+    { name: "Team Members", href: "/mentor/dashboard/members", icon: Users },
     { name: "My Profile", href: "/mentor/dashboard/profile", icon: TrendingUp },
     { name: "LMS Studio", href: "/lms/courses", icon: BookOpen }
   ],
   bottomLinks: [
     { name: "Settings", href: "/mentor/settings", icon: Settings },
-    { name: "Support", href: "/support", icon: HelpCircle },
+    { name: "Support", href: "/mentor/dashboard/support", icon: HelpCircle },
   ],
 };
 
@@ -137,7 +142,7 @@ export const industryConfig: RoleConfig = {
   ],
   bottomLinks: [
     { name: "Settings", href: "/industry/dashboard/settings", icon: Settings },
-    { name: "Support", href: "/support", icon: HelpCircle },
+    { name: "Support", href: "/industry/dashboard/support", icon: HelpCircle },
   ],
 };
 

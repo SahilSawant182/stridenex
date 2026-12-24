@@ -19,12 +19,12 @@ import {
   getMentorPendingVerifications, 
   verifyAndEndorseSkill, 
   rejectSkillEvidence,
-  getMentorDashboardStats,
-  getMonthlyBookedSessions
+  getMentorDashboardStats
 } from "@/services/mentor.services";
 import { BASE_DOMAIN } from "@/services/api.services";
 import { Pagination } from "@/components/ui/Pagination";
 import { useToast } from "@/context/ToastContext";
+import { parseBackendError } from "@/utils/error.utils";
 
 
 const getFeedbackMessage = (res: any, defaultMsg: string): string => {
@@ -43,6 +43,7 @@ export default function RequestsTabContent() {
   const [verifyQueue, setVerifyQueue] = useState<any[]>([]);
   const [verifyQueuePage, setVerifyQueuePage] = useState<number>(1);
   const ITEMS_PER_PAGE = 3;
+  const [totalBookingRequestsCount, setTotalBookingRequestsCount] = useState<number>(0);
   const [totalPendingCount, setTotalPendingCount] = useState<number>(0);
   const [approvedThisMonth, setApprovedThisMonth] = useState<number>(0);
   const [loading, setLoading] = useState(true);
@@ -105,7 +106,7 @@ export default function RequestsTabContent() {
       fetchApprovedStats();
     } catch (err: any) {
       console.error("Failed to accept request", err);
-      const errMsg = err?.message || "Failed to accept request.";
+      const errMsg = parseBackendError(err, "Failed to accept request.");
       setFeedback({
         type: 'error',
         message: errMsg
@@ -132,7 +133,13 @@ export default function RequestsTabContent() {
         || response?.data?.records 
         || response?.data 
         || [];
-      setRequests(Array.isArray(records) ? records : []);
+      const list = Array.isArray(records) ? records : [];
+      setRequests(list);
+      setTotalBookingRequestsCount(
+        response?.message?.total_pending_count ??
+        response?.data?.total_pending_count ??
+        list.length
+      );
     } catch (err) {
       console.error("Failed to fetch requests", err);
       setError("Failed to load requests.");
@@ -166,43 +173,14 @@ export default function RequestsTabContent() {
     const email = getMentorEmail();
     if (!email) return;
     try {
-      const [statsRes, monthlyRes] = await Promise.all([
-        getMentorDashboardStats(email).catch(() => null),
-        getMonthlyBookedSessions(email).catch(() => null)
-      ]);
-
-      let count = 0;
-      if (statsRes?.message) {
-        const s = statsRes.message;
-        if (typeof s.approved_sessions_this_month === 'number') {
-          count = s.approved_sessions_this_month;
-        } else if (typeof s.approved_this_month === 'number') {
-          count = s.approved_this_month;
-        } else if (s.this_month && typeof s.this_month.sessions_completed === 'number') {
-          count = s.this_month.sessions_completed;
-        }
-      }
-
-      if (count === 0 && monthlyRes) {
-        const monthlyList = monthlyRes?.message?.records 
-          || monthlyRes?.message?.data 
-          || (Array.isArray(monthlyRes?.message) ? monthlyRes.message : []) 
-          || monthlyRes?.data?.records 
-          || monthlyRes?.data 
-          || [];
-        if (Array.isArray(monthlyList)) {
-          const currentYearMonth = new Date().toISOString().slice(0, 7);
-          const approvedSessions = monthlyList.filter((item: any) => {
-            const st = (item.status || "").toLowerCase();
-            const isApproved = st === "approved" || st === "confirmed" || st === "booked" || st === "completed" || st === "scheduled";
-            const sessionDate = item.session_date || item.date || "";
-            const isCurrentMonth = sessionDate ? sessionDate.startsWith(currentYearMonth) : true;
-            return isApproved && isCurrentMonth;
-          });
-          count = approvedSessions.length;
-        }
-      }
-
+      const statsRes = await getMentorDashboardStats(email).catch(() => null);
+      const s = statsRes?.message || {};
+      const count =
+        typeof s.approved_this_month === 'number'
+          ? s.approved_this_month
+          : typeof s.approved_sessions_this_month === 'number'
+            ? s.approved_sessions_this_month
+            : 0;
       setApprovedThisMonth(count);
     } catch (err) {
       console.error("Failed to fetch approved stats:", err);
@@ -223,7 +201,7 @@ export default function RequestsTabContent() {
       fetchVerifyQueue();
     } catch (err: any) {
       console.error("Failed to verify skill:", err);
-      const errMsg = err?.message || "Failed to verify and endorse skill.";
+      const errMsg = parseBackendError(err, "Failed to verify and endorse skill.");
       setFeedback({
         type: 'error',
         message: errMsg
@@ -249,7 +227,7 @@ export default function RequestsTabContent() {
       fetchVerifyQueue();
     } catch (err: any) {
       console.error("Failed to reject skill evidence:", err);
-      const errMsg = err?.message || "Failed to reject skill evidence.";
+      const errMsg = parseBackendError(err, "Failed to reject skill evidence.");
       setFeedback({
         type: 'error',
         message: errMsg
@@ -331,10 +309,10 @@ export default function RequestsTabContent() {
   };
 
   const summaryStats = useMemo(() => [
-    { label: "Unattended Student Requests", value: requests.length, icon: UserPlus, color: "bg-red-50", textColor: "text-red-500", borderColor: "border-red-100" },
+    { label: "Unattended Student Requests", value: totalBookingRequestsCount, icon: UserPlus, color: "bg-red-50", textColor: "text-red-500", borderColor: "border-red-100" },
     { label: "Skill Verification Pending", value: totalPendingCount, icon: ShieldCheck, color: "bg-amber-50", textColor: "text-amber-500", borderColor: "border-amber-100" },
     { label: "Approved This Month", value: approvedThisMonth, icon: CheckCircle, color: "bg-emerald-50", textColor: "text-emerald-500", borderColor: "border-emerald-100" }
-  ], [requests.length, totalPendingCount, approvedThisMonth]);
+  ], [totalBookingRequestsCount, totalPendingCount, approvedThisMonth]);
   return (
     <div className="space-y-6">
       {feedback && (

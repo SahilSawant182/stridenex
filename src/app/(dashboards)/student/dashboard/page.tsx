@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect } from "react";
+import { useRouter } from "next/navigation";
 import { motion, Variants } from "framer-motion";
 import StudentBannerWidget from "@/components/dashboards/widgets/RoleBannerWidget";
 import HorizontalTabs from "@/components/dashboards/shared/HorizontalTabs";
@@ -17,6 +18,7 @@ import StudentGuidelineTour from "@/components/dashboards/student/StudentGuideli
 import PsychometricTestModal from "@/components/PsychometricTestModal";
 import PsychometricHistoryModal from "@/components/PsychometricHistoryModal";
 import { psychometricApi } from "@/services/psychometricApi";
+import { fetchAndCacheStudentPlanStatus, useStudentPlan } from "@/utils/studentPlan";
 import { Sparkles, History } from "lucide-react";
 
 const container: Variants = {
@@ -43,7 +45,9 @@ const item: Variants = {
 };
 
 export default function StudentDashboardPage() {
+  const router = useRouter();
   const { currentUser, isInitialized } = useAuth();
+  const { hasActivePlan, loading: planLoading } = useStudentPlan();
 
   const [statsData, setStatsData] = useState<any>(() => {
     if (typeof window !== "undefined") {
@@ -65,6 +69,22 @@ export default function StudentDashboardPage() {
   const [showTestModal, setShowTestModal] = useState<boolean>(false);
   const [showHistoryModal, setShowHistoryModal] = useState<boolean>(false);
   const [hasCompletedTest, setHasCompletedTest] = useState<boolean>(false);
+  const [isFirstLoginUser, setIsFirstLoginUser] = useState<boolean>(false);
+
+  // If returning student has no active plan and is not taking first login tour, redirect to Plans
+  useEffect(() => {
+    if (planLoading || isFirstLoginUser) return;
+    if (hasActivePlan === false) {
+      router.replace("/student/dashboard/plans");
+    }
+  }, [hasActivePlan, planLoading, isFirstLoginUser, router]);
+
+  const handleTourClose = async () => {
+    const active = await fetchAndCacheStudentPlanStatus();
+    if (!active) {
+      router.push("/student/dashboard/plans");
+    }
+  };
 
   useEffect(() => {
     if (!isInitialized) return;
@@ -80,10 +100,27 @@ export default function StudentDashboardPage() {
         const isCompleted = !!(res.has_completed_test || res.test_completed || res.is_onboarded || res.submission);
         setHasCompletedTest(isCompleted);
 
-        if (res.is_first_login && !res.is_onboarded) {
+        const hasSeenTour = typeof window !== "undefined" && (
+          localStorage.getItem(`has_seen_student_tour_${emailToCheck}`) === "true" ||
+          sessionStorage.getItem(`completed_student_tour_${emailToCheck}`) === "true"
+        );
+
+        // Strictly differentiate: Only true first-time login users who haven't seen the tour
+        const isExplicitFirstLogin = !hasSeenTour && (
+          localStorage.getItem(`is_first_login_${emailToCheck}`) === "true" ||
+          sessionStorage.getItem("just_signed_up") === "true"
+        );
+
+        setIsFirstLoginUser(!!isExplicitFirstLogin);
+
+        // Show test modal only for genuine first-time students who haven't completed it
+        if (isExplicitFirstLogin && !res.is_onboarded && !isCompleted) {
           setShowTestModal(true);
         } else {
           setShowTestModal(false);
+          if (hasSeenTour && typeof window !== "undefined") {
+            localStorage.setItem(`is_first_login_${emailToCheck}`, "false");
+          }
         }
       } catch (err) {
         console.error("Failed to check student onboarding status", err);
@@ -188,10 +225,15 @@ export default function StudentDashboardPage() {
         const dataContainer = (res?.data && typeof res.data === 'object' && !Array.isArray(res.data)) ? res : (res?.message && typeof res.message === 'object' ? res.message : res);
         const internshipData = dataContainer?.data?.internships || dataContainer?.internships || [];
 
-        // Match mapping function
-        const mapped = internshipData.slice(0, 3).map((item: any, index: number) => {
-          const matches = [91, 84, 76];
-          const match = matches[index % matches.length];
+        // Sort by match score descending and map real match score
+        const sortedInternships = [...internshipData].sort(
+          (a: any, b: any) =>
+            Number(b.match_score ?? b.match_percentage ?? 0) -
+            Number(a.match_score ?? a.match_percentage ?? 0)
+        );
+
+        const mapped = sortedInternships.slice(0, 3).map((item: any) => {
+          const match = Math.round(Number(item.match_score ?? item.match_percentage ?? 0));
 
           let ringColor = "border-emerald-500";
           let matchColor = "text-emerald-600";
@@ -263,24 +305,20 @@ export default function StudentDashboardPage() {
           <StatsWidget
             title="Employability Score"
             data={{
-              value: statsData?.employability_score !== undefined ? statsData.employability_score : 73,
-              max: 100,
-              change: 8,
-              changeLabel: "this month"
+              value: statsData?.employability_score !== undefined ? statsData.employability_score : 0,
+              max: 100
             }}
           />
           <StatsWidget
             title="Profile Completeness"
             data={{
-              value: statsData?.profile_completeness !== undefined ? `${statsData.profile_completeness}%` : "78%",
-              change: 12,
-              changeLabel: "this week"
+              value: statsData?.profile_completeness !== undefined ? `${statsData.profile_completeness}%` : "0%"
             }}
           />
           <StatsWidget
             title="Total Skills"
             data={{
-              value: statsData?.total_skills !== undefined ? statsData.total_skills : 3
+              value: statsData?.total_skills !== undefined ? statsData.total_skills : 0
             }}
           />
           <StatsWidget
@@ -352,13 +390,32 @@ export default function StudentDashboardPage() {
           <SuccessStoriesFooter />
         </motion.div>
       </motion.div>
-      {currentUser && <StudentGuidelineTour studentEmail={currentUser!} />}
+      {currentUser && (
+        <StudentGuidelineTour
+          studentEmail={currentUser!}
+          isFirstLogin={isFirstLoginUser}
+          disabled={showTestModal}
+          onTourClose={handleTourClose}
+        />
+      )}
       <PsychometricTestModal
         isOpen={showTestModal}
-        onClose={() => setShowTestModal(false)}
+        onClose={() => {
+          setShowTestModal(false);
+          if (isFirstLoginUser) {
+            setTimeout(() => {
+              window.dispatchEvent(new CustomEvent("open-student-tour"));
+            }, 300);
+          }
+        }}
         onCompleted={() => {
           setShowTestModal(false);
           setHasCompletedTest(true);
+          if (isFirstLoginUser) {
+            setTimeout(() => {
+              window.dispatchEvent(new CustomEvent("open-student-tour"));
+            }, 300);
+          }
         }}
         studentEmail={currentUser || undefined}
       />

@@ -7,7 +7,8 @@ import { dashboardConfig, type DashboardRole } from "@/config/dashboardNavigatio
 import { useAuth } from "@/context/AuthContext";
 import { buildProfileImageUrl } from "@/services/api.services";
 import { getStudentByEmail } from "@/services/student.services";
-import { LogOut, Settings, HelpCircle, ChevronLeft, ChevronRight, GraduationCap, University, Briefcase, UserCheck, User } from "lucide-react";
+import { LogOut, Settings, HelpCircle, ChevronLeft, ChevronRight, GraduationCap, University, Briefcase, UserCheck, User, Lock } from "lucide-react";
+import { useStudentPlan } from "@/utils/studentPlan";
 
 const getRoleIcon = (role: string, className: string = "w-4 h-4") => {
   switch (role) {
@@ -40,8 +41,16 @@ export default function Sidebar({ role, collapsed = false, onToggle, isMobile, o
   const [hoveredItem, setHoveredItem] = useState<string | null>(null);
   const [profile, setProfile] = useState<any>(null);
   const [showUpgradeModal, setShowUpgradeModal] = useState(false);
+  const { hasActivePlan } = useStudentPlan();
+  const isStudentWithoutPlan = role === "student" && hasActivePlan === false;
 
   const handleLinkClick = async (e: React.MouseEvent, href: string) => {
+    if (isStudentWithoutPlan && href !== "/student/dashboard/plans") {
+      e.preventDefault();
+      router.push("/student/dashboard/plans");
+      if (isMobile && onClose) onClose();
+      return;
+    }
     if (href === "/lms/courses") {
       if ((role as string) === "partner") {
         if (isMobile && onClose) onClose();
@@ -242,17 +251,21 @@ export default function Sidebar({ role, collapsed = false, onToggle, isMobile, o
             : (pathname === link.href || pathname.startsWith(`${link.href}/`));
 
           const Icon = link.icon;
+          const isLocked = isStudentWithoutPlan && link.href !== "/student/dashboard/plans";
 
           return (
             <Link
               key={link.name}
               href={link.href}
+              data-tour-sidebar={link.name}
+              id={`tour-sidebar-${link.name.toLowerCase().replace(/[^a-z0-9]/g, '-')}`}
               onClick={(e) => handleLinkClick(e, link.href)}
               onMouseEnter={() => setHoveredItem(link.name)}
               onMouseLeave={() => setHoveredItem(null)}
               className={`
                 relative flex items-center
                 transition-all duration-200 group
+                ${isLocked ? "opacity-65 hover:opacity-100" : ""}
                 ${isActive
                   ? getActiveTabStyles()
                   : isShortsPage
@@ -279,6 +292,13 @@ export default function Sidebar({ role, collapsed = false, onToggle, isMobile, o
                 <span className={`flex-1 text-[14px] tracking-wide ${isActive ? "font-bold" : "font-medium"}`}>{link.name}</span>
               )}
 
+              {isLocked && !collapsed && (
+                <Lock className="w-3.5 h-3.5 text-amber-500 shrink-0 ml-auto" />
+              )}
+              {isLocked && collapsed && (
+                <Lock className="w-2.5 h-2.5 text-amber-500 absolute top-1.5 right-1.5" />
+              )}
+
               {/* Tooltip for collapsed state */}
               {collapsed && hoveredItem === link.name && (
                 <motion.div
@@ -286,7 +306,7 @@ export default function Sidebar({ role, collapsed = false, onToggle, isMobile, o
                   animate={{ opacity: 1, x: 0 }}
                   className="absolute left-full ml-3 px-3 py-1.5 bg-slate-800 text-white text-xs font-medium rounded-md shadow-lg whitespace-nowrap z-50 pointer-events-none"
                 >
-                  {link.name}
+                  {link.name} {isLocked ? "(Locked - Plan Required)" : ""}
                 </motion.div>
               )}
             </Link>
@@ -296,6 +316,65 @@ export default function Sidebar({ role, collapsed = false, onToggle, isMobile, o
 
       {/* Bottom Links & User Profile */}
       <div className={`transition-colors duration-300 ${collapsed ? 'p-2' : 'p-4'} ${isShortsPage ? 'bg-[#0b0b0b]' : 'bg-slate-50/50'}`}>
+        {/* Support Navigation Item (at bottom, separated from other items) */}
+        {(() => {
+          const supportHref = `/${role}/dashboard/support`;
+          const isSupportActive = pathname === supportHref || pathname.startsWith(`${supportHref}/`);
+          return (
+            <div className="mb-3">
+              <Link
+                href={supportHref}
+                data-tour-sidebar="Support"
+                id="tour-sidebar-support"
+                onClick={(e) => handleLinkClick(e, supportHref)}
+                onMouseEnter={() => setHoveredItem("Support")}
+                onMouseLeave={() => setHoveredItem(null)}
+                className={`
+                  relative flex items-center
+                  transition-all duration-200 group
+                  ${isSupportActive
+                    ? getActiveTabStyles()
+                    : isShortsPage
+                      ? "text-zinc-400 hover:bg-zinc-800/60 hover:text-white font-medium"
+                      : "text-slate-500 hover:bg-slate-100 hover:text-slate-900 font-medium"
+                  }
+                  ${collapsed
+                    ? "w-11 h-11 mx-auto justify-center rounded-xl p-0"
+                    : "w-full gap-3 px-3 py-2.5 rounded-lg border border-transparent hover:border-slate-200/60"
+                  }
+                `}
+              >
+                <HelpCircle
+                  className={`${collapsed ? "w-6 h-6" : "w-5 h-5"} shrink-0 transition-colors ${
+                    isSupportActive
+                      ? getActiveIconStyles()
+                      : isShortsPage
+                        ? "text-zinc-500 group-hover:text-zinc-300"
+                        : "text-slate-400 group-hover:text-slate-600"
+                  }`}
+                />
+
+                {!collapsed && (
+                  <span className={`flex-1 text-[14px] tracking-wide ${isSupportActive ? "font-bold" : "font-medium"}`}>
+                    Support
+                  </span>
+                )}
+
+                {/* Tooltip for collapsed state */}
+                {collapsed && hoveredItem === "Support" && (
+                  <motion.div
+                    initial={{ opacity: 0, x: 10 }}
+                    animate={{ opacity: 1, x: 0 }}
+                    className="absolute left-full ml-3 px-3 py-1.5 bg-slate-800 text-white text-xs font-medium rounded-md shadow-lg whitespace-nowrap z-50 pointer-events-none"
+                  >
+                    Support
+                  </motion.div>
+                )}
+              </Link>
+            </div>
+          );
+        })()}
+
         {/* User Profile */}
         {!collapsed ? (
           <div className={`pt-4 border-t flex items-center gap-3 transition-colors duration-300 ${isShortsPage ? 'border-zinc-800' : 'border-slate-200/60'}`}>

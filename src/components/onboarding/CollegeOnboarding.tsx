@@ -50,6 +50,24 @@ interface Option {
   label: string;
 }
 
+interface AddedCourseRow {
+  id: string;
+  course_type: string;
+  stream: string;
+  course: string;
+  department: string[];
+}
+
+const parseDepartmentList = (dept: unknown): string[] => {
+  if (Array.isArray(dept)) {
+    return Array.from(new Set(dept.map((d) => String(d).trim()).filter(Boolean)));
+  }
+  if (typeof dept === "string") {
+    return Array.from(new Set(dept.split(",").map((d) => d.trim()).filter(Boolean)));
+  }
+  return [];
+};
+
 type Step = 1 | 2 | 3 | 4;
 
 // Using BASE_URL from api.services
@@ -96,6 +114,8 @@ export default function CollegeOnboarding({
   const [selectedCourseTypes, setSelectedCourseTypes] = useState<string[]>([]);
   const [selectedStreams, setSelectedStreams] = useState<string[]>([]);
   const [selectedCourses, setSelectedCourses] = useState<string[]>([]);
+  const [selectedDepartments, setSelectedDepartments] = useState<string[]>([]);
+  const [addedCourses, setAddedCourses] = useState<AddedCourseRow[]>([]);
   const [coursesList, setCoursesList] = useState<any[]>([]);
 
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
@@ -168,10 +188,10 @@ export default function CollegeOnboarding({
 
   useEffect(() => {
     const userEmail = localStorage.getItem("userEmail") || currentUser || formData.email || "";
-    if (userEmail && currentStep >= 2 && hasCreatedRecord) {
+    if (userEmail && currentStep >= 2) {
       fetchCollegeData(userEmail);
     }
-  }, [currentStep, currentUser, hasCreatedRecord]);
+  }, [currentStep, currentUser]);
 
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
@@ -347,8 +367,10 @@ export default function CollegeOnboarding({
         `${BASE_URL}method/stridenex_app.api_stridenex_app.college.college.get_college?email=${encodeURIComponent(email)}`
       );
 
-      const resData = response.data?.data || response.data?.message?.data || response.data?.message || response.data;
+      const messageObj = response.data?.data || response.data?.message?.data || response.data?.message || response.data;
+      const resData = Array.isArray(messageObj) ? messageObj[0] : messageObj;
       if (resData && (resData.college_name || resData.email)) {
+        setHasCreatedRecord(true);
         setFormData(prev => ({
           ...prev,
           college_name: resData.college_name || prev.college_name,
@@ -401,8 +423,29 @@ export default function CollegeOnboarding({
             stream: c.stream || ""
           })));
 
-          const loadedCourses = resData.courses.map((c: any) => c.course || c.course_name || "").filter(Boolean);
-          setSelectedCourses(loadedCourses);
+          const groupedCourses = new Map<string, AddedCourseRow>();
+          resData.courses.forEach((c: { course_type?: string; stream?: string; course?: string; course_name?: string; department?: unknown }, index: number) => {
+            const courseName = (c.course || c.course_name || "").trim();
+            if (!courseName) return;
+            const depts = parseDepartmentList(c.department);
+            const existing = groupedCourses.get(courseName);
+            if (existing) {
+              existing.department = Array.from(new Set([...existing.department, ...depts]));
+              if (!existing.course_type && c.course_type) existing.course_type = c.course_type;
+              if (!existing.stream && c.stream) existing.stream = c.stream;
+            } else {
+              groupedCourses.set(courseName, {
+                id: `loaded-${index}-${courseName}`,
+                course_type: c.course_type || "",
+                stream: c.stream || "",
+                course: courseName,
+                department: depts,
+              });
+            }
+          });
+          setAddedCourses(Array.from(groupedCourses.values()));
+          setSelectedCourses([]);
+          setSelectedDepartments([]);
           const loadedStreams = Array.from(new Set(resData.courses.map((c: any) => c.stream).filter(Boolean))) as string[];
           if (loadedStreams.length > 0) setSelectedStreams(loadedStreams);
           const loadedTypes = Array.from(new Set(resData.courses.map((c: any) => c.course_type).filter(Boolean))) as string[];
@@ -518,17 +561,59 @@ export default function CollegeOnboarding({
     setCourses([...courses, { stream: "" }]);
   };
 
-  const handleAddCourses = async () => {
-    if (selectedCourses.length > 0) {
-      if (fieldErrors.courses) {
-        setFieldErrors(prev => {
-          const newErrors = { ...prev };
-          delete newErrors.courses;
-          return newErrors;
-        });
-      }
-      setError("");
+  const buildCourseEntriesFromSelection = (): AddedCourseRow[] => {
+    const cleanDepts = parseDepartmentList(selectedDepartments);
+    return selectedCourses.map((courseName, index) => {
+      const courseDetails = coursesList.find(c => c.name === courseName || c.course_name === courseName);
+      const resolvedName = courseDetails?.name || courseDetails?.course_name || courseName;
+      return {
+        id: `${Date.now()}-${index}-${resolvedName}`,
+        course_type: courseDetails?.course_type || (selectedCourseTypes.length > 0 ? selectedCourseTypes.join(",") : ""),
+        stream: courseDetails?.stream || (selectedStreams.length > 0 ? selectedStreams.join(",") : ""),
+        course: resolvedName,
+        department: cleanDepts,
+      };
+    });
+  };
+
+  const handleAddCourses = () => {
+    if (selectedCourses.length === 0) return;
+
+    const entriesToAdd = buildCourseEntriesFromSelection();
+    setAddedCourses(prev => {
+      const updated = [...prev];
+      entriesToAdd.forEach(entry => {
+        const existingIdx = updated.findIndex(item => item.course === entry.course);
+        if (existingIdx >= 0) {
+          const existing = updated[existingIdx];
+          updated[existingIdx] = {
+            ...existing,
+            course_type: entry.course_type || existing.course_type,
+            stream: entry.stream || existing.stream,
+            department: Array.from(new Set([...existing.department, ...entry.department])),
+          };
+        } else {
+          updated.push(entry);
+        }
+      });
+      return updated;
+    });
+
+    setSelectedCourses([]);
+    setSelectedDepartments([]);
+
+    if (fieldErrors.courses) {
+      setFieldErrors(prev => {
+        const newErrors = { ...prev };
+        delete newErrors.courses;
+        return newErrors;
+      });
     }
+    setError("");
+  };
+
+  const handleRemoveAddedCourse = (rowId: string) => {
+    setAddedCourses(prev => prev.filter(item => item.id !== rowId));
   };
 
   const toggleDesignationDropdown = (index: number) => {
@@ -628,7 +713,7 @@ export default function CollegeOnboarding({
 
   const validateStep4 = (): boolean => {
     const errors: Record<string, string> = {};
-    if (selectedCourses.length === 0) {
+    if (addedCourses.length === 0 && selectedCourses.length === 0) {
       errors.courses = "Please add at least one course";
     }
     const invalidContact = contactPersons.some(
@@ -653,15 +738,31 @@ export default function CollegeOnboarding({
       email: person.email
     }));
 
-    const formattedCourses = selectedCourses.map(courseName => {
-      const courseDetails = coursesList.find(c => c.name === courseName || c.course_name === courseName);
-      return {
-        course_type: courseDetails?.course_type || (selectedCourseTypes.length > 0 ? selectedCourseTypes.join(",") : ""),
-        stream: courseDetails?.stream || (selectedStreams.length > 0 ? selectedStreams.join(",") : ""),
-        course: courseDetails?.name || courseDetails?.course_name || courseName,
-        department: ""
-      };
+    const mergedCoursesMap = new Map<string, { course_type: string; stream: string; course: string; department: string[] }>();
+    addedCourses.forEach(item => {
+      mergedCoursesMap.set(item.course, {
+        course_type: item.course_type,
+        stream: item.stream,
+        course: item.course,
+        department: item.department,
+      });
     });
+    buildCourseEntriesFromSelection().forEach(item => {
+      const existing = mergedCoursesMap.get(item.course);
+      if (existing) {
+        existing.department = Array.from(new Set([...existing.department, ...item.department]));
+        if (!existing.course_type && item.course_type) existing.course_type = item.course_type;
+        if (!existing.stream && item.stream) existing.stream = item.stream;
+      } else {
+        mergedCoursesMap.set(item.course, {
+          course_type: item.course_type,
+          stream: item.stream,
+          course: item.course,
+          department: item.department,
+        });
+      }
+    });
+    const formattedCourses = Array.from(mergedCoursesMap.values());
     const userEmail = localStorage.getItem("userEmail") || formData.email;
 
     return {
@@ -882,25 +983,36 @@ export default function CollegeOnboarding({
     setCurrentStep(1);
     setSuccess("");
     setError("");
+    window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
   const goToStep2 = () => {
     setCurrentStep(2);
     setSuccess("");
     setError("");
+    window.scrollTo({ top: 0, behavior: "smooth" });
+    const userEmail = localStorage.getItem("userEmail") || currentUser || formData.email || "";
+    if (userEmail) {
+      fetchCollegeData(userEmail);
+    }
   };
 
   const goToStep3 = () => {
     setCurrentStep(3);
     setSuccess("");
     setError("");
+    window.scrollTo({ top: 0, behavior: "smooth" });
+    const userEmail = localStorage.getItem("userEmail") || currentUser || formData.email || "";
+    if (userEmail) {
+      fetchCollegeData(userEmail);
+    }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
 
     if (!validateStep4()) {
-      const firstError = Object.values(fieldErrors)[0] || (selectedCourses.length === 0 ? "Please add at least one course" : "Please check required fields");
+      const firstError = Object.values(fieldErrors)[0] || (addedCourses.length === 0 && selectedCourses.length === 0 ? "Please add at least one course" : "Please check required fields");
       setError(firstError);
       window.scrollTo({ top: 0, behavior: 'smooth' });
       return;
@@ -987,6 +1099,13 @@ export default function CollegeOnboarding({
           return; // Stop the redirect if billing fails so the user can see the error
         }
         // ─── BILLING INTEGRATION ENDS HERE ──────────────────────────────────
+
+        if (userEmail) {
+          localStorage.setItem(`is_first_login_${userEmail}`, "true");
+          sessionStorage.setItem(`is_first_login_${userEmail}`, "true");
+          sessionStorage.setItem("newly_registered_email", userEmail);
+        }
+        sessionStorage.setItem("just_signed_up", "true");
 
         setSuccess("College onboarding completed successfully!");
 
@@ -1555,7 +1674,7 @@ export default function CollegeOnboarding({
     return (
       <div className="space-y-6">
         <div className="relative space-y-4">
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-end">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-end">
             <div>
               <Dropdown
                 id="course_type"
@@ -1605,6 +1724,7 @@ export default function CollegeOnboarding({
                   const courses = data?.data?.courses
                     || data?.courses
                     || data?.message?.data?.courses
+                    || data?.message?.courses
                     || (Array.isArray(data?.data) ? data.data : [])
                     || (Array.isArray(data?.message) ? data.message : [])
                     || (Array.isArray(data) ? data : []);
@@ -1641,6 +1761,34 @@ export default function CollegeOnboarding({
                 modalTitle="Select Course"
               />
             </div>
+            <div>
+              <Dropdown
+                id="department"
+                label="Department"
+                placeholder="Select Department"
+                endpoint={`${BASE_URL}method/stridenex_app.api_stridenex_app.college.master.get_master_data`}
+                params={{ doctype: "College Department", page_size: 100 }}
+                mapOptions={(data) => {
+                  const rows = Array.isArray(data)
+                    ? data
+                    : data?.data?.data || data?.data || data?.message?.data || data?.message || [];
+                  return (Array.isArray(rows) ? rows : []).map((item: Record<string, unknown> | string) => {
+                    if (typeof item === "string") {
+                      return { value: item, label: item };
+                    }
+                    const name = String(item?.department_name || item?.department || item?.name || item);
+                    return { value: name, label: name };
+                  });
+                }}
+                value={selectedDepartments}
+                onChange={(val) => {
+                  setSelectedDepartments(Array.isArray(val) ? val : []);
+                }}
+                multiSelect={true}
+                searchable={true}
+                modalTitle="Select Department"
+              />
+            </div>
           </div>
 
           <div className="flex justify-end">
@@ -1657,6 +1805,64 @@ export default function CollegeOnboarding({
 
           {fieldErrors.courses && (
             <p className="text-xs text-red-500 mt-1">{fieldErrors.courses}</p>
+          )}
+
+          {addedCourses.length > 0 && (
+            <div className="border border-slate-200 rounded-xl overflow-hidden bg-white mt-3">
+              <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
+                <span className="text-xs font-semibold text-slate-700 uppercase tracking-wider">
+                  Added Courses ({addedCourses.length})
+                </span>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse text-sm">
+                  <thead>
+                    <tr className="border-b border-slate-100 text-xs text-slate-500 bg-slate-50/50">
+                      <th scope="col" className="py-2.5 px-4 font-semibold">Course Type</th>
+                      <th scope="col" className="py-2.5 px-4 font-semibold">Stream</th>
+                      <th scope="col" className="py-2.5 px-4 font-semibold">Course</th>
+                      <th scope="col" className="py-2.5 px-4 font-semibold">Department</th>
+                      <th scope="col" className="py-2.5 px-4 font-semibold text-right">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {addedCourses.map((item) => (
+                      <tr key={item.id} className="hover:bg-slate-50/60">
+                        <td className="py-2.5 px-4 text-slate-700 whitespace-nowrap">{item.course_type || "-"}</td>
+                        <td className="py-2.5 px-4 text-slate-700">{item.stream || "-"}</td>
+                        <td className="py-2.5 px-4 font-medium text-slate-900">{item.course}</td>
+                        <td className="py-2.5 px-4 text-slate-600">
+                          {item.department.length > 0 ? (
+                            <div className="flex flex-wrap gap-1">
+                              {item.department.map((dept) => (
+                                <span
+                                  key={dept}
+                                  className="inline-flex items-center px-2 py-0.5 rounded-md text-xs font-medium bg-accent/10 text-accent"
+                                >
+                                  {dept}
+                                </span>
+                              ))}
+                            </div>
+                          ) : (
+                            <span className="text-slate-400">-</span>
+                          )}
+                        </td>
+                        <td className="py-2.5 px-4 text-right">
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveAddedCourse(item.id)}
+                            aria-label={`Remove ${item.course}`}
+                            className="p-1.5 text-red-500 hover:bg-red-50 rounded-lg transition-colors"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
           )}
         </div>
 

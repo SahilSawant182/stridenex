@@ -2,7 +2,7 @@
 
 import { useEffect, useState, useMemo } from "react";
 import { useAuth } from "@/context/AuthContext";
-import { getSessionHistory, updateMentorStats, getSessionNote, saveSessionNotes, emailSessionNoteToStudent } from "@/services/mentor.services";
+import { getSessionHistory, updateMentorStats, getMentorDashboardStats, getSessionNote, saveSessionNotes, emailSessionNoteToStudent } from "@/services/mentor.services";
 import { useToast } from "@/context/ToastContext";
 
 import { motion } from "framer-motion";
@@ -43,7 +43,7 @@ export default function SessionHistoryTabContent() {
   const { currentUser } = useAuth();
   const { showToast } = useToast();
   const [sessions, setSessions] = useState<any[]>([]);
-  const [stats, setStats] = useState({ total_sessions: 0, total_hours: 0, total_earnings: 0, avg_rating: 0 });
+  const [stats, setStats] = useState({ total_sessions: 0, total_hours: 0, total_earnings: 0, avg_rating: 0, notes_shared: 0 });
   const [loading, setLoading] = useState(true);
 
   const [historyPage, setHistoryPage] = useState<number>(1);
@@ -173,23 +173,27 @@ export default function SessionHistoryTabContent() {
       }
       
       try {
-        const [res, statsRes] = await Promise.all([
+        const [res, statsRes, dashStatsRes] = await Promise.all([
           getSessionHistory(email),
-          updateMentorStats(email)
+          updateMentorStats(email),
+          getMentorDashboardStats(email).catch(() => null)
         ]);
-        if (res?.message && Array.isArray(res.message)) {
-          setSessions(res.message);
-        } else {
-          setSessions([]);
-        }
-        if (statsRes?.message) {
-          setStats({
-            total_sessions: statsRes.message.total_sessions || 0,
-            total_hours: statsRes.message.total_hours || 0,
-            total_earnings: statsRes.message.total_earnings || 0,
-            avg_rating: statsRes.message.avg_rating || 0
-          });
-        }
+        const sessionList = res?.message && Array.isArray(res.message) ? res.message : [];
+        setSessions(sessionList);
+        const derivedNotesShared = sessionList.filter((s: any) => Boolean(s.has_shared_note || s.shared_note)).length;
+        const notesShared =
+          dashStatsRes?.message?.notes_shared ??
+          dashStatsRes?.message?.this_month?.notes_shared ??
+          statsRes?.message?.notes_shared ??
+          derivedNotesShared;
+
+        setStats({
+          total_sessions: statsRes?.message?.total_sessions || 0,
+          total_hours: statsRes?.message?.total_hours || 0,
+          total_earnings: statsRes?.message?.total_earnings || 0,
+          avg_rating: statsRes?.message?.avg_rating || 0,
+          notes_shared: Number(notesShared) || 0
+        });
       } catch (err) {
         console.error("Failed to fetch session history or stats", err);
       } finally {
@@ -211,14 +215,25 @@ export default function SessionHistoryTabContent() {
   };
 
   const mappedSessions = (Array.isArray(sessions) ? sessions : []).map((s, index) => {
-    const studentName = s.student?.split('@')[0] || "Unknown";
-    const initials = studentName.substring(0, 2).toUpperCase();
+    const studentName = s.student_full_name || s.student_name || s.student?.split('@')[0] || "Unknown";
+    const nameParts = studentName.trim().split(/\s+/).filter(Boolean);
+    const initials = nameParts.length >= 2
+      ? `${nameParts[0][0]}${nameParts[1][0]}`.toUpperCase()
+      : studentName.substring(0, 2).toUpperCase();
     const colors = ["bg-red-500", "bg-yellow-500", "bg-green-500", "bg-emerald-400", "bg-indigo-600", "bg-fuchsia-500"];
     const color = colors[index % colors.length];
     
     const dateObj = new Date(s.session_date);
     const dateStr = dateObj.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
     const timeStr = `${formatTime(s.from_time)} - ${formatTime(s.to_time)}`;
+
+    const rawAmount = s.amount_paid ?? s.price;
+    const priceLabel =
+      rawAmount === null || rawAmount === undefined || rawAmount === ""
+        ? "—"
+        : Number(rawAmount) > 0
+          ? `₹${Number(rawAmount).toLocaleString("en-IN")}`
+          : "Free";
     
     return {
       id: s.name || index.toString(),
@@ -230,7 +245,7 @@ export default function SessionHistoryTabContent() {
       duration: `${s.duration} min`,
       tag: s.status || "Completed",
       tagColor: "text-blue-600 bg-blue-50",
-      price: s.price ? `₹${s.price}` : "₹1,200",
+      price: priceLabel,
       rating: 5,
       color,
       sharedNote: s.shared_note || "",
@@ -259,7 +274,7 @@ export default function SessionHistoryTabContent() {
   const dynamicSummaryStats = [
     { label: "TOTAL SESSIONS", value: stats.total_sessions.toString(), icon: LayoutList, color: "text-slate-400", bg: "bg-slate-50", border: "border-t-blue-500" },
     { label: "TOTAL HOURS", value: `${stats.total_hours.toFixed(1)}h`, icon: Clock, color: "text-slate-400", bg: "bg-slate-50", border: "border-t-blue-500" },
-    { label: "NOTES SHARED", value: "—", icon: FileText, color: "text-amber-500", bg: "bg-amber-50", border: "border-t-orange-400" },
+    { label: "NOTES SHARED", value: stats.notes_shared.toString(), icon: FileText, color: "text-amber-500", bg: "bg-amber-50", border: "border-t-orange-400" },
     { label: "LIFETIME RATING", value: stats.avg_rating > 0 ? stats.avg_rating.toFixed(1) : "—", icon: Star, color: "text-amber-500", bg: "bg-amber-50", border: "border-t-yellow-400" }
   ];
 

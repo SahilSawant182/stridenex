@@ -235,6 +235,7 @@ export default function NoticeBoardTabContent() {
       const payload = {
         college: collegeId,
         notice: formData.notice,
+        description: formData.description || "",
         date: formData.date,
         notice_type: formData.notice_type,
         company: formData.company || null
@@ -284,6 +285,7 @@ export default function NoticeBoardTabContent() {
 
       const payload = {
         event: formData.event,
+        description: formData.description || "",
         college: collegeId,
         start_date: formData.start_date,
         end_date: formData.end_date,
@@ -316,6 +318,7 @@ export default function NoticeBoardTabContent() {
 
   const eventFields: DynamicField[] = useMemo(() => [
     { name: "event", label: "Event Name", type: "text", required: true, colSpan: 2, placeholder: "e.g., Startup Pitch Battle" },
+    { name: "description", label: "About the Event / Description", type: "textarea", required: false, colSpan: 2, placeholder: "Add detailed event information..." },
     {
       name: "event_type",
       label: "Event Type",
@@ -340,6 +343,7 @@ export default function NoticeBoardTabContent() {
     if (editingEvent) {
       return {
         event: editingEvent.event,
+        description: editingEvent.description || "",
         event_type: editingEvent.event_type,
         participation_scope: editingEvent.participation_scope,
         start_date: editingEvent.start_date,
@@ -417,6 +421,7 @@ export default function NoticeBoardTabContent() {
 
   const noticeFields: DynamicField[] = useMemo(() => [
     { name: "notice", label: "Notice Content / Title", type: "text", required: true, colSpan: 2, placeholder: "e.g., VJTI–TCS iON Internship Drive — Applications Open" },
+    { name: "description", label: "Description", type: "textarea", required: false, colSpan: 2, placeholder: "Add detailed notice information..." },
     {
       name: "notice_type",
       label: "Notice Type",
@@ -432,6 +437,7 @@ export default function NoticeBoardTabContent() {
     if (editingNotice) {
       return {
         notice: editingNotice.notice,
+        description: editingNotice.description || "",
         notice_type: editingNotice.notice_type,
         date: editingNotice.date,
         company: editingNotice.company || ""
@@ -676,6 +682,11 @@ export default function NoticeBoardTabContent() {
                             </button>
                           </div>
                         </div>
+                        {notice.description && (
+                          <p className="text-[11px] text-slate-500 mt-1 line-clamp-2 leading-relaxed">
+                            {String(notice.description).replace(/<[^>]*>/g, "")}
+                          </p>
+                        )}
                         <div className="flex items-center gap-2 mt-2">
                           <span className={`text-[9px] uppercase tracking-wider font-bold px-1.5 py-0.5 rounded ${theme.bgClass} bg-opacity-10 ${theme.textClass}`}>
                             {notice.notice_type}

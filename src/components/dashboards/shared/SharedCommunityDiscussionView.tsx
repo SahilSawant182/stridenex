@@ -3,11 +3,15 @@ import { ArrowLeft, MessageSquare, Plus, Folder, Hash, Search, FileText, Send, U
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/context/ToastContext";
 import DashboardDynamicModal from "@/components/dashboards/shared/DashboardDynamicModal";
-import { createCategory, getPosts, createPost, getPostDetail, postComment, leaveCommunity, apiService, updateCommunityMemberStatus, removeCommunityMember, toggleCommentLike } from "@/services/api.services";
+import DeleteCommunityConfirmModal from "@/components/dashboards/shared/DeleteCommunityConfirmModal";
+import { parseBackendError } from "@/utils/error.utils";
+import { deleteCommunity, createCategory, getPosts, createPost, getPostDetail, postComment, leaveCommunity, apiService, updateCommunityMemberStatus, removeCommunityMember, toggleCommentLike } from "@/services/api.services";
 interface SharedCommunityDiscussionViewProps {
   community: any;
   onBack: () => void;
   onRefresh?: () => void;
+  /** Called after the community is deleted; falls back to onBack if not provided. */
+  onDeleted?: () => void;
 }
 
 const SUGGESTED_CATEGORIES = [
@@ -43,11 +47,31 @@ const SUGGESTED_CATEGORIES = [
   }
 ];
 
-export default function SharedCommunityDiscussionView({ community, onBack, onRefresh }: SharedCommunityDiscussionViewProps) {
+export default function SharedCommunityDiscussionView({ community, onBack, onRefresh, onDeleted }: SharedCommunityDiscussionViewProps) {
   const [activeTab, setActiveTab] = useState<"categories" | "discussions" | "members">("categories");
   const [searchQuery, setSearchQuery] = useState("");
   const [isCategoryModalOpen, setIsCategoryModalOpen] = useState(false);
   const [isSubmittingCategory, setIsSubmittingCategory] = useState(false);
+
+  const currentUserEmail = (typeof window !== "undefined"
+    ? (localStorage.getItem("currentUser") || localStorage.getItem("userEmail") || localStorage.getItem("email") || localStorage.getItem("user") || "")
+    : "").trim().toLowerCase();
+  const currentUserPrefix = currentUserEmail.includes("@") ? currentUserEmail.split("@")[0] : currentUserEmail;
+
+  const commOwner = (community?.community_owner || community?.owner || "").trim().toLowerCase();
+  const commOwnerPrefix = commOwner.includes("@") ? commOwner.split("@")[0] : commOwner;
+
+  const isOwner = Boolean(
+    currentUserEmail && commOwner && (
+      currentUserEmail === commOwner ||
+      (currentUserPrefix && commOwnerPrefix && currentUserPrefix === commOwnerPrefix)
+    )
+  );
+
+  // Strict (case-insensitive) email match used to gate deleting the community.
+  const isStrictOwner = Boolean(currentUserEmail && commOwner && currentUserEmail === commOwner);
+  const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
+  const [isDeletingCommunity, setIsDeletingCommunity] = useState(false);
 
   const [showCustomCategoryForm, setShowCustomCategoryForm] = useState(false);
   const [selectedSuggestedCategory, setSelectedSuggestedCategory] = useState<number | null>(null);
@@ -93,6 +117,10 @@ export default function SharedCommunityDiscussionView({ community, onBack, onRef
 
   const handleApproveMember = async (memberDocName: string) => {
     if (!memberDocName) return;
+    if (!isOwner) {
+      showToast("Only the community creator can approve members.", "error");
+      return;
+    }
     try {
       setApprovingMemberId(memberDocName);
       const response = await updateCommunityMemberStatus({
@@ -127,6 +155,10 @@ export default function SharedCommunityDiscussionView({ community, onBack, onRef
 
   const handleRemoveMember = async (memberDocName: string) => {
     if (!memberDocName) return;
+    if (!isOwner) {
+      showToast("Only the community creator can remove members.", "error");
+      return;
+    }
     try {
       setRemovingMemberId(memberDocName);
       const response = await removeCommunityMember({ name: memberDocName });
@@ -156,10 +188,26 @@ export default function SharedCommunityDiscussionView({ community, onBack, onRef
   const { showToast } = useToast();
 
   const handleCreateCategory = async (formData: Record<string, any>) => {
+    if (!isOwner) {
+      showToast("Only the community creator can add categories.", "error");
+      return;
+    }
+    const targetName = String(formData.category_name || "").trim();
+    if (!targetName) return;
+
+    const alreadyInCommunity = (community?.categories || []).some(
+      (c: any) => String(c.category_name || c.name || "").trim().toLowerCase() === targetName.toLowerCase()
+    );
+    if (alreadyInCommunity) {
+      const msg = "This category is already present in your community.";
+      showToast(msg, "info");
+      return;
+    }
+
     try {
       setIsSubmittingCategory(true);
       const response = await createCategory({
-        category_name: formData.category_name,
+        category_name: targetName,
         description: formData.description,
         parent_category: community.id || community.name,
       });
@@ -175,16 +223,17 @@ export default function SharedCommunityDiscussionView({ community, onBack, onRef
         onRefresh();
       }
     } catch (error: any) {
-      const errMsg = error?.response?.data?.message?.message || error?.response?.data?.message || error.message || "Failed to create category";
-      const finalMsg = typeof errMsg === 'string' ? errMsg : "Failed to create category";
-      showToast(finalMsg, "error");
-      alert(finalMsg);
+      showToast(parseBackendError(error, "Failed to create category"), "error");
     } finally {
       setIsSubmittingCategory(false);
     }
   };
 
   const handleCreateTag = async (formData: Record<string, any>) => {
+    if (!isOwner) {
+      showToast("Only the community creator can add tags.", "error");
+      return;
+    }
     try {
       setIsSubmittingTag(true);
       const response = await apiService.post(
@@ -203,10 +252,7 @@ export default function SharedCommunityDiscussionView({ community, onBack, onRef
         onRefresh();
       }
     } catch (error: any) {
-      const errMsg = error?.response?.data?.message?.message || error?.response?.data?.message || error.message || "Failed to create tag";
-      const finalMsg = typeof errMsg === 'string' ? errMsg : "Failed to create tag";
-      showToast(finalMsg, "error");
-      alert(finalMsg);
+      showToast(parseBackendError(error, "Failed to create tag"), "error");
     } finally {
       setIsSubmittingTag(false);
     }
@@ -286,8 +332,7 @@ export default function SharedCommunityDiscussionView({ community, onBack, onRef
         setPostDetails(detailResponse.data.data);
       }
     } catch (error: any) {
-      const errMsg = error?.response?.data?.message?.message || error?.response?.data?.message || error.message || "Failed to post comment";
-      showToast(typeof errMsg === 'string' ? errMsg : "Failed to post comment", "error");
+      showToast(parseBackendError(error, "Failed to post comment"), "error");
     } finally {
       setIsSubmittingComment(false);
     }
@@ -348,7 +393,7 @@ export default function SharedCommunityDiscussionView({ community, onBack, onRef
 
   useEffect(() => {
     if (selectedCategory) {
-      fetchPosts(selectedCategory.category_name || selectedCategory.name);
+      fetchPosts(selectedCategory.name || selectedCategory.category_name);
     }
   }, [selectedCategory]);
 
@@ -366,12 +411,13 @@ export default function SharedCommunityDiscussionView({ community, onBack, onRef
         return;
       }
 
+      const categoryId = selectedCategory.name || selectedCategory.category_name;
       const response = await createPost({
         community: community.id,
         user: studentEmail,
         content: newPostContent,
         post_type: "Text",
-        category: selectedCategory.category_name || selectedCategory.name
+        category: categoryId
       });
       
       if (response?.message?.success === false || response?.success === false) {
@@ -382,7 +428,7 @@ export default function SharedCommunityDiscussionView({ community, onBack, onRef
       showToast(typeof successMsg === 'string' ? successMsg : "Post created successfully!", "success");
       setNewPostContent("");
       // Refresh posts
-      fetchPosts(selectedCategory.category_name || selectedCategory.name);
+      fetchPosts(categoryId);
     } catch (error: any) {
       const errMsg = error?.response?.data?.message?.message || error?.response?.data?.message || error.message || "Failed to create post";
       const finalMsg = typeof errMsg === 'string' ? errMsg : "Failed to create post";
@@ -393,6 +439,24 @@ export default function SharedCommunityDiscussionView({ community, onBack, onRef
     }
   };
 
+
+  const handleDeleteCommunity = async () => {
+    const communityId = community?.id || community?.name;
+    if (!communityId) return;
+    setIsDeletingCommunity(true);
+    try {
+      const res = await deleteCommunity(communityId);
+      showToast(typeof res?.message === "string" ? res.message : "Community deleted successfully", "success");
+      setIsDeleteModalOpen(false);
+      if (onDeleted) onDeleted();
+      else onBack();
+    } catch (error: any) {
+      const errMsg = error?.response?.data?.message?.message || error?.response?.data?.message || error?.message || "Failed to delete community";
+      showToast(typeof errMsg === "string" ? errMsg : "Failed to delete community", "error");
+    } finally {
+      setIsDeletingCommunity(false);
+    }
+  };
 
   const categories = community?.categories || [];
   const tags = community?.tags || [];
@@ -428,6 +492,16 @@ export default function SharedCommunityDiscussionView({ community, onBack, onRef
             </span>
           </div>
         </div>
+        {isStrictOwner && (
+          <button
+            type="button"
+            onClick={() => setIsDeleteModalOpen(true)}
+            className="flex items-center gap-2 px-3 py-2 rounded-lg text-sm font-semibold text-red-600 border border-red-200 hover:bg-red-50 transition-colors"
+          >
+            <Trash2 className="w-4 h-4" />
+            <span className="hidden sm:inline">Delete Community</span>
+          </button>
+        )}
       </div>
 
       {/* Main Layout */}
@@ -463,7 +537,9 @@ export default function SharedCommunityDiscussionView({ community, onBack, onRef
           <div className="p-4 border-t border-slate-200">
             <div className="flex items-center justify-between mb-3">
               <h3 className="text-[10px] font-extrabold text-slate-400 uppercase tracking-widest">Categories</h3>
-              <Plus className="w-3 h-3 text-slate-400 cursor-pointer hover:text-slate-700" onClick={() => setIsCategoryModalOpen(true)} />
+              {isOwner && (
+                <Plus className="w-3 h-3 text-slate-400 cursor-pointer hover:text-slate-700" onClick={() => setIsCategoryModalOpen(true)} />
+              )}
             </div>
             <div className="space-y-1">
               {categories.length > 0 ? (
@@ -484,7 +560,9 @@ export default function SharedCommunityDiscussionView({ community, onBack, onRef
             <div className="flex items-center justify-between mb-3">
               <h3 className="text-[10px] font-extrabold text-slate-400 uppercase tracking-widest">Tags</h3>
               <div className="flex items-center gap-2">
-                <Plus className="w-3 h-3 text-slate-400 cursor-pointer hover:text-slate-700" onClick={() => setIsTagModalOpen(true)} />
+                {isOwner && (
+                  <Plus className="w-3 h-3 text-slate-400 cursor-pointer hover:text-slate-700" onClick={() => setIsTagModalOpen(true)} />
+                )}
                 <span className="text-slate-400 text-xs">▼</span>
               </div>
             </div>
@@ -778,6 +856,21 @@ export default function SharedCommunityDiscussionView({ community, onBack, onRef
               {/* Tab Content */}
               {activeTab === "categories" && (
                 <div className="space-y-4">
+                  {isOwner && (
+                    <div className="flex items-center justify-between md:hidden">
+                      <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                        Categories ({categories.length})
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setIsCategoryModalOpen(true)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-[#FF6B00] hover:bg-orange-600 text-white shadow-sm transition-colors"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        Add Category
+                      </button>
+                    </div>
+                  )}
                   {categories.length > 0 ? (
                     categories.map((cat: any, idx: number) => (
                       <div key={idx} onClick={() => setSelectedCategory(cat)} className="flex flex-col md:flex-row md:items-stretch bg-white border border-slate-200/80 rounded-xl overflow-hidden hover:border-[#FF6B00]/50 transition-all shadow-sm hover:shadow-md cursor-pointer group">
@@ -818,7 +911,19 @@ export default function SharedCommunityDiscussionView({ community, onBack, onRef
                     <div className="text-center py-10 bg-white rounded-xl border border-slate-200 shadow-sm">
                       <Folder className="w-10 h-10 text-slate-400 mx-auto mb-3" />
                       <h3 className="text-sm font-semibold text-slate-800 mb-1">No categories yet</h3>
-                      <p className="text-xs text-slate-500">This community doesn&apos;t have any categories defined.</p>
+                      <p className="text-xs text-slate-500">
+                        {isOwner ? "Add a discussion category to get started." : "This community doesn\u0027t have any categories defined."}
+                      </p>
+                      {isOwner && (
+                        <button
+                          type="button"
+                          onClick={() => setIsCategoryModalOpen(true)}
+                          className="mt-4 inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold bg-[#FF6B00] hover:bg-orange-600 text-white shadow-sm transition-colors"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          Add Category
+                        </button>
+                      )}
                     </div>
                   )}
                 </div>
@@ -857,49 +962,51 @@ export default function SharedCommunityDiscussionView({ community, onBack, onRef
                               {member.status || "Pending"}
                             </span>
 
-                            <div className="flex items-center gap-2">
-                              {isPending && (
+                            {isOwner && (
+                              <div className="flex items-center gap-2">
+                                {isPending && (
+                                  <button
+                                    onClick={() => handleApproveMember(memberId)}
+                                    disabled={isApproving || isRemoving}
+                                    className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-semibold shadow-sm transition-all flex items-center gap-1.5 disabled:opacity-50 active:scale-95 cursor-pointer"
+                                  >
+                                    {isApproving ? (
+                                      <>
+                                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                        Approving...
+                                      </>
+                                    ) : (
+                                      <>
+                                        <Check className="w-3.5 h-3.5" />
+                                        Approve
+                                      </>
+                                    )}
+                                  </button>
+                                )}
+                                
                                 <button
-                                  onClick={() => handleApproveMember(memberId)}
-                                  disabled={isApproving || isRemoving}
-                                  className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-semibold shadow-sm transition-all flex items-center gap-1.5 disabled:opacity-50 active:scale-95 cursor-pointer"
+                                  onClick={() => {
+                                    if (window.confirm("Are you sure you want to remove this member?")) {
+                                      handleRemoveMember(memberId);
+                                    }
+                                  }}
+                                  disabled={isRemoving || isApproving}
+                                  className="px-3 py-1.5 bg-red-50 hover:bg-red-100 text-red-600 border border-red-200 rounded-lg text-xs font-semibold shadow-sm transition-all flex items-center gap-1.5 disabled:opacity-50 active:scale-95 cursor-pointer"
                                 >
-                                  {isApproving ? (
+                                  {isRemoving ? (
                                     <>
                                       <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                                      Approving...
+                                      Removing...
                                     </>
                                   ) : (
                                     <>
-                                      <Check className="w-3.5 h-3.5" />
-                                      Approve
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                      Remove
                                     </>
                                   )}
                                 </button>
-                              )}
-                              
-                              <button
-                                onClick={() => {
-                                  if (window.confirm("Are you sure you want to remove this member?")) {
-                                    handleRemoveMember(memberId);
-                                  }
-                                }}
-                                disabled={isRemoving || isApproving}
-                                className="px-3 py-1.5 bg-red-50 hover:bg-red-100 text-red-600 border border-red-200 rounded-lg text-xs font-semibold shadow-sm transition-all flex items-center gap-1.5 disabled:opacity-50 active:scale-95 cursor-pointer"
-                              >
-                                {isRemoving ? (
-                                  <>
-                                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                                    Removing...
-                                  </>
-                                ) : (
-                                  <>
-                                    <Trash2 className="w-3.5 h-3.5" />
-                                    Remove
-                                  </>
-                                )}
-                              </button>
-                            </div>
+                              </div>
+                            )}
                           </div>
                         </div>
                       );
@@ -1076,6 +1183,14 @@ export default function SharedCommunityDiscussionView({ community, onBack, onRef
         loading={isSubmittingTag}
         headerIcon={Hash}
         submitText="Create Tag"
+      />
+
+      <DeleteCommunityConfirmModal
+        isOpen={isDeleteModalOpen}
+        communityName={community?.community_name || community?.name}
+        isDeleting={isDeletingCommunity}
+        onCancel={() => !isDeletingCommunity && setIsDeleteModalOpen(false)}
+        onConfirm={handleDeleteCommunity}
       />
 
     </div>

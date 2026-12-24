@@ -25,6 +25,7 @@ import {
 import { getJobProfiles, createJobProfile, updateJobProfile, getMasterData, createSkill, getDepartmentsByCourse, uploadFile } from "@/services/industry.services";
 import { useIndustry } from "@/context/IndustryContext";
 import DashboardDynamicModal, { DynamicField } from "@/components/dashboards/shared/DashboardDynamicModal";
+import SkillRecommendationsPanel, { uniqueSkills } from "@/components/dashboards/industry/SkillRecommendationsPanel";
 import { Pagination } from "@/components/ui/Pagination";
 import { useToast } from "@/context/ToastContext";
 import { useSearchParams } from "next/navigation";
@@ -153,6 +154,16 @@ export default function JobsTabContent() {
           console.error("Failed to create skill record:", err);
           throw err;
         }
+      },
+      renderAbove: (formData: any, setFieldValue: (fieldName: string, value: any) => void) => {
+        const current = Array.isArray(formData.skills_required) ? formData.skills_required : [];
+        return (
+          <SkillRecommendationsPanel
+            jobTitle={formData.job_title}
+            selectedSkills={current}
+            onAddSkills={(skills) => setFieldValue("skills_required", uniqueSkills([...current, ...skills]))}
+          />
+        );
       }
     },
     { name: "job_description", label: "Job Description", type: "textarea", icon: FileText, required: true, colSpan: 2, placeholder: "Describe the roles and responsibilities..." },
@@ -232,7 +243,7 @@ export default function JobsTabContent() {
         course: Array.isArray(formData.course) ? formData.course : (formData.course ? [formData.course] : []),
         department: Array.isArray(formData.department) ? formData.department : (formData.department ? [formData.department] : []),
         skills_required: Array.isArray(formData.skills_required)
-          ? formData.skills_required.map((s: string) => ({ skill: s }))
+          ? uniqueSkills(formData.skills_required).map((s) => ({ skill: s }))
           : []
       };
 

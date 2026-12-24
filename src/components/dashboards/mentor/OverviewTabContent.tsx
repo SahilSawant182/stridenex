@@ -251,7 +251,7 @@ export default function OverviewTabContent() {
       topic: s.topic || "Session",
       date: `${dateStr} ${timeStr}`,
       duration: `${s.duration} min`,
-      type: "Mentorship",
+      type: s.offering_type || "Mentorship",
       color,
       meeting_link: s.meeting_link
     };
@@ -317,8 +317,8 @@ export default function OverviewTabContent() {
     },
     {
       label: "AVERAGE RATING",
-      value: dashboardStats?.this_month?.five_star_reviews ? "5/5" : "0/5",
-      trend: `from ${dashboardStats?.this_month?.five_star_reviews || 0} reviews`,
+      value: Number(dashboardStats?.avg_rating ?? 0) > 0 ? `${Number(dashboardStats.avg_rating).toFixed(1)}/5` : "0/5",
+      trend: `from ${dashboardStats?.total_reviews ?? 0} ${dashboardStats?.total_reviews === 1 ? "review" : "reviews"}`,
       trendUp: true,
       icon: Star,
       iconBg: "bg-yellow-50",
