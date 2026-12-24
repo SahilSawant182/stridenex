@@ -1,4 +1,4 @@
-import { apiService } from "./api.services";
+import { apiService, BASE_DOMAIN } from "./api.services";
 import { request, requestMessage } from "./frappe";
 
 /*
@@ -83,13 +83,27 @@ export interface Deliverable {
 }
 
 export type LmsResourceType = "Full Course" | "Chapter" | "Lesson" | "Video" | "External Link";
+/** An LMS course / chapter / lesson / video (or external link) recommended for a gate, milestone or task. */
 export interface LmsResource {
   name: string;
+  entity_type?: "Template" | "Gate" | "Milestone" | "Task";
+  entity_ref?: string;
   resource_type: LmsResourceType;
   title: string;
+  lms_course?: string | null;
+  course_title?: string | null;
+  /** Cover image, already resolved to an absolute URL (null = draw a placeholder). */
+  image?: string | null;
+  short_introduction?: string | null;
+  lessons_count?: number;
+  course_chapter?: string | null;
+  course_lesson?: string | null;
+  external_url?: string | null;
+  /** Safe to put in an href: /lms/… paths stay relative (served by the LMS app), spaces are encoded. */
   url: string | null;
   topic_label: string | null;
   priority: "Recommended" | "Mandatory" | "Reference";
+  sequence?: number;
 }
 
 export const GATE_STATUSES = ["Locked", "In Progress", "Eligible for Review", "Under Review", "Rework Required", "Approved", "Hold", "Not Approved"] as const;
@@ -336,15 +350,53 @@ export const toDeliverable = (d: Partial<Deliverable>): Deliverable => ({
 });
 const toDeliverables = (v: unknown) => (Array.isArray(v) ? v.filter((d) => d?.name).map(toDeliverable) : []);
 
-const toResource = (r: Partial<LmsResource> & { external_url?: string }): LmsResource => ({
+/** Frappe file paths ("/files/cover.png") live on the backend domain. */
+const FILE_HOST = BASE_DOMAIN.replace(/\/+$/, "") || "https://devstridenex.quantcloud.in";
+export const resolveFileUrl = (v: unknown): string | null => {
+  const s = str(v)?.trim();
+  if (!s) return null;
+  if (/^(https?:)?\/\//i.test(s) || s.startsWith("data:")) return s;
+  return `${FILE_HOST}${s.startsWith("/") ? "" : "/"}${s}`;
+};
+
+/**
+ * Lesson names can contain spaces ("/lms/courses/mern-stack/learn/lesson/95842 intro").
+ * Encode once (decode first so an already-encoded URL isn't double-encoded). Only web links
+ * and site-relative paths are kept, so a stray "javascript:" value can't end up in an href.
+ */
+export const safeHref = (v: unknown): string | null => {
+  const s = str(v)?.trim();
+  if (!s) return null;
+  let out = s;
+  try {
+    out = encodeURI(decodeURI(s));
+  } catch {
+    out = encodeURI(s);
+  }
+  return /^https?:\/\//i.test(out) || (out.startsWith("/") && !out.startsWith("//")) ? out : null;
+};
+
+const toResource = (r: Partial<LmsResource>): LmsResource => ({
   name: r.name ?? "",
+  entity_type: r.entity_type,
+  entity_ref: r.entity_ref,
   resource_type: (["Full Course", "Chapter", "Lesson", "Video", "External Link"] as const).includes(r.resource_type as LmsResourceType) ? (r.resource_type as LmsResourceType) : "External Link",
-  title: r.title || r.topic_label || "Learning resource",
-  url: str(r.url) ?? str(r.external_url),
+  title: r.title || r.course_title || r.topic_label || "Learning resource",
+  lms_course: str(r.lms_course),
+  course_title: str(r.course_title),
+  image: resolveFileUrl(r.image),
+  short_introduction: str(r.short_introduction),
+  lessons_count: num(r.lessons_count),
+  course_chapter: str(r.course_chapter),
+  course_lesson: str(r.course_lesson),
+  external_url: str(r.external_url),
+  url: safeHref(r.url) ?? safeHref(r.external_url),
   topic_label: str(r.topic_label),
   priority: r.priority === "Mandatory" || r.priority === "Reference" ? r.priority : "Recommended",
+  sequence: optNum(r.sequence),
 });
-const toResources = (v: unknown) => (Array.isArray(v) ? v.filter((r) => r?.name || r?.title).map(toResource) : []);
+const toResources = (v: unknown) =>
+  (Array.isArray(v) ? v.filter((r) => r?.name || r?.title).map(toResource) : []).sort((a, b) => (a.sequence ?? 999) - (b.sequence ?? 999));
 
 const toGate = (g: Partial<BusinessGate>): BusinessGate => ({
   name: g.name ?? "",

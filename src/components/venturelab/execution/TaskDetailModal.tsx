@@ -24,7 +24,8 @@ import Prerequisites from "./prerequisites";
 import { RANGE_ERROR, dueInfo, fmtDay, isBadRange } from "./dates";
 import { AssigneeChip, type AssigneeOption } from "./assignee";
 import { LeverTag } from "./levers";
-import { DeliverableList, DeliverableModal, ResourceChips, type EvidenceInput } from "./deliverables";
+import { DeliverableList, DeliverableModal, type EvidenceInput } from "./deliverables";
+import { LmsResourceCards } from "./LmsResourceCards";
 import { milestoneLabel } from "./labels";
 
 export interface TaskDetailActions {
@@ -518,7 +519,7 @@ export default function TaskDetailModal({
                 <h3 id="vl-td-learn" className={label}>
                   Recommended learning
                 </h3>
-                <ResourceChips resources={task.recommended_resources} className="mt-2" />
+                <LmsResourceCards resources={task.recommended_resources} variant="stack" className="mt-2" />
               </section>
             )}
 
