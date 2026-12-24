@@ -1,55 +1,12 @@
 "use client";
 
 import { useState } from "react";
-import { BookOpen, CheckCircle2, ExternalLink, FileText, FileUp, GraduationCap, Link2, Loader2, PlayCircle, RotateCcw, Send, Type, Upload, type LucideIcon } from "lucide-react";
-import type { Deliverable, LmsResource, LmsResourceType, SubmissionType } from "@/services/execution.services";
+import { CheckCircle2, FileText, FileUp, Link2, Loader2, RotateCcw, Send, Type, Upload, type LucideIcon } from "lucide-react";
+import type { Deliverable, SubmissionType } from "@/services/execution.services";
 import { cn } from "@/lib/utils";
 import { useToast } from "@/context/ToastContext";
 import { Modal, VLButton, inputClass } from "../shared/primitives";
 import { errMsg } from "./useExecution";
-
-/* ---------------- Recommended learning ---------------- */
-
-const RESOURCE_ICON: Record<LmsResourceType, LucideIcon> = {
-  "Full Course": GraduationCap,
-  Chapter: BookOpen,
-  Lesson: FileText,
-  Video: PlayCircle,
-  "External Link": ExternalLink,
-};
-
-/** LMS resources as chips; each opens in a new tab. */
-export function ResourceChips({ resources, empty, className }: { resources?: LmsResource[]; empty?: string; className?: string }) {
-  if (!resources?.length) return empty ? <p className={cn("text-xs text-slate-500", className)}>{empty}</p> : null;
-  return (
-    <ul data-resources={resources.length} className={cn("flex flex-wrap gap-1.5", className)}>
-      {resources.map((r) => {
-        const Icon = RESOURCE_ICON[r.resource_type];
-        const body = (
-          <>
-            <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden />
-            <span className="min-w-0 truncate">{r.title}</span>
-            {r.priority === "Mandatory" && <span className="shrink-0 rounded bg-rose-100 px-1 text-[9px] font-extrabold uppercase text-rose-700">Must</span>}
-          </>
-        );
-        const cls = "inline-flex max-w-full items-center gap-1.5 rounded-full bg-sky-50 px-2.5 py-1 text-[11px] font-bold text-sky-800 ring-1 ring-inset ring-sky-100";
-        return (
-          <li key={r.name || r.title} className="max-w-full">
-            {r.url ? (
-              <a href={r.url} target="_blank" rel="noopener noreferrer" data-resource={r.name} title={`${r.resource_type}: ${r.title}`} className={cn(cls, "relative z-10 hover:bg-sky-100")}>
-                {body}
-              </a>
-            ) : (
-              <span className={cls} title={r.resource_type}>
-                {body}
-              </span>
-            )}
-          </li>
-        );
-      })}
-    </ul>
-  );
-}
 
 /* ---------------- Deliverables ---------------- */
 

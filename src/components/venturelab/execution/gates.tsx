@@ -5,7 +5,8 @@ import { AlertTriangle, BadgeCheck, CheckCircle2, ChevronDown, Circle, Clock, Ey
 import type { BusinessGate, Deliverable, GateStatus } from "@/services/execution.services";
 import { cn } from "@/lib/utils";
 import { Modal, VLButton, inputClass } from "../shared/primitives";
-import { DeliverableList, ResourceChips, isSubmitted } from "./deliverables";
+import { DeliverableList, isSubmitted } from "./deliverables";
+import { LmsResourceCards } from "./LmsResourceCards";
 
 export const GATE_META: Record<GateStatus, { label: string; icon: LucideIcon; pill: string; badge: string; bar: string }> = {
   Locked: { label: "Locked", icon: Lock, pill: "border-dashed border-slate-200 bg-slate-50 text-slate-400", badge: "bg-slate-100 text-slate-500 ring-slate-200", bar: "bg-slate-300" },
@@ -304,10 +305,6 @@ export function GatePanel({
                 </ul>
               </div>
             )}
-            <div>
-              <h4 className={section}>Recommended learning</h4>
-              <ResourceChips resources={gate.recommended_resources} empty="No learning resources linked to this gate yet." className="mt-1.5" />
-            </div>
           </div>
           <div className="min-w-0">
             <h4 className={section}>
@@ -321,6 +318,14 @@ export function GatePanel({
             <div className="mt-1.5">
               <DeliverableList deliverables={gate.deliverables} readOnly={readOnly || gate.status === "Locked"} onSubmit={onEvidence} compact />
             </div>
+          </div>
+          {/* Full width so the cards get 1 / 2 / 3 columns. */}
+          <div className="min-w-0 lg:col-span-2" data-gate-learning>
+            <h4 className={section}>
+              Recommended learning
+              {gate.recommended_resources.length > 0 && <span className="ml-1.5 normal-case tracking-normal text-slate-400">· {gate.recommended_resources.length}</span>}
+            </h4>
+            <LmsResourceCards resources={gate.recommended_resources} variant="grid" empty="No learning resources linked to this gate yet." className="mt-2" />
           </div>
         </div>
       )}

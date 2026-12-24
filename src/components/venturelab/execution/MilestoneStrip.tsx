@@ -9,7 +9,8 @@ import { Dropdown, DropdownContent, DropdownItem, DropdownLabel, DropdownSeparat
 import { dueInfo } from "./dates";
 import { milestoneTitle } from "./labels";
 export { milestoneLabel, milestoneTitle } from "./labels";
-import { ResourceChips, isSubmitted } from "./deliverables";
+import { isSubmitted } from "./deliverables";
+import { LmsResourceCards } from "./LmsResourceCards";
 
 
 export const MILESTONE_STATUS_META: Record<MilestoneStatus, { icon: LucideIcon; badge: string; bar: string; dot: string }> = {
@@ -180,7 +181,7 @@ function MilestoneCard({
             </span>
           )}
         </p>
-        <ResourceChips resources={m.recommended_resources} className="relative z-10 mt-2" />
+        <LmsResourceCards resources={m.recommended_resources} variant="compact" max={2} className="mt-2" />
 
         <div className="mt-3">
           <div className="flex items-center justify-between text-[11px] font-semibold text-slate-500">
