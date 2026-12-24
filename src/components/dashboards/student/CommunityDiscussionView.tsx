@@ -52,12 +52,14 @@ export default function CommunityDiscussionView({ community, onBack, onRefresh }
 
   const [showCustomCategoryForm, setShowCustomCategoryForm] = useState(false);
   const [selectedSuggestedCategory, setSelectedSuggestedCategory] = useState<number | null>(null);
+  const [categoryError, setCategoryError] = useState("");
   const [customCategoryName, setCustomCategoryName] = useState("");
   const [customCategoryDescription, setCustomCategoryDescription] = useState("");
 
   useEffect(() => {
     if (!isCategoryModalOpen) {
       setShowCustomCategoryForm(false);
+      setCategoryError("");
       setSelectedSuggestedCategory(null);
       setCustomCategoryName("");
       setCustomCategoryDescription("");
@@ -127,18 +129,28 @@ export default function CommunityDiscussionView({ community, onBack, onRefresh }
 
   const { showToast } = useToast();
 
+  const isCategoryAdded = (name: string) =>
+    (community?.categories || []).some(
+      (c: any) => String(c.category_name || c.name || "").trim().toLowerCase() === name.trim().toLowerCase()
+    );
+
+  const suggestionDisabled =
+    isSubmittingCategory ||
+    selectedSuggestedCategory === null ||
+    isCategoryAdded(SUGGESTED_CATEGORIES[selectedSuggestedCategory].name);
+
   const handleCreateCategory = async (formData: Record<string, any>) => {
     const targetName = String(formData.category_name || "").trim();
     if (!targetName) return;
 
-    const alreadyInCommunity = (community?.categories || []).some(
-      (c: any) => String(c.category_name || c.name || "").trim().toLowerCase() === targetName.toLowerCase()
-    );
-    if (alreadyInCommunity) {
-      showToast("This category is already present in your community.", "info");
+    if (isCategoryAdded(targetName)) {
+      const msg = "This category is already present in your community.";
+      setCategoryError(msg);
+      showToast(msg, "info");
       return;
     }
 
+    setCategoryError("");
     try {
       setIsSubmittingCategory(true);
       const response = await createCategory({
@@ -160,7 +172,9 @@ export default function CommunityDiscussionView({ community, onBack, onRefresh }
         window.location.reload();
       }
     } catch (error: any) {
-      showToast(parseBackendError(error, "Failed to create category"), "error");
+      const message = parseBackendError(error, "Failed to create category");
+      setCategoryError(message);
+      showToast(message, "error");
     } finally {
       setIsSubmittingCategory(false);
     }
@@ -831,6 +845,11 @@ export default function CommunityDiscussionView({ community, onBack, onRefresh }
         headerIcon={Folder}
       >
         <div className="space-y-6">
+          {categoryError && (
+            <div role="alert" className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+              {categoryError}
+            </div>
+          )}
           {!showCustomCategoryForm ? (
             <>
               <div>
@@ -839,13 +858,21 @@ export default function CommunityDiscussionView({ community, onBack, onRefresh }
                 </p>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4 max-h-[360px] overflow-y-auto pr-1">
                   {SUGGESTED_CATEGORIES.map((suggested, index) => {
-                    const isSelected = selectedSuggestedCategory === index;
+                    const alreadyAdded = isCategoryAdded(suggested.name);
+                    const isSelected = !alreadyAdded && selectedSuggestedCategory === index;
                     return (
                       <button
                         key={suggested.name}
-                        onClick={() => setSelectedSuggestedCategory(index)}
+                        type="button"
+                        disabled={alreadyAdded}
+                        onClick={() => {
+                          setCategoryError("");
+                          setSelectedSuggestedCategory(index);
+                        }}
                         className={`text-left p-4 rounded-2xl border transition-all duration-200 focus:outline-none flex gap-3 ${
-                          isSelected
+                          alreadyAdded
+                            ? "cursor-not-allowed border-slate-200 bg-slate-100"
+                            : isSelected
                             ? "border-[#FF6B00] bg-orange-50/40 shadow-sm"
                             : "border-slate-200 hover:border-slate-300 hover:bg-slate-50/50"
                         }`}
@@ -856,6 +883,11 @@ export default function CommunityDiscussionView({ community, onBack, onRefresh }
                         <div className="space-y-1">
                           <h4 className="text-sm font-semibold text-slate-800 flex items-center gap-1.5">
                             {suggested.name}
+                            {alreadyAdded && (
+                              <span className="rounded-full bg-emerald-100 px-2 py-1 text-xs text-emerald-800">
+                                Already Added
+                              </span>
+                            )}
                             {isSelected && (
                               <span className="inline-block w-2 h-2 rounded-full bg-[#FF6B00]" />
                             )}
@@ -873,13 +905,17 @@ export default function CommunityDiscussionView({ community, onBack, onRefresh }
               <div className="flex flex-col sm:flex-row items-center gap-3 pt-2 border-t border-slate-100">
                 <div className="flex-1" />
                 <button
-                  onClick={() => setShowCustomCategoryForm(true)}
+                  type="button"
+                  onClick={() => {
+                    setCategoryError("");
+                    setShowCustomCategoryForm(true);
+                  }}
                   className="w-full sm:w-auto px-4 py-2 border border-[#FF6B00] hover:bg-orange-50/50 text-[#FF6B00] rounded-xl text-xs font-semibold transition-all active:scale-95 text-center"
                 >
                   Create Custom Category
                 </button>
                 <button
-                  disabled={selectedSuggestedCategory === null || isSubmittingCategory}
+                  disabled={suggestionDisabled}
                   onClick={async () => {
                     if (selectedSuggestedCategory === null) return;
                     const cat = SUGGESTED_CATEGORIES[selectedSuggestedCategory];
@@ -889,7 +925,7 @@ export default function CommunityDiscussionView({ community, onBack, onRefresh }
                     });
                   }}
                   className={`w-full sm:w-auto px-5 py-2 rounded-xl text-xs font-bold transition-all text-center flex items-center justify-center ${
-                    selectedSuggestedCategory === null
+                    suggestionDisabled
                       ? "bg-slate-100 text-slate-400 cursor-not-allowed"
                       : "bg-[#FF6B00] hover:bg-orange-600 text-white shadow-md shadow-orange-500/20 active:scale-95"
                   }`}
@@ -912,7 +948,10 @@ export default function CommunityDiscussionView({ community, onBack, onRefresh }
                     <input
                       type="text"
                       value={customCategoryName}
-                      onChange={(e) => setCustomCategoryName(e.target.value)}
+                      onChange={(e) => {
+                        setCategoryError("");
+                        setCustomCategoryName(e.target.value);
+                      }}
                       placeholder="e.g., Marketing, General Q&A"
                       className="w-full px-4 py-2.5 bg-slate-50/50 hover:bg-slate-50 focus:bg-white border border-slate-200 rounded-xl text-sm transition-all focus:outline-none focus:ring-1 focus:ring-[#FF6B00] focus:border-[#FF6B00]"
                     />
@@ -934,7 +973,11 @@ export default function CommunityDiscussionView({ community, onBack, onRefresh }
 
               <div className="flex flex-col sm:flex-row items-center gap-3 pt-2 border-t border-slate-100">
                 <button
-                  onClick={() => setShowCustomCategoryForm(false)}
+                  type="button"
+                  onClick={() => {
+                    setCategoryError("");
+                    setShowCustomCategoryForm(false);
+                  }}
                   className="w-full sm:w-auto px-4 py-2 border border-slate-200 hover:bg-slate-50 text-slate-600 rounded-xl text-xs font-semibold transition-all active:scale-95 text-center"
                 >
                   Back to Suggestions
