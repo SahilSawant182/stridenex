@@ -142,7 +142,10 @@ const apiRequest = async (config: AxiosRequestConfig) => {
       config.url.includes("send_mobile_otp") ||
       config.url.includes("validate_mobile_otp") ||
       config.url.includes("send_verification_otp") ||
-      config.url.includes("verify_verification_otp"));
+      config.url.includes("verify_verification_otp") ||
+      config.url.includes("request_web_deletion_otp") ||
+      config.url.includes("verify_web_deletion_otp") ||
+      (config.url.includes("confirm_account_deletion") && Boolean(config.data?.deletion_token)));
 
   let resolvedAuthHeader: string | null = null;
   if (!isAuthRoute) {

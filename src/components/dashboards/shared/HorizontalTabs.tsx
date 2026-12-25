@@ -185,7 +185,10 @@ export default function HorizontalTabs({ role }: HorizontalTabsProps) {
             ? pathname === tab.path
             : (pathname === tab.path || pathname?.startsWith(`${tab.path}/`));
 
-          const isLocked = isStudentWithoutPlan && tab.path !== "/student/dashboard/plans";
+          const isLocked =
+            isStudentWithoutPlan &&
+            tab.path !== "/student/dashboard/plans" &&
+            tab.path !== "/student/dashboard/support";
 
           return (
             <Link

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useMemo, useRef } from "react";
 import { ArrowLeft, MessageSquare, Plus, Folder, Hash, Search, FileText, Send, User, X, Heart, Check, Loader2, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/context/ToastContext";
@@ -50,6 +50,11 @@ const SUGGESTED_CATEGORIES = [
 export default function SharedCommunityDiscussionView({ community, onBack, onRefresh, onDeleted }: SharedCommunityDiscussionViewProps) {
   const [activeTab, setActiveTab] = useState<"categories" | "discussions" | "members">("categories");
   const [searchQuery, setSearchQuery] = useState("");
+  const [debouncedSearchQuery, setDebouncedSearchQuery] = useState("");
+  const [categoryPostQuery, setCategoryPostQuery] = useState("");
+  const [communityPostsCache, setCommunityPostsCache] = useState<any[]>([]);
+  const [isSearchingDiscussions, setIsSearchingDiscussions] = useState(false);
+  const loadedPostsKeyRef = useRef<string>("");
   const [isCategoryModalOpen, setIsCategoryModalOpen] = useState(false);
   const [isSubmittingCategory, setIsSubmittingCategory] = useState(false);
 
@@ -405,10 +410,64 @@ export default function SharedCommunityDiscussionView({ community, onBack, onRef
   };
 
   useEffect(() => {
+    setCategoryPostQuery("");
     if (selectedCategory) {
       fetchPosts(selectedCategory.name || selectedCategory.category_name);
     }
   }, [selectedCategory]);
+
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedSearchQuery(searchQuery.trim()), 250);
+    return () => clearTimeout(t);
+  }, [searchQuery]);
+
+  useEffect(() => {
+    loadedPostsKeyRef.current = "";
+    setCommunityPostsCache([]);
+    setSearchQuery("");
+    setDebouncedSearchQuery("");
+  }, [community?.id, community?.name]);
+
+  useEffect(() => {
+    const q = debouncedSearchQuery.trim();
+    const cats = community?.categories || [];
+    const commId = community?.id || community?.name;
+    const cacheKey = `${commId || ""}::${cats.length}`;
+    if (q.length < 2 || !commId || cats.length === 0) return;
+    if (loadedPostsKeyRef.current === cacheKey) return;
+
+    let cancelled = false;
+    const loadAllCategoryPosts = async () => {
+      setIsSearchingDiscussions(true);
+      try {
+        const results = await Promise.allSettled(
+          cats.map(async (cat: any) => {
+            const catId = cat.name || cat.category_name;
+            const res = await getPosts({ community: commId, category: catId });
+            const items = res?.message?.data || res?.data || [];
+            return Array.isArray(items)
+              ? items.map((p: any) => ({
+                  ...p,
+                  _categoryObj: cat,
+                  _categoryLabel: cat.category_name || cat.name || catId,
+                }))
+              : [];
+          })
+        );
+        if (cancelled) return;
+        const flattened = results.flatMap((r) => (r.status === "fulfilled" ? r.value : []));
+        setCommunityPostsCache(flattened);
+        loadedPostsKeyRef.current = cacheKey;
+      } finally {
+        if (!cancelled) setIsSearchingDiscussions(false);
+      }
+    };
+
+    loadAllCategoryPosts();
+    return () => {
+      cancelled = true;
+    };
+  }, [debouncedSearchQuery, community?.id, community?.name, community?.categories]);
 
   const handleCreatePost = async () => {
     if (!newPostContent.trim()) {
@@ -440,6 +499,7 @@ export default function SharedCommunityDiscussionView({ community, onBack, onRef
       const successMsg = response?.message?.message || response?.data?.message || "Post created successfully!";
       showToast(typeof successMsg === 'string' ? successMsg : "Post created successfully!", "success");
       setNewPostContent("");
+      loadedPostsKeyRef.current = "";
       // Refresh posts
       fetchPosts(categoryId);
     } catch (error: any) {
@@ -473,6 +533,47 @@ export default function SharedCommunityDiscussionView({ community, onBack, onRef
 
   const categories = community?.categories || [];
   const tags = community?.tags || [];
+  const normalizedSearch = searchQuery.trim().toLowerCase();
+  const normalizedPostSearch = categoryPostQuery.trim().toLowerCase();
+
+  const filteredCategories = useMemo(() => {
+    if (!normalizedSearch) return categories;
+    return categories.filter((cat: any) => {
+      const catName = String(cat.category_name || cat.name || "").toLowerCase();
+      const catDesc = String(cat.description || "").toLowerCase();
+      return catName.includes(normalizedSearch) || catDesc.includes(normalizedSearch);
+    });
+  }, [categories, normalizedSearch]);
+
+  const filteredMembers = useMemo(() => {
+    if (!normalizedSearch) return membersList;
+    return membersList.filter((m: any) => {
+      const name = String(m.member || m.name || m.id || "").toLowerCase();
+      const role = String(m.role || "").toLowerCase();
+      const status = String(m.status || "").toLowerCase();
+      return name.includes(normalizedSearch) || role.includes(normalizedSearch) || status.includes(normalizedSearch);
+    });
+  }, [membersList, normalizedSearch]);
+
+  const matchingDiscussionPosts = useMemo(() => {
+    const q = debouncedSearchQuery.trim().toLowerCase();
+    if (q.length < 2) return [];
+    return communityPostsCache.filter((post: any) => {
+      const content = String(post.content || "").toLowerCase();
+      const author = String(post.author || post.user || "").toLowerCase();
+      const catLabel = String(post._categoryLabel || "").toLowerCase();
+      return content.includes(q) || author.includes(q) || catLabel.includes(q);
+    });
+  }, [communityPostsCache, debouncedSearchQuery]);
+
+  const filteredCategoryPosts = useMemo(() => {
+    if (!normalizedPostSearch) return posts;
+    return posts.filter((post: any) => {
+      const content = String(post.content || "").toLowerCase();
+      const author = String(post.author || post.user || "").toLowerCase();
+      return content.includes(normalizedPostSearch) || author.includes(normalizedPostSearch);
+    });
+  }, [posts, normalizedPostSearch]);
 
   return (
     <div className="flex flex-col h-screen w-full bg-slate-50 text-slate-800">
@@ -518,9 +619,9 @@ export default function SharedCommunityDiscussionView({ community, onBack, onRef
       </div>
 
       {/* Main Layout */}
-      <div className="flex flex-1 overflow-hidden">
+      <div className="flex flex-1 min-h-0 overflow-hidden">
         {/* Left Sidebar */}
-        <div className="w-64 flex-shrink-0 border-r border-slate-200 bg-white flex flex-col hidden md:flex overflow-y-auto">
+        <div className="w-64 flex-shrink-0 border-r border-slate-200 bg-white hidden md:flex flex-col min-h-0 overflow-y-auto">
           {/* Navigation */}
           <div className="p-4">
             <h3 className="text-[10px] font-extrabold text-slate-400 uppercase tracking-widest mb-3">Navigation</h3>
@@ -594,9 +695,9 @@ export default function SharedCommunityDiscussionView({ community, onBack, onRef
         </div>
 
         {/* Main Content Area */}
-        <div className="flex-1 flex flex-col min-w-0 bg-slate-50 relative">
+        <div className="flex-1 flex flex-col min-w-0 min-h-0 bg-slate-50 relative">
           {selectedPost ? (
-            <div className="flex-1 flex flex-col h-full bg-slate-50">
+            <div className="flex-1 flex flex-col h-full min-h-0 bg-slate-50">
               <div className="p-6 flex-1 overflow-y-auto">
                 {isFetchingPostDetails ? (
                   <div className="flex justify-center p-8">
@@ -734,21 +835,41 @@ export default function SharedCommunityDiscussionView({ community, onBack, onRef
               )}
             </div>
           ) : selectedCategory ? (
-            <div className="flex flex-col h-full bg-slate-50">
+            <div className="flex flex-col h-full min-h-0 bg-slate-50">
               {/* Category Header */}
-              <div className="flex items-center gap-4 px-6 py-4 border-b border-slate-200 bg-white shadow-sm">
-                <button 
-                  onClick={() => setSelectedCategory(null)}
-                  className="flex items-center gap-2 text-slate-500 hover:text-slate-900 transition-colors text-sm font-semibold"
-                >
-                  <ArrowLeft className="w-4 h-4" />
-                  Back to Categories
-                </button>
-                <div className="flex items-center gap-3 border-l border-slate-200 pl-4">
-                  <Folder className="w-5 h-5 text-blue-500" />
-                  <div>
-                    <h2 className="text-lg font-bold text-slate-850 leading-tight">{selectedCategory.category_name || selectedCategory.name}</h2>
+              <div className="flex flex-wrap items-center justify-between gap-3 px-6 py-4 border-b border-slate-200 bg-white shadow-sm">
+                <div className="flex items-center gap-4 min-w-0">
+                  <button 
+                    onClick={() => setSelectedCategory(null)}
+                    className="flex items-center gap-2 text-slate-500 hover:text-slate-900 transition-colors text-sm font-semibold shrink-0"
+                  >
+                    <ArrowLeft className="w-4 h-4" />
+                    Back to Categories
+                  </button>
+                  <div className="flex items-center gap-3 border-l border-slate-200 pl-4 min-w-0">
+                    <Folder className="w-5 h-5 text-blue-500 shrink-0" />
+                    <h2 className="text-lg font-bold text-slate-850 leading-tight truncate">{selectedCategory.category_name || selectedCategory.name}</h2>
                   </div>
+                </div>
+                <div className="relative w-full sm:w-64">
+                  <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
+                  <input
+                    type="text"
+                    placeholder="Search posts..."
+                    value={categoryPostQuery}
+                    onChange={(e) => setCategoryPostQuery(e.target.value)}
+                    className="w-full bg-slate-50 border border-slate-200 rounded-full py-1.5 pl-9 pr-8 text-sm text-slate-800 placeholder-slate-400 focus:outline-none focus:bg-white focus:border-[#FF6B00] transition-colors"
+                  />
+                  {categoryPostQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setCategoryPostQuery("")}
+                      aria-label="Clear post search"
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
                 </div>
               </div>
 
@@ -758,8 +879,8 @@ export default function SharedCommunityDiscussionView({ community, onBack, onRef
                   <div className="flex justify-center p-8">
                     <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-[#FF6B00]"></div>
                   </div>
-                ) : posts.length > 0 ? (
-                  posts.map((post: any, idx: number) => (
+                ) : filteredCategoryPosts.length > 0 ? (
+                  filteredCategoryPosts.map((post: any, idx: number) => (
                     <div 
                       key={idx} 
                       className="bg-white border border-slate-200/65 rounded-xl p-5 flex gap-4 cursor-pointer hover:border-[#FF6B00]/50 shadow-sm hover:shadow-md transition-all duration-200"
@@ -823,130 +944,203 @@ export default function SharedCommunityDiscussionView({ community, onBack, onRef
               </div>
             </div>
           ) : (
-            <div className="max-w-5xl w-full mx-auto p-6 md:p-8">
-              {/* Header / Title */}
-              <div className="mb-8">
-                <h2 className="text-3xl font-extrabold text-slate-800 mb-4 tracking-tight">
-                  Welcome to {community.community_name || community.name} discussions!
-                </h2>
-                <div className="flex items-start justify-between gap-6">
-                  <p className="text-sm text-slate-500 max-w-2xl leading-relaxed">
-                    {community.description || "A central space to collaborate, find support, ask technical questions, and share resources with fellow members."}
-                  </p>
-                  <div className="relative hidden md:block">
-                    <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
-                    <input 
-                      type="text" 
-                      placeholder="Search discussions..." 
-                      value={searchQuery}
-                      onChange={(e) => setSearchQuery(e.target.value)}
-                      className="w-64 bg-white border border-slate-200 rounded-full py-2 pl-10 pr-4 text-sm text-slate-800 placeholder-slate-400 focus:outline-none focus:border-[#FF6B00] transition-colors"
-                    />
+            <div className="flex-1 min-h-0 overflow-y-auto">
+              <div className="max-w-5xl w-full mx-auto p-6 md:p-8">
+                {/* Header / Title */}
+                <div className="mb-8">
+                  <h2 className="text-3xl font-extrabold text-slate-800 mb-4 tracking-tight">
+                    Welcome to {community.community_name || community.name} discussions!
+                  </h2>
+                  <div className="flex flex-col md:flex-row md:items-start justify-between gap-4 md:gap-6">
+                    <p className="text-sm text-slate-500 max-w-2xl leading-relaxed">
+                      {community.description || "A central space to collaborate, find support, ask technical questions, and share resources with fellow members."}
+                    </p>
+                    <div className="relative w-full md:w-72 flex-shrink-0">
+                      <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
+                      <input 
+                        type="text" 
+                        placeholder="Search discussions..." 
+                        value={searchQuery}
+                        onChange={(e) => setSearchQuery(e.target.value)}
+                        className="w-full bg-white border border-slate-200 rounded-full py-2 pl-10 pr-9 text-sm text-slate-800 placeholder-slate-400 focus:outline-none focus:border-[#FF6B00] transition-colors"
+                      />
+                      {searchQuery && (
+                        <button
+                          type="button"
+                          onClick={() => setSearchQuery("")}
+                          aria-label="Clear search"
+                          className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+                      )}
+                    </div>
                   </div>
                 </div>
-              </div>
 
-              {/* Sub Nav */}
-              <div className="flex items-center gap-6 border-b border-slate-200 mb-6">
-                <button 
-                  onClick={() => setActiveTab("categories")}
-                  className={`pb-3 text-sm font-semibold transition-colors border-b-2 ${
-                    activeTab === "categories" ? "text-[#FF6B00] border-[#FF6B00]" : "text-slate-500 border-transparent hover:text-slate-800"
-                  }`}
-                >
-                  Categories
-                </button>
-                <button 
-                  onClick={() => setActiveTab("members")}
-                  className={`pb-3 text-sm font-semibold transition-colors border-b-2 ${
-                    activeTab === "members" ? "text-[#FF6B00] border-[#FF6B00]" : "text-slate-500 border-transparent hover:text-slate-800"
-                  }`}
-                >
-                  Members
-                </button>
-              </div>
+                {/* Sub Nav */}
+                <div className="flex items-center gap-6 border-b border-slate-200 mb-6">
+                  <button 
+                    onClick={() => setActiveTab("categories")}
+                    className={`pb-3 text-sm font-semibold transition-colors border-b-2 ${
+                      activeTab === "categories" ? "text-[#FF6B00] border-[#FF6B00]" : "text-slate-500 border-transparent hover:text-slate-800"
+                    }`}
+                  >
+                    Categories
+                  </button>
+                  <button 
+                    onClick={() => setActiveTab("members")}
+                    className={`pb-3 text-sm font-semibold transition-colors border-b-2 ${
+                      activeTab === "members" ? "text-[#FF6B00] border-[#FF6B00]" : "text-slate-500 border-transparent hover:text-slate-800"
+                    }`}
+                  >
+                    Members
+                  </button>
+                </div>
 
-              {/* Tab Content */}
-              {activeTab === "categories" && (
-                <div className="space-y-4">
-                  {isOwner && (
-                    <div className="flex items-center justify-between md:hidden">
-                      <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                        Categories ({categories.length})
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => setIsCategoryModalOpen(true)}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-[#FF6B00] hover:bg-orange-600 text-white shadow-sm transition-colors"
-                      >
-                        <Plus className="w-3.5 h-3.5" />
-                        Add Category
-                      </button>
-                    </div>
-                  )}
-                  {categories.length > 0 ? (
-                    categories.map((cat: any, idx: number) => (
-                      <div key={idx} onClick={() => setSelectedCategory(cat)} className="flex flex-col md:flex-row md:items-stretch bg-white border border-slate-200/80 rounded-xl overflow-hidden hover:border-[#FF6B00]/50 transition-all shadow-sm hover:shadow-md cursor-pointer group">
-                        {/* Left Side: Category Info */}
-                        <div className="flex-1 p-5 md:border-r border-slate-200/85">
-                          <div className="flex items-center gap-3 mb-2">
-                            <div className="w-3 h-3 rounded-sm bg-blue-500 group-hover:bg-[#FF6B00] transition-colors"></div>
-                            <h3 className="text-lg font-bold text-slate-800 group-hover:text-[#FF6B00] transition-colors">{cat.category_name || cat.name}</h3>
-                          </div>
-                          <p className="text-xs text-slate-500 mb-4 line-clamp-2">
-                            {cat.description || `Discussions related to ${cat.category_name || cat.name}.`}
-                          </p>
-                          <div className="flex flex-wrap gap-2">
-                            <span className="px-2 py-1 bg-slate-50 rounded text-[10px] font-medium text-slate-650 border border-slate-100">Introductions</span>
-                            <span className="px-2 py-1 bg-slate-50 rounded text-[10px] font-medium text-slate-650 border border-slate-100">News</span>
-                          </div>
-                        </div>
-                        
-                        {/* Middle: Stats */}
-                        <div className="hidden md:flex flex-col items-center justify-center p-5 min-w-[120px] md:border-r border-slate-200/85">
-                          <span className="text-lg font-bold text-slate-800">0 / month</span>
-                          <span className="text-[10px] font-extrabold text-slate-400 uppercase tracking-widest mt-1">Topics</span>
-                        </div>
-
-                        {/* Right Side: Latest Topics */}
-                        <div className="flex-1 p-5 hidden lg:flex flex-col justify-center space-y-3">
-                          <div className="flex items-center justify-between group">
-                            <div className="flex items-center gap-2 overflow-hidden">
-                              <FileText className="w-3 h-3 text-slate-400 flex-shrink-0" />
-                              <span className="text-xs font-semibold text-slate-600 group-hover:text-[#FF6B00] truncate">Welcome to the category!</span>
-                            </div>
-                            <span className="text-[10px] text-slate-400 flex-shrink-0 ml-4">1d</span>
-                          </div>
-                        </div>
-                      </div>
-                    ))
-                  ) : (
-                    <div className="text-center py-10 bg-white rounded-xl border border-slate-200 shadow-sm">
-                      <Folder className="w-10 h-10 text-slate-400 mx-auto mb-3" />
-                      <h3 className="text-sm font-semibold text-slate-800 mb-1">No categories yet</h3>
-                      <p className="text-xs text-slate-500">
-                        {isOwner ? "Add a discussion category to get started." : "This community doesn\u0027t have any categories defined."}
-                      </p>
-                      {isOwner && (
+                {/* Tab Content */}
+                {activeTab === "categories" && (
+                  <div className="space-y-4">
+                    {isOwner && (
+                      <div className="flex items-center justify-between md:hidden">
+                        <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                          Categories ({filteredCategories.length})
+                        </span>
                         <button
                           type="button"
                           onClick={() => setIsCategoryModalOpen(true)}
-                          className="mt-4 inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold bg-[#FF6B00] hover:bg-orange-600 text-white shadow-sm transition-colors"
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-[#FF6B00] hover:bg-orange-600 text-white shadow-sm transition-colors"
                         >
                           <Plus className="w-3.5 h-3.5" />
                           Add Category
                         </button>
-                      )}
-                    </div>
-                  )}
-                </div>
-              )}
+                      </div>
+                    )}
 
-              {activeTab === "members" && (
-                <div className="space-y-4">
-                  <h3 className="text-lg font-bold text-slate-800 mb-4">Community Members ({membersList.length})</h3>
-                  {membersList.length > 0 ? (
-                    membersList.map((member: any, idx: number) => {
+                    {/* Matching Discussion Posts when searching >= 2 chars */}
+                    {debouncedSearchQuery.trim().length >= 2 && (
+                      <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-3">
+                        <div className="flex items-center justify-between">
+                          <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-500 flex items-center gap-2">
+                            <MessageSquare className="w-3.5 h-3.5 text-[#FF6B00]" />
+                            Matching Discussion Posts ({matchingDiscussionPosts.length})
+                          </h3>
+                          {isSearchingDiscussions && (
+                            <span className="inline-flex items-center gap-1.5 text-xs text-slate-500">
+                              <Loader2 className="w-3.5 h-3.5 animate-spin text-[#FF6B00]" />
+                              Searching...
+                            </span>
+                          )}
+                        </div>
+                        {matchingDiscussionPosts.length > 0 ? (
+                          <div className="space-y-2">
+                            {matchingDiscussionPosts.map((post: any, pIdx: number) => (
+                              <button
+                                key={post.name || pIdx}
+                                type="button"
+                                onClick={() => {
+                                  if (post._categoryObj) {
+                                    setSelectedCategory(post._categoryObj);
+                                  }
+                                  handlePostClick(post);
+                                }}
+                                className="w-full text-left p-3 rounded-lg border border-slate-200/80 hover:border-[#FF6B00]/60 bg-slate-50/60 hover:bg-orange-50/30 transition-all"
+                              >
+                                <div className="flex items-center justify-between gap-2 mb-1">
+                                  <span className="text-xs font-bold text-slate-800">{post.author || post.user || "User"}</span>
+                                  <span className="px-2 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-100 text-[10px] font-semibold">
+                                    {post._categoryLabel}
+                                  </span>
+                                </div>
+                                <p className="text-xs text-slate-600 line-clamp-2">{post.content}</p>
+                              </button>
+                            ))}
+                          </div>
+                        ) : !isSearchingDiscussions ? (
+                          <p className="text-xs text-slate-500">
+                            No discussion posts match &ldquo;{debouncedSearchQuery}&rdquo;.
+                          </p>
+                        ) : null}
+                      </div>
+                    )}
+
+                    {filteredCategories.length > 0 ? (
+                      filteredCategories.map((cat: any, idx: number) => (
+                        <div key={cat.name || idx} onClick={() => setSelectedCategory(cat)} className="flex flex-col md:flex-row md:items-stretch bg-white border border-slate-200/80 rounded-xl overflow-hidden hover:border-[#FF6B00]/50 transition-all shadow-sm hover:shadow-md cursor-pointer group">
+                          {/* Left Side: Category Info */}
+                          <div className="flex-1 p-5 md:border-r border-slate-200/85">
+                            <div className="flex items-center gap-3 mb-2">
+                              <div className="w-3 h-3 rounded-sm bg-blue-500 group-hover:bg-[#FF6B00] transition-colors"></div>
+                              <h3 className="text-lg font-bold text-slate-800 group-hover:text-[#FF6B00] transition-colors">{cat.category_name || cat.name}</h3>
+                            </div>
+                            <p className="text-xs text-slate-500 mb-4 line-clamp-2">
+                              {cat.description || `Discussions related to ${cat.category_name || cat.name}.`}
+                            </p>
+                            <div className="flex flex-wrap gap-2">
+                              <span className="px-2 py-1 bg-slate-50 rounded text-[10px] font-medium text-slate-650 border border-slate-100">Introductions</span>
+                              <span className="px-2 py-1 bg-slate-50 rounded text-[10px] font-medium text-slate-650 border border-slate-100">News</span>
+                            </div>
+                          </div>
+                          
+                          {/* Middle: Stats */}
+                          <div className="hidden md:flex flex-col items-center justify-center p-5 min-w-[120px] md:border-r border-slate-200/85">
+                            <span className="text-lg font-bold text-slate-800">0 / month</span>
+                            <span className="text-[10px] font-extrabold text-slate-400 uppercase tracking-widest mt-1">Topics</span>
+                          </div>
+
+                          {/* Right Side: Latest Topics */}
+                          <div className="flex-1 p-5 hidden lg:flex flex-col justify-center space-y-3">
+                            <div className="flex items-center justify-between group">
+                              <div className="flex items-center gap-2 overflow-hidden">
+                                <FileText className="w-3 h-3 text-slate-400 flex-shrink-0" />
+                                <span className="text-xs font-semibold text-slate-600 group-hover:text-[#FF6B00] truncate">Welcome to the category!</span>
+                              </div>
+                              <span className="text-[10px] text-slate-400 flex-shrink-0 ml-4">1d</span>
+                            </div>
+                          </div>
+                        </div>
+                      ))
+                    ) : (
+                      <div className="text-center py-10 bg-white rounded-xl border border-slate-200 shadow-sm">
+                        <Folder className="w-10 h-10 text-slate-400 mx-auto mb-3" />
+                        <h3 className="text-sm font-semibold text-slate-800 mb-1">
+                          {normalizedSearch ? "No matching categories" : "No categories yet"}
+                        </h3>
+                        <p className="text-xs text-slate-500">
+                          {normalizedSearch
+                            ? `No categories match "${searchQuery.trim()}".`
+                            : isOwner
+                              ? "Add a discussion category to get started."
+                              : "This community doesn\u0027t have any categories defined."}
+                        </p>
+                        {normalizedSearch ? (
+                          <button
+                            type="button"
+                            onClick={() => setSearchQuery("")}
+                            className="mt-4 inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold border border-slate-200 text-slate-700 hover:bg-slate-50 transition-colors"
+                          >
+                            Clear Search
+                          </button>
+                        ) : isOwner ? (
+                          <button
+                            type="button"
+                            onClick={() => setIsCategoryModalOpen(true)}
+                            className="mt-4 inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold bg-[#FF6B00] hover:bg-orange-600 text-white shadow-sm transition-colors"
+                          >
+                            <Plus className="w-3.5 h-3.5" />
+                            Add Category
+                          </button>
+                        ) : null}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {activeTab === "members" && (
+                  <div className="space-y-4">
+                    <h3 className="text-lg font-bold text-slate-800 mb-4">Community Members ({filteredMembers.length})</h3>
+                    {filteredMembers.length > 0 ? (
+                      filteredMembers.map((member: any, idx: number) => {
                       const memberId = member.name || member.id;
                       const isPending = member.status === 'Pending' || member.status !== 'Approved';
                       const isApproving = approvingMemberId === memberId;
@@ -1029,9 +1223,10 @@ export default function SharedCommunityDiscussionView({ community, onBack, onRef
                       <h3 className="text-sm font-semibold text-slate-800 mb-1">No members found</h3>
                       <p className="text-xs text-slate-500">This community doesn&apos;t have any members yet.</p>
                     </div>
-                  )}
-                </div>
-              )}
+                    )}
+                  </div>
+                )}
+              </div>
             </div>
           )}
         </div>

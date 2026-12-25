@@ -1880,16 +1880,52 @@ export default function CollegeOnboarding({
             onAddPerson={addContactPerson}
             getSelectedDesignationLabel={getSelectedDesignationLabel}
             onCreateCustomDesignation={async (val: string) => {
-              await axios.post(`${BASE_URL}method/stridenex_app.stridenex_app.doctype.job_function.job_function.create_designation`, {
-                designation_name: val
-              }, {
-                headers: {
-                  "Content-Type": "application/json",
-                  "Accept": "application/json",
-                  "Authorization": `token ${apiKey}:${apiSecret}`
-                }
-              });
-              fetchDesignations();
+              const storedKey =
+                apiKey ||
+                (typeof window !== "undefined" ? localStorage.getItem("apiKey") || "" : "");
+              const storedSecret =
+                apiSecret ||
+                (typeof window !== "undefined" ? localStorage.getItem("apiSecret") || "" : "");
+              const cleanKey = storedKey.replace(/^["']|["']$/g, "").trim();
+              const cleanSecret = storedSecret.replace(/^["']|["']$/g, "").trim();
+
+              const headers: Record<string, string> = {
+                "Content-Type": "application/json",
+                Accept: "application/json",
+              };
+              if (
+                cleanKey &&
+                cleanSecret &&
+                cleanKey !== "undefined" &&
+                cleanKey !== "null" &&
+                cleanSecret !== "undefined" &&
+                cleanSecret !== "null"
+              ) {
+                headers["Authorization"] = `token ${cleanKey}:${cleanSecret}`;
+              }
+
+              const res = await axios.post(
+                `${BASE_URL}method/stridenex_app.stridenex_app.doctype.job_function.job_function.create_designation`,
+                { designation_name: val },
+                { headers }
+              );
+
+              const payload = res?.data;
+              const nested =
+                payload?.message && typeof payload.message === "object"
+                  ? payload.message
+                  : null;
+              if (payload?.status === "error" || nested?.status === "error") {
+                const errMsg =
+                  nested?.message ||
+                  payload?.message ||
+                  "Failed to create designation";
+                throw new Error(
+                  typeof errMsg === "string" ? errMsg : JSON.stringify(errMsg)
+                );
+              }
+
+              await fetchDesignations();
             }}
           />
         </div>

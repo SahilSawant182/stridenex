@@ -45,7 +45,11 @@ export default function Sidebar({ role, collapsed = false, onToggle, isMobile, o
   const isStudentWithoutPlan = role === "student" && hasActivePlan === false;
 
   const handleLinkClick = async (e: React.MouseEvent, href: string) => {
-    if (isStudentWithoutPlan && href !== "/student/dashboard/plans") {
+    if (
+      isStudentWithoutPlan &&
+      href !== "/student/dashboard/plans" &&
+      href !== "/student/dashboard/support"
+    ) {
       e.preventDefault();
       router.push("/student/dashboard/plans");
       if (isMobile && onClose) onClose();
@@ -251,7 +255,10 @@ export default function Sidebar({ role, collapsed = false, onToggle, isMobile, o
             : (pathname === link.href || pathname.startsWith(`${link.href}/`));
 
           const Icon = link.icon;
-          const isLocked = isStudentWithoutPlan && link.href !== "/student/dashboard/plans";
+          const isLocked =
+            isStudentWithoutPlan &&
+            link.href !== "/student/dashboard/plans" &&
+            link.href !== "/student/dashboard/support";
 
           return (
             <Link
