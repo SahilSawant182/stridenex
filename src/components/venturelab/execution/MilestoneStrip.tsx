@@ -11,6 +11,7 @@ import { milestoneTitle } from "./labels";
 export { milestoneLabel, milestoneTitle } from "./labels";
 import { isSubmitted } from "./deliverables";
 import { LmsResourceCards } from "./LmsResourceCards";
+import ReviewCommentsThread from "../review/ReviewCommentsThread";
 
 
 export const MILESTONE_STATUS_META: Record<MilestoneStatus, { icon: LucideIcon; badge: string; bar: string; dot: string }> = {
@@ -182,6 +183,8 @@ function MilestoneCard({
           )}
         </p>
         <LmsResourceCards resources={m.recommended_resources} variant="compact" max={2} className="mt-2" />
+        {/* Above the card-wide "show tasks" button. */}
+        <ReviewCommentsThread variant="dialog" className="relative z-10 mt-2 self-start" entityType="Milestone" entityId={m.name} title={milestoneTitle(m)} />
 
         <div className="mt-3">
           <div className="flex items-center justify-between text-[11px] font-semibold text-slate-500">

@@ -6,6 +6,7 @@ import type { Deliverable, SubmissionType } from "@/services/execution.services"
 import { cn } from "@/lib/utils";
 import { useToast } from "@/context/ToastContext";
 import { Modal, VLButton, inputClass } from "../shared/primitives";
+import ReviewCommentsThread from "../review/ReviewCommentsThread";
 import { errMsg } from "./useExecution";
 
 /* ---------------- Deliverables ---------------- */
@@ -80,6 +81,7 @@ export function DeliverableList({ deliverables, readOnly, onSubmit, compact }: {
               {isSubmitted(d) ? "Update Evidence" : "Submit Evidence"}
             </VLButton>
           )}
+          <ReviewCommentsThread className="mt-2" entityType="Deliverable" entityId={d.name} title={d.title} />
         </li>
       ))}
     </ul>

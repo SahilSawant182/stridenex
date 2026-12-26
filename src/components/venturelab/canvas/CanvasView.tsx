@@ -29,6 +29,7 @@ import {
 import { DeleteOfferingModal, OfferingFormModal } from "../shared/offerings";
 import { useLocalFlag } from "../shared/useLocalFlag";
 import CanvasGrid from "./CanvasGrid";
+import { ReviewCommentsProvider, ReviewCommentsVisibility } from "../review/ReviewCommentsProvider";
 import OfferingFilterBar from "./OfferingFilterBar";
 import ExportCanvasModal from "./ExportCanvasModal";
 import { countByOffering, errMsg, notesForOffering, toLocalBlocks, useCanvas } from "./useCanvas";
@@ -66,10 +67,14 @@ function StatTile({ kpi, label, value, icon, tone }: { kpi: string; label: strin
 }
 
 export default function CanvasView() {
-  const { activeVenture } = useVentureLab();
+  const { activeVenture, canEdit } = useVentureLab();
   if (!activeVenture) return null;
   // Keyed so switching ventures loads that venture's own canvas.
-  return <CanvasBody key={activeVenture.id} />;
+  return (
+    <ReviewCommentsProvider key={activeVenture.id} ventureId={activeVenture.id} canWrite={canEdit}>
+      <CanvasBody />
+    </ReviewCommentsProvider>
+  );
 }
 
 function CanvasBody() {
@@ -411,24 +416,27 @@ function CanvasBody() {
       )}
 
       <div className={cn(c.viewLoading && "pointer-events-none opacity-60")}>
-        <CanvasGrid
-          notes={shown}
-          readOnly={!!viewing || !canEdit}
-          revealCount={revealCount}
-          offerings={offerings}
-          activeOffering={filter}
-          progress={viewing ? undefined : c.progress}
-          actions={
-            viewing || !canEdit
-              ? undefined
-              : {
-                  onAdd: c.addNote,
-                  onUpdate: c.updateNote,
-                  // Ask first; the actual delete happens in confirmDelete.
-                  onDelete: async (block, note) => setPendingDelete({ block, note }),
-                }
-          }
-        />
+        {/* Comments belong to the live canvas, not to old versions. */}
+        <ReviewCommentsVisibility hidden={!!viewing}>
+          <CanvasGrid
+            notes={shown}
+            readOnly={!!viewing || !canEdit}
+            revealCount={revealCount}
+            offerings={offerings}
+            activeOffering={filter}
+            progress={viewing ? undefined : c.progress}
+            actions={
+              viewing || !canEdit
+                ? undefined
+                : {
+                    onAdd: c.addNote,
+                    onUpdate: c.updateNote,
+                    // Ask first; the actual delete happens in confirmDelete.
+                    onDelete: async (block, note) => setPendingDelete({ block, note }),
+                  }
+            }
+          />
+        </ReviewCommentsVisibility>
       </div>
 
       <Modal

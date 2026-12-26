@@ -490,9 +490,11 @@ import { usePathname } from "next/navigation";
 
 interface NavbarProps {
   role: DashboardRole;
+  /** Opens the phone menu, where the page has one. */
+  onMenuClick?: () => void;
 }
 
-export default function Navbar({ role }: NavbarProps) {
+export default function Navbar({ role, onMenuClick }: NavbarProps) {
   const pathname = usePathname();
   const { currentUser, fullName, logout, userImage } = useAuth();
   const imageUrl = buildProfileImageUrl(userImage);
@@ -543,7 +545,7 @@ export default function Navbar({ role }: NavbarProps) {
         : 'bg-white border-b border-slate-200 text-slate-800 shadow-sm'
       }`}>
       <div className="flex items-center gap-4">
-        <button className={`lg:hidden p-2 rounded-lg transition-colors ${isShortsPage ? 'text-zinc-400 hover:bg-zinc-800' : 'text-slate-600 hover:bg-slate-50'
+        <button type="button" aria-label="Open menu" onClick={onMenuClick} className={`${onMenuClick ? 'md:hidden' : 'lg:hidden'} p-2 rounded-lg transition-colors ${isShortsPage ? 'text-zinc-400 hover:bg-zinc-800' : 'text-slate-600 hover:bg-slate-50'
           }`}>
           <Menu className="w-5 h-5" />
         </button>

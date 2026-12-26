@@ -50,6 +50,10 @@ import OfferingSwitcher, { GENERAL } from "./OfferingSwitcher";
 import { GatePanel, GateStepper, defaultGate } from "./gates";
 import { LeverStrip } from "./levers";
 import { DeliverableModal } from "./deliverables";
+import BookMentorSlotModal from "./BookMentorSlotModal";
+import { ReviewCommentsProvider } from "../review/ReviewCommentsProvider";
+import { useReviewHistory } from "../review/useReviewHistory";
+import type { ReviewBooking } from "@/services/ventureReview.services";
 import ReuseMilestoneModal from "./ReuseMilestoneModal";
 
 const TASK_VIEWS = ["board", "list", "gantt"] as const;
@@ -85,6 +89,7 @@ const scopeKey = (ventureId: string) => `stridenex:venturelab:exec-offering:${ve
  * without offerings — the venture's only roadmap, as before.
  */
 function ExecutionScope({ ventureId }: { ventureId: string }) {
+  const { canEdit } = useVentureLab();
   const [offerings, setOfferings] = useState<VentureOffering[] | null>(null);
   /** Offering ids (and GENERAL) that already have milestones. */
   const [started, setStarted] = useState<Set<string>>(new Set());
@@ -147,7 +152,9 @@ function ExecutionScope({ ventureId }: { ventureId: string }) {
           <OfferingSwitcher offerings={offerings} selected={choice ?? ""} started={started} showGeneral={started.has(GENERAL)} onSelect={pick} />
         </div>
       )}
-      <ExecutionBody key={`${ventureId}:${choice ?? ""}`} scope={scope} offering={offering} offerings={offerings} onRoadmapChanged={() => void probe()} />
+      <ReviewCommentsProvider ventureId={ventureId} canWrite={canEdit} offering={offering?.name}>
+        <ExecutionBody key={`${ventureId}:${choice ?? ""}`} scope={scope} offering={offering} offerings={offerings} onRoadmapChanged={() => void probe()} />
+      </ReviewCommentsProvider>
     </div>
   );
 }
@@ -236,6 +243,9 @@ function ExecutionBody({
   const venture = activeVenture!;
   const { showToast } = useToast();
   const x = useExecution(venture.id, scope);
+  const history = useReviewHistory(venture.id);
+  /** The gate being booked, with the unpaid booking to continue, if any. */
+  const [booking, setBooking] = useState<{ gate: BusinessGate; resume?: ReviewBooking } | null>(null);
   /** A gate id, "all" (every unlocked gate), or null = the default gate. */
   const [gateSel, setGateSel] = useState<string | null>(null);
   const [lever, setLever] = useState<string | null>(null);
@@ -506,20 +516,33 @@ function ExecutionBody({
     </VLButton>
   );
 
-  const reviewGate = async (g: BusinessGate, mode: "Mentor" | "Self", note?: string) => {
+  const selfApproveGate = async (g: BusinessGate) => {
     try {
-      const res = await x.submitGate(g, mode, note);
-      if (mode === "Self") {
-        const next = res.unlocked_next_gate ? gateById.get(res.unlocked_next_gate) : undefined;
-        showToast(`${g.gate_code} approved${next ? ` — ${next.gate_code} unlocked` : ""} ✓`, "success");
-        if (next) setGateSel(next.name);
-      } else {
-        showToast(`${g.gate_code} sent to your mentor for review`, "success");
-      }
+      const res = await x.submitGate(g, "Self");
+      const next = res.unlocked_next_gate ? gateById.get(res.unlocked_next_gate) : undefined;
+      showToast(`${g.gate_code} approved${next ? ` — ${next.gate_code} unlocked` : ""} ✓`, "success");
+      if (next) setGateSel(next.name);
     } catch (e) {
       showToast(errMsg(e), "error");
       throw e;
     }
+  };
+
+  const resubmitGate = async (g: BusinessGate) => {
+    try {
+      await x.resubmitGate(g);
+      await history.reload();
+      showToast(`${g.gate_code} sent back to your mentor`, "success");
+    } catch (e) {
+      showToast(errMsg(e), "error");
+      throw e;
+    }
+  };
+
+  /** Also after closing half-way: the slot may be reserved and waiting for payment. */
+  const closeBooking = () => {
+    setBooking(null);
+    void history.reload();
   };
 
   const confirmReuse = async (m: VentureMilestone, from: { name: string; offering_name: string | null }, note: string) => {
@@ -797,8 +820,11 @@ function ExecutionBody({
                   key={currentGate.name}
                   gate={currentGate}
                   readOnly={!canEdit}
+                  reviews={{ ...history, bookings: history.bookings.filter((b) => gateById.has(b.gate)) }}
                   onEvidence={setEvidence}
-                  onReview={(mode, note) => reviewGate(currentGate, mode, note)}
+                  onSelfApprove={() => selfApproveGate(currentGate)}
+                  onBook={(resume) => setBooking({ gate: currentGate, resume })}
+                  onResubmit={() => resubmitGate(currentGate)}
                 />
               )}
             </section>
@@ -997,6 +1023,19 @@ function ExecutionBody({
           deliverable={evidence}
           onClose={() => setEvidence(null)}
           onSubmit={(input) => x.submitDeliverable(evidence, input)}
+        />
+      )}
+
+      {booking && canEdit && (
+        <BookMentorSlotModal
+          gate={booking.gate}
+          resume={booking.resume}
+          onClose={closeBooking}
+          onBooked={({ mentorName, slot }) => {
+            showToast(`${booking.gate.gate_code} review booked with ${mentorName} · ${slot}`, "success");
+            closeBooking();
+            void x.refreshAll();
+          }}
         />
       )}
 

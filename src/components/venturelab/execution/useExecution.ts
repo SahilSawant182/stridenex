@@ -237,13 +237,19 @@ export function useExecution(ventureId: string, scope?: ExecScope) {
 
   /* ---------------- Gates, reuse, deliverables ---------------- */
 
-  /** Mentor review, or self-approval (which unlocks the next gate). */
+  /** Self-approval unlocks the next gate. Mentor reviews go through a booked slot (BookMentorSlotModal). */
   const submitGate = async (gate: BusinessGate, mode: "Mentor" | "Self", note?: string) => {
     const res = await executionService.submitGateForReview(gate.name, mode, note);
     setState((p) => ({ ...p, gates: p.gates.map((g) => (g.name === gate.name ? { ...g, status: res.status ?? g.status, approval_mode: mode } : g)) }));
     await syncMilestones();
     syncStage();
     return res;
+  };
+
+  /** Send a reworked gate back to the mentor who holds its paid booking (no second payment). */
+  const resubmitGate = async (gate: BusinessGate) => {
+    await executionService.resubmitGate(gate.name);
+    await syncMilestones();
   };
 
   /** Reuse another offering's completed milestone: this one and its tasks become done. */
@@ -600,6 +606,7 @@ export function useExecution(ventureId: string, scope?: ExecScope) {
     retry,
     applyTemplate,
     submitGate,
+    resubmitGate,
     markAlreadyDone,
     submitDeliverable,
     refreshAll,
