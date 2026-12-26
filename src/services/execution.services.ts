@@ -217,6 +217,14 @@ export interface VentureTaskChecklist {
   is_completed: number;
 }
 
+/** What update_checklist_item answers. Unticking a row of a Done task reopens it and, in turn, its Done dependents. */
+export interface ChecklistUpdateResult {
+  task: string;
+  checklist_item?: VentureTaskChecklist;
+  task_reopened: boolean;
+  reverted_dependents: string[];
+}
+
 /** What "Start Execution Process" (apply_roadmap_template) returns. */
 export interface ApplyRoadmapResponse {
   venture: string;
@@ -749,8 +757,17 @@ export const executionService = {
   },
 
   /** 12. Toggle or rename a checklist row (PUT). `checklist_id` is the row's `name`. */
-  async updateChecklistItem(payload: { task: string; checklist_id: string; checklist_item?: string; is_completed?: 0 | 1 }) {
-    return request<unknown>(apiService.put(`${TASK}.update_checklist_item`, payload));
+  async updateChecklistItem(payload: { task: string; checklist_id: string; checklist_item?: string; is_completed?: 0 | 1 }): Promise<ChecklistUpdateResult> {
+    const data = await request<{ task?: string; checklist_item?: VentureTaskChecklist; task_reopened?: boolean | number; reverted_dependents?: unknown } | null>(
+      apiService.put(`${TASK}.update_checklist_item`, payload),
+    );
+    const reverted = data?.reverted_dependents;
+    return {
+      task: data?.task ?? payload.task,
+      checklist_item: data?.checklist_item,
+      task_reopened: !!data?.task_reopened,
+      reverted_dependents: Array.isArray(reverted) ? reverted.filter((x): x is string => typeof x === "string") : [],
+    };
   },
 
   /** 13. Delete a checklist row (DELETE ?task=&checklist_id=). */

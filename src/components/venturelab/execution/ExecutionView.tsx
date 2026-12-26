@@ -866,7 +866,7 @@ function ExecutionBody({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2
                 id="vl-board"
-                className="text-lg font-extrabold tracking-tight text-slate-900"
+                className="scroll-mt-20 text-lg font-extrabold tracking-tight text-slate-900"
               >
                 Task Board
               </h2>

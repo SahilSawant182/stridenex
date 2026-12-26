@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import {
   executionService,
   type BusinessGate,
+  type ChecklistUpdateResult,
   type Deliverable,
   type LeverSummary,
   type SubmissionType,
@@ -560,14 +561,17 @@ export function useExecution(ventureId: string, scope?: ExecScope) {
     const put = (next: Partial<VentureTaskChecklist>) => setChecklist(task.name, (rows) => rows.map((r) => (r.name === row.name ? { ...r, ...next } : r)));
     const reopens = patch.is_completed === 0 && !!row.is_completed && (current(task.name) ?? task).status === "Done";
     put(patch);
+    let res: ChecklistUpdateResult;
     try {
-      await inOrder(task.name, () => executionService.updateChecklistItem({ task: task.name, checklist_id: row.name, ...patch }));
+      res = await inOrder(task.name, () => executionService.updateChecklistItem({ task: task.name, checklist_id: row.name, ...patch }));
     } catch (e) {
       put({ checklist_item: row.checklist_item, is_completed: row.is_completed });
       throw e;
     }
     // Unticking a subtask reopens a Done task (and may revert its dependents).
-    if (reopens) afterRevert(`“${task.title}” moved back to In Progress — a subtask was unticked`);
+    const n = res.reverted_dependents.length;
+    if (n) afterRevert(`“${task.title}” moved back to In Progress — ${n} dependent task${n === 1 ? "" : "s"} also reopened`);
+    else if (reopens || res.task_reopened) afterRevert(`“${task.title}” moved back to In Progress — a subtask was unticked`);
   };
 
   const deleteChecklistItem = async (task: VentureTask, row: VentureTaskChecklist) => {

@@ -1,11 +1,12 @@
 "use client";
 
 import { useState } from "react";
-import { AlertTriangle, BadgeCheck, CalendarClock, CheckCircle2, ChevronDown, Circle, Clock, Eye, Hourglass, Layers, Loader2, Lock, PauseCircle, PlayCircle, Send, ShieldCheck, Sparkles, XCircle, type LucideIcon } from "lucide-react";
+import { AlertTriangle, ArrowDown, BadgeCheck, CalendarClock, CheckCircle2, ChevronDown, Circle, Clock, Eye, Hourglass, Layers, Loader2, Lock, PauseCircle, PlayCircle, Send, ShieldCheck, Sparkles, XCircle, type LucideIcon } from "lucide-react";
 import type { BusinessGate, Deliverable, GateStatus } from "@/services/execution.services";
 import type { ReviewBooking } from "@/services/ventureReview.services";
 import { cn } from "@/lib/utils";
 import { Modal, VLButton } from "../shared/primitives";
+import { useLocalFlag } from "../shared/useLocalFlag";
 import GateReviewHistory from "../review/GateReviewHistory";
 import ReviewCommentsThread from "../review/ReviewCommentsThread";
 import { feeLabel, isAwaitingPayment, isConfirmed, slotLabel } from "../review/bookings";
@@ -154,6 +155,12 @@ export function GateStepper({
   );
 }
 
+/** Statuses with something to act on or read: the panel opens by itself whatever the saved preference. */
+const AUTO_OPEN: GateStatus[] = ["Eligible for Review", "Under Review", "Rework Required", "Hold"];
+
+const jumpToTasks = () =>
+  document.getElementById("vl-board")?.scrollIntoView({ behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+
 const section = "text-[11px] font-bold uppercase tracking-wide text-slate-500";
 
 /** Overview of the selected gate: objective, criteria, learning, deliverables, reviews and the review actions. */
@@ -176,7 +183,13 @@ export function GatePanel({
   onBook: (resume?: ReviewBooking) => void;
   onResubmit: () => Promise<void>;
 }) {
-  const [open, setOpen] = useState(true);
+  /** The saved preference; collapsed until the student opens it once. */
+  const [savedOpen, setSavedOpen] = useLocalFlag("stridenex:venturelab:gate-panel-open");
+  /** Closing an auto-opened panel lasts until the gate's status changes, and isn't saved. */
+  const [closedFor, setClosedFor] = useState<GateStatus | null>(null);
+  const autoOpen = AUTO_OPEN.includes(gate.status);
+  const open = autoOpen ? closedFor !== gate.status : savedOpen;
+  const toggle = () => (autoOpen ? setClosedFor(open ? gate.status : null) : setSavedOpen(!open));
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [allGates, setAllGates] = useState(false);
@@ -243,15 +256,21 @@ export function GatePanel({
             <span className="text-xs font-extrabold tabular-nums text-slate-900">{pct}%</span>
           </div>
         </div>
-        <button
-          type="button"
-          onClick={() => setOpen((o) => !o)}
-          aria-expanded={open}
-          aria-controls="vl-gate-body"
-          className="inline-flex min-h-9 items-center gap-1 rounded-lg px-2 text-xs font-bold text-slate-500 hover:bg-slate-100 hover:text-slate-900"
-        >
-          {open ? "Hide details" : "Show details"} <ChevronDown className={cn("h-4 w-4 transition", open && "rotate-180")} aria-hidden />
-        </button>
+        <div className="flex flex-wrap items-center gap-1">
+          <button type="button" onClick={jumpToTasks} data-jump-tasks className="inline-flex min-h-9 items-center gap-1 rounded-lg px-2 text-xs font-bold text-[#0f0fbd] hover:bg-[#0f0fbd]/5">
+            Jump to Tasks <ArrowDown className="h-4 w-4" aria-hidden />
+          </button>
+          <button
+            type="button"
+            onClick={toggle}
+            aria-expanded={open}
+            aria-controls={open ? "vl-gate-body" : undefined}
+            data-gate-toggle
+            className="inline-flex min-h-9 items-center gap-1 rounded-lg px-2 text-xs font-bold text-slate-500 hover:bg-slate-100 hover:text-slate-900"
+          >
+            {open ? "Hide details" : "Show details"} <ChevronDown className={cn("h-4 w-4 transition", open && "rotate-180")} aria-hidden />
+          </button>
+        </div>
       </div>
 
       {(gate.status === "Rework Required" || gate.status === "Hold" || gate.status === "Not Approved") && reviewerNotes && (

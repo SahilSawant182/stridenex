@@ -90,7 +90,7 @@ export function OfferingFormModal({
   /** Rejects with the server's message, which is shown while the form stays open. */
   onSubmit: (input: OfferingInput) => Promise<void>;
 }) {
-  const { showToast } = useToast();
+  const [error, setError] = useState<string | null>(null);
   const [name, setName] = useState(offering?.offering_name ?? "");
   const [tagline, setTagline] = useState(offering?.tagline ?? "");
   const [busy, setBusy] = useState(false);
@@ -99,6 +99,7 @@ export function OfferingFormModal({
     e.preventDefault();
     if (!name.trim() || busy) return;
     setBusy(true);
+    setError(null);
     try {
       // When editing, "" clears the tagline.
       await onSubmit({
@@ -106,7 +107,7 @@ export function OfferingFormModal({
         ...(offering || tagline.trim() ? { tagline: tagline.trim() } : {}),
       });
     } catch (err) {
-      showToast(`Couldn’t save: ${errMsg(err)}`, "error");
+      setError(errMsg(err)); // e.g. a duplicate name: keep what was typed so it can be changed
       setBusy(false);
     }
   };
@@ -133,12 +134,31 @@ export function OfferingFormModal({
       <form id="vl-offering-form" onSubmit={submit} className="space-y-4">
         <div>
           <FieldLabel htmlFor="vl-offering-name">Name</FieldLabel>
-          <input id="vl-offering-name" autoFocus required maxLength={140} value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Student App" className={inputClass} />
+          <input
+            id="vl-offering-name"
+            autoFocus
+            required
+            maxLength={140}
+            value={name}
+            onChange={(e) => {
+              setName(e.target.value);
+              setError(null);
+            }}
+            aria-invalid={!!error}
+            aria-describedby={error ? "vl-offering-error" : undefined}
+            placeholder="e.g. Student App"
+            className={inputClass}
+          />
         </div>
         <div>
           <FieldLabel htmlFor="vl-offering-tagline">Tagline (optional)</FieldLabel>
           <input id="vl-offering-tagline" maxLength={140} value={tagline} onChange={(e) => setTagline(e.target.value)} placeholder="What it does, in one line" className={inputClass} />
         </div>
+        {error && (
+          <p id="vl-offering-error" role="alert" className="break-words rounded-lg bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700">
+            {error}
+          </p>
+        )}
       </form>
     </Modal>
   );
