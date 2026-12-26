@@ -1,10 +1,15 @@
 "use client";
 
 import { useState } from "react";
-import { AlertTriangle, BadgeCheck, CheckCircle2, ChevronDown, Circle, Clock, Eye, Hourglass, Layers, Loader2, Lock, PauseCircle, PlayCircle, Send, ShieldCheck, Sparkles, XCircle, type LucideIcon } from "lucide-react";
+import { AlertTriangle, BadgeCheck, CalendarClock, CheckCircle2, ChevronDown, Circle, Clock, Eye, Hourglass, Layers, Loader2, Lock, PauseCircle, PlayCircle, Send, ShieldCheck, Sparkles, XCircle, type LucideIcon } from "lucide-react";
 import type { BusinessGate, Deliverable, GateStatus } from "@/services/execution.services";
+import type { ReviewBooking } from "@/services/ventureReview.services";
 import { cn } from "@/lib/utils";
-import { Modal, VLButton, inputClass } from "../shared/primitives";
+import { Modal, VLButton } from "../shared/primitives";
+import GateReviewHistory from "../review/GateReviewHistory";
+import ReviewCommentsThread from "../review/ReviewCommentsThread";
+import { feeLabel, isAwaitingPayment, isConfirmed, slotLabel } from "../review/bookings";
+import type { ReviewHistory } from "../review/useReviewHistory";
 import { DeliverableList, isSubmitted } from "./deliverables";
 import { LmsResourceCards } from "./LmsResourceCards";
 
@@ -151,39 +156,58 @@ export function GateStepper({
 
 const section = "text-[11px] font-bold uppercase tracking-wide text-slate-500";
 
-/** Overview of the selected gate: objective, criteria, learning, deliverables and the review actions. */
+/** Overview of the selected gate: objective, criteria, learning, deliverables, reviews and the review actions. */
 export function GatePanel({
   gate,
   readOnly,
+  reviews,
   onEvidence,
-  onReview,
+  onSelfApprove,
+  onBook,
+  onResubmit,
 }: {
   gate: BusinessGate;
   readOnly?: boolean;
+  /** Mentor review bookings of every gate in this roadmap. */
+  reviews: ReviewHistory;
   onEvidence: (d: Deliverable) => void;
-  onReview: (mode: "Mentor" | "Self", note?: string) => Promise<void>;
+  onSelfApprove: () => Promise<void>;
+  /** Open the slot booking; with a booking, continue to its payment. */
+  onBook: (resume?: ReviewBooking) => void;
+  onResubmit: () => Promise<void>;
 }) {
   const [open, setOpen] = useState(true);
-  const [confirm, setConfirm] = useState<"Mentor" | "Self" | null>(null);
-  const [note, setNote] = useState("");
+  const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [allGates, setAllGates] = useState(false);
   const pct = Math.round(gate.completion_percent);
-  const canSubmit = !readOnly && (gate.status === "Eligible for Review" || gate.status === "Rework Required");
+  const rework = gate.status === "Rework Required";
+  const canSubmit = !readOnly && (gate.status === "Eligible for Review" || rework);
   const required = gate.deliverables.filter((d) => d.is_mandatory);
   const requiredLeft = required.filter((d) => !isSubmitted(d)).length;
   const msLeft = Math.max(0, gate.milestones_total - gate.milestones_completed);
   const tasksLeft = Math.max(0, gate.gate_tasks_total - gate.gate_tasks_done);
   const approved = gate.status === "Approved";
 
-  const review = async () => {
-    if (!confirm) return;
+  const gateBookings = reviews.bookings.filter((b) => b.gate === gate.name);
+  const confirmed = gateBookings.filter(isConfirmed);
+  /** The mentor asked for changes on a paid booking: resubmitting goes back to them for free. */
+  const reworkBooking = rework ? confirmed.find((b) => b.review_decision === "Rework Requested") : undefined;
+  const reviewBooking = gate.status === "Under Review" ? (confirmed.find((b) => !b.review_decision || b.review_decision === "In Review") ?? confirmed[0]) : undefined;
+  const unpaid = gateBookings.find((b) => isAwaitingPayment(b));
+  /** Until we know whether a paid booking exists, a reworked gate must not offer to pay again. */
+  const reworkUnknown = rework && !reworkBooking && (reviews.loading || !!reviews.error);
+  const reviewerNotes = gate.reviewer_notes ?? reworkBooking?.mentor_notes;
+  const shownBookings = allGates ? reviews.bookings : gateBookings;
+
+  /** Failures were already shown as a toast by the caller. */
+  const run = async (action: () => Promise<void>) => {
     setBusy(true);
     try {
-      await onReview(confirm, note);
-      setConfirm(null);
-      setNote("");
+      await action();
+      setConfirming(false);
     } catch {
-      // The reason was already shown as a toast; keep the dialog open to retry.
+      /* stay as we are so it can be tried again */
     } finally {
       setBusy(false);
     }
@@ -230,27 +254,60 @@ export function GatePanel({
         </button>
       </div>
 
-      {(gate.status === "Rework Required" || gate.status === "Hold" || gate.status === "Not Approved") && gate.reviewer_notes && (
+      {(gate.status === "Rework Required" || gate.status === "Hold" || gate.status === "Not Approved") && reviewerNotes && (
         <div role="alert" data-reviewer-notes className="mx-4 mb-3 flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-900 sm:mx-5">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
           <div className="min-w-0">
-            <p className="font-bold">{gate.status === "Hold" ? "Your mentor put this gate on hold" : "Your mentor asked for changes"}</p>
-            <p className="mt-0.5 whitespace-pre-line break-words">{gate.reviewer_notes}</p>
+            <p className="font-bold">
+              {gate.status === "Hold" ? "Your mentor put this gate on hold" : gate.status === "Not Approved" ? "Your mentor did not approve this gate" : `${reworkBooking?.mentor_name ?? "Your mentor"} asked for changes`}
+            </p>
+            <p className="mt-0.5 whitespace-pre-line break-words">{reviewerNotes}</p>
           </div>
         </div>
       )}
 
       {/* Review actions / what's left */}
       <div className="mx-4 mb-4 sm:mx-5">
-        {canSubmit ? (
+        {canSubmit && reworkUnknown ? (
+          <p role={reviews.error ? "alert" : "status"} className="flex flex-wrap items-center gap-2 rounded-xl bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-600">
+            {reviews.error ? (
+              <>
+                <span className="min-w-0 flex-1 break-words">Couldn’t check your mentor booking: {reviews.error}</span>
+                <button type="button" onClick={() => void reviews.reload()} className="font-bold text-[#0f0fbd] underline">
+                  Try again
+                </button>
+              </>
+            ) : (
+              <>
+                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden /> Checking your mentor booking…
+              </>
+            )}
+          </p>
+        ) : canSubmit && reworkBooking ? (
+          <div data-gate-actions className="flex flex-col gap-2 rounded-xl bg-emerald-50 p-3 ring-1 ring-inset ring-emerald-200 sm:flex-row sm:items-center">
+            <p className="flex-1 text-sm font-semibold text-emerald-900">Updated your evidence? Send this gate back to {reworkBooking.mentor_name}.</p>
+            <VLButton className="h-auto whitespace-normal rounded-xl py-2" disabled={busy} onClick={() => void run(onResubmit)} data-gate-resubmit>
+              {busy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <Send className="h-4 w-4" aria-hidden />} Resubmit to Mentor (No extra fee)
+            </VLButton>
+          </div>
+        ) : canSubmit ? (
           <div data-gate-actions className="flex flex-col gap-2 rounded-xl bg-emerald-50 p-3 ring-1 ring-inset ring-emerald-200 sm:flex-row sm:items-center">
             <p className="flex-1 text-sm font-semibold text-emerald-900">
-              {gate.status === "Rework Required" ? "Updated your evidence? Send this gate back for review." : "All work for this gate is done — it’s ready for review."}
+              {unpaid
+                ? `${unpaid.mentor_name} · ${slotLabel(unpaid)} is reserved. Pay ${feeLabel(unpaid.fee_amount)} to confirm it.`
+                : rework
+                  ? "Updated your evidence? Send this gate back for review."
+                  : "All work for this gate is done — it’s ready for review."}
             </p>
-            <VLButton variant="outline" className="rounded-xl bg-white" onClick={() => setConfirm("Mentor")} data-gate-mentor>
-              <Send className="h-4 w-4" aria-hidden /> Submit for Mentor Review
+            {unpaid && (
+              <VLButton className="rounded-xl" onClick={() => onBook(unpaid)} data-gate-pay>
+                <CalendarClock className="h-4 w-4" aria-hidden /> Complete Payment
+              </VLButton>
+            )}
+            <VLButton variant="outline" className="rounded-xl bg-white" onClick={() => onBook()} data-gate-mentor>
+              <CalendarClock className="h-4 w-4" aria-hidden /> {unpaid ? "Book Another Slot" : "Book Mentor Review"}
             </VLButton>
-            <VLButton className="rounded-xl bg-emerald-600 hover:bg-emerald-700" onClick={() => setConfirm("Self")} data-gate-self>
+            <VLButton className="rounded-xl bg-emerald-600 hover:bg-emerald-700" onClick={() => setConfirming(true)} data-gate-self>
               <ShieldCheck className="h-4 w-4" aria-hidden /> Self-Approve & Unlock Next Gate
             </VLButton>
           </div>
@@ -268,9 +325,18 @@ export function GatePanel({
             </span>
           </p>
         ) : gate.status === "Under Review" ? (
-          <p className="flex items-center gap-2 rounded-xl bg-violet-50 px-3 py-2 text-xs font-semibold text-violet-800">
-            <Hourglass className="h-3.5 w-3.5" aria-hidden /> Sent to your mentor{gate.submitted_on ? ` on ${new Date(gate.submitted_on).toLocaleDateString()}` : ""}. You’ll see their decision here.
-          </p>
+          reviewBooking ? (
+            <p data-gate-booking={reviewBooking.name} className="flex items-start gap-2 rounded-xl bg-violet-50 px-3 py-2 text-xs font-semibold text-violet-800">
+              <CalendarClock className="mt-px h-3.5 w-3.5 shrink-0" aria-hidden />
+              <span className="min-w-0 break-words">
+                {reviewBooking.mentor_name} is reviewing this gate. Booked slot: {slotLabel(reviewBooking)}. You’ll see their decision here.
+              </span>
+            </p>
+          ) : (
+            <p className="flex items-center gap-2 rounded-xl bg-violet-50 px-3 py-2 text-xs font-semibold text-violet-800">
+              <Hourglass className="h-3.5 w-3.5" aria-hidden /> Sent to your mentor{gate.submitted_on ? ` on ${new Date(gate.submitted_on).toLocaleDateString()}` : ""}. You’ll see their decision here.
+            </p>
+          )
         ) : approved ? (
           <p className="flex items-center gap-2 rounded-xl bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-800">
             <BadgeCheck className="h-3.5 w-3.5" aria-hidden /> {gate.approval_mode === "Self" ? "Self-approved" : "Approved by your mentor"}
@@ -319,6 +385,30 @@ export function GatePanel({
               <DeliverableList deliverables={gate.deliverables} readOnly={readOnly || gate.status === "Locked"} onSubmit={onEvidence} compact />
             </div>
           </div>
+          {(reviews.bookings.length > 0 || reviews.error) && (
+            <div className="min-w-0 lg:col-span-2" data-gate-history>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h4 className={section}>Gate review history</h4>
+                {reviews.bookings.length > gateBookings.length && (
+                  <button type="button" aria-pressed={allGates} onClick={() => setAllGates((a) => !a)} className="min-h-8 rounded-lg px-2 text-xs font-bold text-[#0f0fbd] hover:bg-[#0f0fbd]/5">
+                    {allGates ? `Only ${gate.gate_code}` : `All gates (${reviews.bookings.length})`}
+                  </button>
+                )}
+              </div>
+              <div className="mt-1.5">
+                {reviews.error && !rework && (
+                  <p role="alert" className="mb-2 text-xs font-semibold text-rose-700">
+                    {reviews.error}{" "}
+                    <button type="button" onClick={() => void reviews.reload()} className="font-bold underline">
+                      Try again
+                    </button>
+                  </p>
+                )}
+                {shownBookings.length ? <GateReviewHistory bookings={shownBookings} /> : !reviews.error && <p className="text-xs text-slate-500">No mentor reviews booked for this gate yet.</p>}
+              </div>
+            </div>
+          )}
+          <ReviewCommentsThread className="lg:col-span-2" entityType="Gate" entityId={gate.name} title={gate.title} />
           {/* Full width so the cards get 1 / 2 / 3 columns. */}
           <div className="min-w-0 lg:col-span-2" data-gate-learning>
             <h4 className={section}>
@@ -331,37 +421,23 @@ export function GatePanel({
       )}
 
       <Modal
-        open={!!confirm}
-        onOpenChange={(o) => !o && !busy && setConfirm(null)}
+        open={confirming}
+        onOpenChange={(o) => !o && !busy && setConfirming(false)}
         size="sm"
-        title={confirm === "Self" ? "Self-approve this gate?" : "Submit for mentor review?"}
-        description={
-          confirm === "Self"
-            ? `Self-approve this gate and unlock the next Business Gate? ${gate.gate_code} will be marked Approved.`
-            : `Your mentor will review ${gate.gate_code} and its evidence. The next gate unlocks once they approve it.`
-        }
+        title="Self-approve this gate?"
+        description={`Self-approve this gate and unlock the next Business Gate? ${gate.gate_code} will be marked Approved.`}
         footer={
           <>
-            <VLButton variant="outline" onClick={() => setConfirm(null)} disabled={busy}>
+            <VLButton variant="outline" onClick={() => setConfirming(false)} disabled={busy}>
               Cancel
             </VLButton>
-            <VLButton onClick={() => void review()} disabled={busy} data-gate-confirm className={confirm === "Self" ? "bg-emerald-600 hover:bg-emerald-700" : undefined}>
-              {busy && <Loader2 className="h-4 w-4 animate-spin" aria-hidden />}
-              {confirm === "Self" ? "Self-approve" : "Submit for review"}
+            <VLButton onClick={() => void run(onSelfApprove)} disabled={busy} data-gate-confirm className="bg-emerald-600 hover:bg-emerald-700">
+              {busy && <Loader2 className="h-4 w-4 animate-spin" aria-hidden />} Self-approve
             </VLButton>
           </>
         }
       >
-        {confirm === "Mentor" ? (
-          <div>
-            <label htmlFor="vl-gate-note" className="text-xs font-bold text-slate-700">
-              Note for your mentor <span className="font-medium text-slate-400">(optional)</span>
-            </label>
-            <textarea id="vl-gate-note" rows={3} maxLength={1000} value={note} onChange={(e) => setNote(e.target.value)} className={cn(inputClass, "mt-1.5 py-2")} placeholder="Anything they should look at first?" />
-          </div>
-        ) : (
-          <p className="text-sm text-slate-600">Use this when you’re confident the acceptance criteria are met. You can still ask a mentor for feedback later.</p>
-        )}
+        <p className="text-sm text-slate-600">Use this when you’re confident the acceptance criteria are met. You can still ask a mentor for feedback later.</p>
       </Modal>
     </section>
   );

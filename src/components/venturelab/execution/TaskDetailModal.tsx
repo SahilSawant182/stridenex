@@ -25,6 +25,7 @@ import { RANGE_ERROR, dueInfo, fmtDay, isBadRange } from "./dates";
 import { AssigneeChip, type AssigneeOption } from "./assignee";
 import { LeverTag } from "./levers";
 import { DeliverableList, DeliverableModal, type EvidenceInput } from "./deliverables";
+import ReviewCommentsThread from "../review/ReviewCommentsThread";
 import { LmsResourceCards } from "./LmsResourceCards";
 import { milestoneLabel } from "./labels";
 
@@ -512,6 +513,8 @@ export default function TaskDetailModal({
                 </div>
               </section>
             )}
+
+            <ReviewCommentsThread entityType="Task" entityId={task.name} title={task.title} />
 
             {/* Recommended learning */}
             {task.recommended_resources && task.recommended_resources.length > 0 && (

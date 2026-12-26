@@ -11,6 +11,7 @@ import { cn } from "@/lib/utils";
 import { useToast } from "@/context/ToastContext";
 import { Modal, VLButton } from "../shared/primitives";
 import { OfferingBadges, OfferingChips } from "../shared/offerings";
+import ReviewCommentsThread from "../review/ReviewCommentsThread";
 import { errMsg, type NotePatch } from "./useCanvas";
 
 export interface BlockActions {
@@ -272,6 +273,7 @@ function Note({ block, note, readOnly, actions, offerings }: { block: BmcBlockId
           </span>
         )}
       </div>
+      <ReviewCommentsThread variant="dialog" className="mt-1.5" entityType="BMC Item" entityId={note.row_id} title={note.item_text} />
     </li>
   );
 }

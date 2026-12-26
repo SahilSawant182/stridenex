@@ -348,7 +348,7 @@ export const toDeliverable = (d: Partial<Deliverable>): Deliverable => ({
   reviewer_comment: str(d.reviewer_comment),
   reused_from_deliverable: str(d.reused_from_deliverable),
 });
-const toDeliverables = (v: unknown) => (Array.isArray(v) ? v.filter((d) => d?.name).map(toDeliverable) : []);
+export const toDeliverables = (v: unknown) => (Array.isArray(v) ? v.filter((d) => d?.name).map(toDeliverable) : []);
 
 /** Frappe file paths ("/files/cover.png") live on the backend domain. */
 const FILE_HOST = BASE_DOMAIN.replace(/\/+$/, "") || "https://devstridenex.quantcloud.in";
@@ -398,7 +398,7 @@ const toResource = (r: Partial<LmsResource>): LmsResource => ({
 const toResources = (v: unknown) =>
   (Array.isArray(v) ? v.filter((r) => r?.name || r?.title).map(toResource) : []).sort((a, b) => (a.sequence ?? 999) - (b.sequence ?? 999));
 
-const toGate = (g: Partial<BusinessGate>): BusinessGate => ({
+export const toGate = (g: Partial<BusinessGate>): BusinessGate => ({
   name: g.name ?? "",
   venture: g.venture ?? "",
   offering: str(g.offering),
@@ -427,7 +427,7 @@ const toGate = (g: Partial<BusinessGate>): BusinessGate => ({
 });
 
 /** Lever counters as the backend sends them (missing levers read as 0). */
-const toLeverSummary = (v: unknown): LeverSummary | null => {
+export const toLeverSummary = (v: unknown): LeverSummary | null => {
   if (!v || typeof v !== "object") return null;
   const out: LeverSummary = {};
   for (const [k, raw] of Object.entries(v as Record<string, Partial<LeverStat>>)) {
@@ -438,7 +438,7 @@ const toLeverSummary = (v: unknown): LeverSummary | null => {
   return out;
 };
 
-const toMilestone = (m: Partial<VentureMilestone>): VentureMilestone => ({
+export const toMilestone = (m: Partial<VentureMilestone>): VentureMilestone => ({
   name: m.name ?? "",
   venture: m.venture ?? "",
   sequence: num(m.sequence),
@@ -488,7 +488,7 @@ const toChecklist = (rows: unknown): VentureTaskChecklist[] =>
     is_completed: r.is_completed ? 1 : 0,
   }));
 
-const toTask = (t: Partial<VentureTask>): VentureTask => ({
+export const toTask = (t: Partial<VentureTask>): VentureTask => ({
   name: t.name ?? "",
   venture: t.venture ?? "",
   milestone: t.milestone ?? null,
@@ -648,6 +648,14 @@ export const executionService = {
     return request<{ name: string; gate_code: string; status: GateStatus; approval_mode: string; decision: string | null; unlocked_next_gate: string | null }>(
       apiService.post(`${GATE}.submit_gate_for_review`, { gate, approval_mode: approvalMode, ...(note?.trim() ? { note: note.trim() } : {}) }),
     );
+  },
+
+  /**
+   * Send a reworked gate back to the mentor who already reviewed it. The paid slot booking
+   * is still open, so the backend takes only the gate and asks for no second payment.
+   */
+  async resubmitGate(gate: string) {
+    return request<{ name?: string; status?: GateStatus } | null>(apiService.post(`${GATE}.submit_gate_for_review`, { gate }));
   },
 
   /** Completed milestones of the venture's other offerings that could stand in for `target`. */

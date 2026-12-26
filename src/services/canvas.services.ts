@@ -118,7 +118,7 @@ const toNote = (r: RawNote): CanvasNote => ({
 });
 
 /** Accept either `blocks: {name: notes[]}` or a flat `canvas_items` list. */
-function toBlocks(data: { blocks?: Record<string, RawNote[]>; canvas_items?: RawNote[] } | null | undefined): CanvasNoteBlocks {
+export function toBlocks(data: { blocks?: Record<string, RawNote[]>; canvas_items?: RawNote[] } | null | undefined): CanvasNoteBlocks {
   const out: CanvasNoteBlocks = {};
   if (data?.blocks && typeof data.blocks === "object") {
     for (const [block, rows] of Object.entries(data.blocks)) out[block] = (rows ?? []).map((r) => toNote({ block_name: block, ...r }));
@@ -134,7 +134,7 @@ function toBlocks(data: { blocks?: Record<string, RawNote[]>; canvas_items?: Raw
 
 const n = (v: unknown) => (Number.isFinite(Number(v)) ? Number(v) : 0);
 
-function toBlockProgress(raw: unknown): Record<string, BMCBlockProgress> | undefined {
+export function toBlockProgress(raw: unknown): Record<string, BMCBlockProgress> | undefined {
   if (!raw || typeof raw !== "object") return undefined;
   const out: Record<string, BMCBlockProgress> = {};
   for (const [block, v] of Object.entries(raw as Record<string, Partial<BMCBlockProgress>>)) {

@@ -173,12 +173,12 @@ export default function CategoryPlanBanner({
                   Current Active Billing Plan &amp; Rate
                 </span>
                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                  <CheckCircle2 className="w-3 h-3 text-emerald-600" />
+                  <CheckCircle2 className="w-3 h-3 text-emerald-600" /> 
                   Active
                 </span>
               </div>
               <h2 className="text-xl sm:text-2xl font-extrabold text-slate-900 tracking-tight mt-0.5">
-                {categoryName}
+                {categoryName}  
               </h2>
             </div>
           </div>

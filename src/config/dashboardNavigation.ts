@@ -109,6 +109,7 @@ export const mentorConfig: RoleConfig = {
     { name: "Offerings", href: "/mentor/dashboard/offerings", icon: Video },
     { name: "Community", href: "/mentor/dashboard/community", icon: Users },
     { name: "Requests", href: "/mentor/dashboard/requests", icon: HelpCircle },
+    { name: "Venture Reviews", href: "/mentor/dashboard/venture-reviews", icon: Briefcase },
     { name: "Session History", href: "/mentor/dashboard/session-history", icon: BookOpen },
     { name: "Payouts & Commission", href: "/mentor/dashboard/payouts", icon: MessageSquare },
     { name: "Team Members", href: "/mentor/dashboard/members", icon: Users },

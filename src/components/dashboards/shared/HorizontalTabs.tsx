@@ -75,6 +75,7 @@ const tabConfig = {
     { name: "Offerings", icon: Video, path: "/mentor/dashboard/offerings" },
     { name: "Community", icon: Users, path: "/mentor/dashboard/community" },
     { name: "Requests", icon: HelpCircle, path: "/mentor/dashboard/requests" },
+    { name: "Venture Reviews", icon: Briefcase, path: "/mentor/dashboard/venture-reviews" },
     { name: "Session History", icon: BookOpen, path: "/mentor/dashboard/session-history" },
     { name: "Payouts & Commission", icon: MessageSquare, path: "/mentor/dashboard/payouts" },
     { name: "My Profile", icon: TrendingUp, path: "/mentor/dashboard/profile" },
