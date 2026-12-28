@@ -76,3 +76,10 @@ export const parseBackendError = (err: any, fallback = "Failed to add value"): s
 
     return errorMsg;
 };
+
+// API callers can pass a Frappe envelope even when the UI prop is typed as a string.
+export function displayMessage(value: unknown, fallback: string): string {
+    if (typeof value === "string") return value;
+    const message = parseBackendError(value, fallback);
+    return message && message !== "[object Object]" ? message : fallback;
+}
