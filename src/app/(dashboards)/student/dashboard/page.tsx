@@ -3,6 +3,7 @@
 import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { motion, Variants } from "framer-motion";
+import { formatCgpa } from "@/utils/formatCgpa";
 import StudentBannerWidget from "@/components/dashboards/widgets/RoleBannerWidget";
 import HorizontalTabs from "@/components/dashboards/shared/HorizontalTabs";
 import StatsWidget from "@/components/dashboards/widgets/StatsWidget";
@@ -49,6 +50,7 @@ export default function StudentDashboardPage() {
   const { currentUser, isInitialized } = useAuth();
   const { hasActivePlan, loading: planLoading } = useStudentPlan();
 
+  const [profileCgpa, setProfileCgpa] = useState<number | string>();
   const [statsData, setStatsData] = useState<any>(() => {
     if (typeof window !== "undefined") {
       const stored = localStorage.getItem("studentStats");
@@ -206,6 +208,15 @@ export default function StudentDashboardPage() {
 
   useEffect(() => {
     if (!currentUser) return;
+    let profileUpdated = false;
+    setProfileCgpa(undefined);
+    const handleProfileUpdate = (event: Event) => {
+      const { email, cgpa } = (event as CustomEvent).detail;
+      if (email !== currentUser) return;
+      profileUpdated = true;
+      setProfileCgpa(cgpa);
+    };
+    window.addEventListener("student-profile-updated", handleProfileUpdate);
     const fetchInternships = async () => {
       try {
         let course = null;
@@ -214,6 +225,7 @@ export default function StudentDashboardPage() {
         try {
           const studentRes = await getStudentByEmail(currentUser);
           const profile = studentRes?.message?.data || studentRes?.data || {};
+          if (!profileUpdated) setProfileCgpa(profile.cgpa);
           course = profile.course || null;
           department = profile.department || null;
           academicYear = profile.current_year || profile.academic_year || null;
@@ -288,6 +300,10 @@ export default function StudentDashboardPage() {
       }
     };
     fetchInternships();
+    return () => {
+      profileUpdated = true;
+      window.removeEventListener("student-profile-updated", handleProfileUpdate);
+    };
   }, [currentUser]);
 
 
@@ -324,7 +340,7 @@ export default function StudentDashboardPage() {
           <StatsWidget
             title="CGPA"
             data={{
-              value: statsData?.cgpa !== undefined ? statsData.cgpa : 0,
+              value: formatCgpa(profileCgpa ?? statsData?.cgpa),
               change: statsData?.backlog !== undefined ? statsData.backlog : 0,
               changeLabel: "Backlogs",
               trend: statsData?.backlog > 0 ? "down" : "up"

@@ -2,12 +2,14 @@
 
 import React, { createContext, useContext, useCallback, useState } from "react";
 import { createPortal } from "react-dom";
+import { displayMessage } from "@/utils/error.utils";
 import { AnimatePresence, motion } from "framer-motion";
 import { CheckCircle, AlertCircle, AlertTriangle, Info, X } from "lucide-react";
 
 type ToastType = "success" | "error" | "info" | "warning";
 
 export interface ToastOptions {
+  position?: "top-right" | "bottom-right";
   /** A button inside the toast, e.g. "Undo". Clicking it runs onClick and closes the toast. */
   action?: { label: string; onClick: () => void };
   /** How long the toast stays, in ms (default 5000). */
@@ -18,6 +20,7 @@ interface ToastItem {
   id: string;
   message: string;
   type: ToastType;
+  position?: ToastOptions["position"];
   action?: ToastOptions["action"];
 }
 
@@ -40,7 +43,8 @@ export const ToastProvider: React.FC<{
 
   const showToast = useCallback((message: string, type: ToastType, options?: ToastOptions) => {
     const id = Math.random().toString(36).substring(2, 9);
-    setToasts((prev) => [...prev, { id, message, type, action: options?.action }]);
+    const text = displayMessage(message, "Unable to display notification.");
+    setToasts((prev) => [...prev, { id, message: text, type, position: options?.position, action: options?.action }]);
 
     // Auto remove after the given duration (5 seconds by default)
     setTimeout(() => {
@@ -93,10 +97,10 @@ export const ToastProvider: React.FC<{
   return (
     <ToastContext.Provider value={{ showToast }}>
       {children}
-      {mounted && createPortal(
-        <div className={`fixed ${position === "top-right" ? "top-5" : "bottom-5"} right-5 z-[9999] flex flex-col gap-3 pointer-events-none max-w-sm w-full p-4`}>
+      {mounted && (["top-right", "bottom-right"] as const).map((corner) => createPortal(
+        <div className={`fixed ${corner === "top-right" ? "top-5" : "bottom-5"} right-5 z-[9999] flex flex-col gap-3 pointer-events-none max-w-sm w-full p-4`}>
           <AnimatePresence>
-            {toasts.map((toast) => {
+            {toasts.filter((toast) => (toast.position ?? position) === corner).map((toast) => {
               const styles = getToastStyles(toast.type);
               const ToastIcon = styles.Icon;
               return (
@@ -141,8 +145,9 @@ export const ToastProvider: React.FC<{
             })}
           </AnimatePresence>
         </div>,
-        document.body
-      )}
+        document.body,
+        corner
+      ))}
     </ToastContext.Provider>
   );
 };

@@ -1,6 +1,7 @@
 // components/dashboards/widgets/RoleBannerWidget.tsx
 "use client";
 
+import { formatCgpa } from "@/utils/formatCgpa";
 import { motion } from "framer-motion";
 import { useAuth } from "@/context/AuthContext";
 import Link from "next/link";
@@ -1233,7 +1234,7 @@ export default function RoleBannerWidget({ role, customData, onlyModal = false }
   const metrics = customData?.metrics || (
     role === "student" && studentData ? [
       { key: "employability", value: studentData.employability_score !== undefined && studentData.employability_score !== null ? studentData.employability_score : 0, label: "Employability", icon: TrendingUp },
-      { key: "cgpa", value: studentData.cgpa || 0, label: "Current CGPA", icon: Award },
+      { key: "cgpa", value: formatCgpa(studentData.cgpa), label: "Current CGPA", icon: Award },
       { key: "semester", value: studentData.semester || "N/A", label: "Semester", icon: Calendar }
     ] : role === "mentor" && (mentorData || mentorStats) ? [
       {
