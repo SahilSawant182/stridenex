@@ -1,18 +1,19 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { AlertTriangle, ArrowLeft, BadgeCheck, CalendarClock, CheckCircle2, ChevronDown, ExternalLink, FileText, FlaskConical, Loader2, Mail, PauseCircle, Recycle, RotateCcw, XCircle } from "lucide-react";
-import { BUSINESS_LEVER_NAMES, resolveFileUrl, type VentureMilestone, type VentureTask } from "@/services/execution.services";
+import { AlertTriangle, ArrowLeft, BadgeCheck, CalendarClock, CheckCircle2, ChevronDown, ExternalLink, Eye, FileText, FlaskConical, Loader2, Lock, Mail, PauseCircle, Recycle, RotateCcw, XCircle } from "lucide-react";
+import { resolveFileUrl, type BusinessGate, type VentureMilestone, type VentureTask } from "@/services/execution.services";
 import { buildThreads, ventureReviewService, type GateDecision, type MentorReviewDashboard, type ReviewBooking, type ReviewComment, type ReviewDeliverable } from "@/services/ventureReview.services";
-import { BMC_ACCENTS, BMC_BLOCKS, BMC_ICONS, BMC_STORY_ORDER, bmcBlockIdByName, stageBadge } from "@/lib/venturelab/constants";
+import { BMC_BLOCKS, BMC_ICONS, BMC_STORY_ORDER, bmcBlockIdByName, stageBadge } from "@/lib/venturelab/constants";
+import type { BmcBlockId } from "@/types/venturelab";
 import { cn } from "@/lib/utils";
 import { useToast } from "@/context/ToastContext";
 import { Badge, Card, EmptyState, Modal, ProgressBar, VLButton, inputClass } from "@/components/venturelab/shared/primitives";
 import { OfferingBadges } from "@/components/venturelab/shared/offerings";
-import { GateStatusBadge } from "@/components/venturelab/execution/gates";
+import { GateStatusBadge, shortGateTitle } from "@/components/venturelab/execution/gates";
 import { DeliverableStatus } from "@/components/venturelab/execution/deliverables";
 import { LinkedBlockPills, MilestoneStatusBadge } from "@/components/venturelab/execution/MilestoneStrip";
-import { LeverTag, leverMeta } from "@/components/venturelab/execution/levers";
+import { LeverTag, leverCounts, leverMeta } from "@/components/venturelab/execution/levers";
 import { ReviewCommentsProvider } from "@/components/venturelab/review/ReviewCommentsProvider";
 import ReviewCommentsThread, { CommentThreads } from "@/components/venturelab/review/ReviewCommentsThread";
 import GateReviewHistory from "@/components/venturelab/review/GateReviewHistory";
@@ -48,7 +49,7 @@ const DECISIONS: { value: GateDecision; button: string; title: string; body: str
 /** From Hold the backend accepts only these two. */
 const FROM_HOLD: GateDecision[] = ["Pass", "Rework Required"];
 
-function DecisionPanel({ onHold, onDecide }: { onHold: boolean; onDecide: (decision: GateDecision, notes: string) => Promise<void> }) {
+function DecisionPanel({ gateCode, onHold, onDecide }: { gateCode: string; onHold: boolean; onDecide: (decision: GateDecision, notes: string) => Promise<void> }) {
   const { showToast } = useToast();
   const [notes, setNotes] = useState("");
   const [asking, setAsking] = useState<(typeof DECISIONS)[number] | null>(null);
@@ -71,7 +72,7 @@ function DecisionPanel({ onHold, onDecide }: { onHold: boolean; onDecide: (decis
   return (
     <div data-decision-panel className="border-t border-slate-100 p-4 sm:p-5">
       <label htmlFor="gate-review-notes" className="text-sm font-bold text-slate-800">
-        Your decision
+        Decision for {gateCode}
       </label>
       <textarea id="gate-review-notes" rows={3} maxLength={5000} value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Notes for the student: what works, what to change" className={cn(inputClass, "mt-1.5 py-2")} />
       <div className="mt-3 grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
@@ -85,7 +86,7 @@ function DecisionPanel({ onHold, onDecide }: { onHold: boolean; onDecide: (decis
         open={!!asking}
         onOpenChange={(o) => !o && !busy && setAsking(null)}
         size="sm"
-        title={asking?.title ?? ""}
+        title={asking ? `${gateCode}: ${asking.title}` : ""}
         description={asking?.body}
         footer={
           <>
@@ -139,6 +140,19 @@ function PastReviews({ reviews, comments }: { reviews: ReviewBooking[]; comments
 
 /* ---------------- Business Model Canvas ---------------- */
 
+/** A faint colour per block to tell them apart. No green or amber: those mark validated notes and assumptions. */
+const BLOCK_TINT: Record<BmcBlockId, { block: string; icon: string }> = {
+  kp: { block: "border-indigo-200/70 bg-indigo-50/70", icon: "text-indigo-700" },
+  ka: { block: "border-sky-200/70 bg-sky-50/70", icon: "text-sky-700" },
+  kr: { block: "border-violet-200/70 bg-violet-50/70", icon: "text-violet-700" },
+  vp: { block: "border-orange-200/70 bg-orange-50/70", icon: "text-orange-700" },
+  cr: { block: "border-rose-200/70 bg-rose-50/70", icon: "text-rose-700" },
+  ch: { block: "border-cyan-200/70 bg-cyan-50/70", icon: "text-cyan-700" },
+  cs: { block: "border-fuchsia-200/70 bg-fuchsia-50/70", icon: "text-fuchsia-700" },
+  co: { block: "border-slate-300/70 bg-slate-100/80", icon: "text-slate-700" },
+  rs: { block: "border-blue-200/70 bg-blue-50/70", icon: "text-blue-700" },
+};
+
 function CanvasSnapshot({ bmc }: { bmc: MentorReviewDashboard["bmc"] }) {
   const byId = <T,>(map: Record<string, T>) => new Map(Object.entries(map).map(([name, v]) => [bmcBlockIdByName(name), v]));
   const notes = byId(bmc.blocks);
@@ -150,17 +164,17 @@ function CanvasSnapshot({ bmc }: { bmc: MentorReviewDashboard["bmc"] }) {
         const items = notes.get(id) ?? [];
         const p = progress.get(id);
         return (
-          <div key={id} style={{ gridArea: id }} data-bmc-block={id} className="min-w-0 rounded-2xl border border-slate-200 bg-white p-3.5">
+          <div key={id} style={{ gridArea: id }} data-bmc-block={id} className={cn("min-w-0 rounded-2xl border p-3.5", BLOCK_TINT[id].block)}>
             <div className="flex items-center gap-2">
-              <span className={cn("flex h-8 w-8 shrink-0 items-center justify-center rounded-lg", BMC_ACCENTS[id].icon)}>
+              <span className={cn("flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-white shadow-sm", BLOCK_TINT[id].icon)}>
                 <Icon className="h-4 w-4" aria-hidden />
               </span>
               <h4 className="min-w-0 text-sm font-extrabold leading-tight text-slate-900">{BMC_BLOCKS[id].name}</h4>
             </div>
             {!!p?.total_linked && (
               <div className="mt-2">
-                <ProgressBar value={Math.round(p.progress_percent)} label={`${BMC_BLOCKS[id].name}: linked milestones`} className="h-1.5" tone={p.block_status === "Completed" ? "success" : "primary"} />
-                <p className="mt-1 text-[11px] font-semibold text-slate-500">
+                <ProgressBar value={Math.round(p.progress_percent)} label={`${BMC_BLOCKS[id].name}: linked milestones`} className="h-1.5 bg-slate-200" tone={p.block_status === "Completed" ? "success" : "primary"} />
+                <p className="mt-1 text-[11px] font-semibold text-slate-600">
                   {p.completed_linked}/{p.total_linked} milestones · {Math.round(p.progress_percent)}%
                 </p>
               </div>
@@ -180,7 +194,7 @@ function CanvasSnapshot({ bmc }: { bmc: MentorReviewDashboard["bmc"] }) {
                 ))}
               </ul>
             ) : (
-              <p className="mt-2.5 text-xs text-slate-500">Nothing here yet</p>
+              <p className="mt-2.5 text-xs text-slate-600">Nothing here yet</p>
             )}
           </div>
         );
@@ -375,17 +389,117 @@ function MilestoneCard({ m, tasks }: { m: VentureMilestone; tasks: VentureTask[]
   );
 }
 
+/* ---------------- Gates ---------------- */
+
+/** The part of the payload that belongs to one gate. */
+const scopeToGate = ({ milestones, tasks, deliverables }: MentorReviewDashboard, gateId: string) => ({
+  milestones: milestones.filter((m) => m.gate === gateId),
+  tasks: tasks.filter((t) => t.gate === gateId),
+  deliverables: deliverables.filter((d) => d.gate === gateId),
+});
+type GateScope = ReturnType<typeof scopeToGate>;
+
+function GateKpis({ gate, scope }: { gate: BusinessGate | null; scope: GateScope }) {
+  const kpis = [
+    { k: `${gate?.gate_code || "Gate"} completion`, v: gate ? `${Math.round(gate.completion_percent)}%` : "–" },
+    { k: "Milestones done", v: `${scope.milestones.filter((m) => m.status === "Completed").length}/${scope.milestones.length}` },
+    { k: "Tasks done", v: `${scope.tasks.filter((t) => t.status === "Done").length}/${scope.tasks.length}` },
+    { k: "Deliverables accepted", v: `${scope.deliverables.filter((d) => d.status === "Accepted").length}/${scope.deliverables.length}` },
+  ];
+  return (
+    <dl data-gate-kpis={gate?.gate_code} className="mt-3 grid grid-cols-2 gap-2 lg:grid-cols-4">
+      {kpis.map(({ k, v }) => (
+        <div key={k} className="min-w-0 rounded-xl bg-slate-50 px-3 py-2">
+          <dt className="text-[11px] font-semibold text-slate-600">{k}</dt>
+          <dd className="text-lg font-extrabold tabular-nums text-slate-900">{v}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+function GateBrief({ gate }: { gate: BusinessGate }) {
+  if (!gate.objective && !gate.acceptance_criteria.length) return null;
+  return (
+    <div className="mt-4 grid gap-4 lg:grid-cols-2">
+      {gate.objective && (
+        <div className="min-w-0">
+          <h4 className={label}>Objective</h4>
+          <p className="mt-1 break-words text-sm text-slate-700">{gate.objective}</p>
+        </div>
+      )}
+      {gate.acceptance_criteria.length > 0 && (
+        <div className="min-w-0">
+          <h4 className={label}>Acceptance criteria</h4>
+          <ul className="mt-1 list-disc space-y-1 pl-4 text-sm text-slate-700">
+            {gate.acceptance_criteria.map((c) => (
+              <li key={c} className="break-words">
+                {c}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </div>
+  );
+}
+
+const gateButtonId = (gateId: string) => `review-gate-${gateId}`;
+
+/** Every gate of the roadmap, locked ones included, as a switch for what is shown below it. */
+function GateSwitcher({ gates, activeId, bookedId, onSelect }: { gates: BusinessGate[]; activeId: string; bookedId: string; onSelect: (gateId: string) => void }) {
+  return (
+    <ol aria-label="All business gates" className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-5">
+      {gates.map((g) => {
+        const active = g.name === activeId;
+        return (
+          <li key={g.name} className="min-w-0">
+            <button
+              type="button"
+              id={gateButtonId(g.name)}
+              aria-pressed={active}
+              title={g.title}
+              data-review-gate={g.gate_code}
+              onClick={() => onSelect(g.name)}
+              className={cn(
+                "flex h-full min-h-[44px] w-full min-w-0 flex-col items-start rounded-xl border bg-white p-2.5 text-left transition hover:border-indigo-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0f0fbd] focus-visible:ring-offset-2",
+                active ? "border-[#0f0fbd] ring-2 ring-[#0f0fbd]" : "border-slate-200",
+              )}
+            >
+              <span className="flex w-full items-center justify-between gap-1 text-xs font-extrabold text-slate-900">
+                {g.gate_code} <span className="font-bold tabular-nums text-slate-500">{Math.round(g.completion_percent)}%</span>
+              </span>
+              <span className="mt-0.5 line-clamp-2 w-full break-words text-[11px] font-semibold leading-snug text-slate-600">{shortGateTitle(g)}</span>
+              <span className="mt-auto flex w-full flex-wrap gap-1 pt-1.5">
+                <GateStatusBadge status={g.status} className="max-w-full animate-none" />
+                {g.name === bookedId && (
+                  <span data-booked-gate className="inline-flex max-w-full items-center rounded-full bg-[#0f0fbd] px-2 py-0.5 text-[10px] font-bold text-white">
+                    Booked for review
+                  </span>
+                )}
+              </span>
+            </button>
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
 /* ---------------- Dashboard ---------------- */
 
 /**
  * Everything a booked mentor needs to review one gate, from a single endpoint: the venture,
- * past reviews by any mentor, the canvas and the gate's execution. The student's work is
- * read-only here; the mentor decides on the gate and its deliverables, and comments.
+ * past reviews by any mentor, the canvas and the execution of every gate. The student's work
+ * is read-only here. The mentor can look at any gate and comment, but decides only on the
+ * booked gate and its deliverables.
  */
 export default function CumulativeMentorReviewDashboard({ bookingId, onBack }: { bookingId: string; onBack: () => void }) {
   const { showToast } = useToast();
   const [data, setData] = useState<MentorReviewDashboard | null>(null);
   const [error, setError] = useState<string | null>(null);
+  /** The gate being looked at; null = the booked one. */
+  const [selectedGateId, setSelectedGateId] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -437,26 +551,32 @@ export default function CumulativeMentorReviewDashboard({ bookingId, onBack }: {
     );
   }
 
-  const { booking, venture, current_gate: gate, milestones, tasks, deliverables, bmc } = data;
+  const { booking, venture, bmc } = data;
+  const bookedGateId = booking.booked_gate || data.current_gate?.name || booking.gate;
+  const gate = data.current_gate?.name === bookedGateId ? data.current_gate : (data.gates.find((g) => g.name === bookedGateId) ?? data.current_gate);
+  const bookedCode = gate?.gate_code || booking.gate_code || "the booked gate";
+  const activeGateId = selectedGateId && data.gates.some((g) => g.name === selectedGateId) ? selectedGateId : bookedGateId;
+  const isBookedGate = activeGateId === bookedGateId;
+  const viewedGate = isBookedGate ? gate : (data.gates.find((g) => g.name === activeGateId) ?? gate);
+  const scope = scopeToGate(data, activeGateId);
+  const { milestones, tasks, deliverables } = scope;
   const canReview = booking.review_decision === "In Review" || booking.review_decision === "Rework Requested";
   /** A gate on hold can still be decided. */
   const onHold = booking.review_decision === "Hold";
   const looseTasks = tasks.filter((t) => !t.milestone || !milestones.some((m) => m.name === t.milestone));
-  const accepted = deliverables.filter((d) => d.status === "Accepted").length;
-  const levers = [...BUSINESS_LEVER_NAMES, ...Object.keys(data.lever_summary).filter((l) => !(BUSINESS_LEVER_NAMES as readonly string[]).includes(l))];
+  const notStarted = viewedGate?.status === "Locked" && !tasks.some((t) => t.status === "Done");
 
-  const decide = async (decision: GateDecision, notes: string) => {
-    await ventureReviewService.reviewGate(gate?.name || booking.gate, decision, notes);
-    showToast(decision === "Pass" ? "Gate approved. The next gate is unlocked." : `Decision saved: ${decision}`, "success");
-    await load();
+  const backToBooked = () => {
+    setSelectedGateId(bookedGateId);
+    // The button that was clicked disappears, so hand keyboard focus to the booked gate.
+    document.getElementById(gateButtonId(bookedGateId))?.focus();
   };
 
-  const kpis = [
-    { k: "Gate completion", v: gate ? `${Math.round(gate.completion_percent)}%` : "–" },
-    { k: "Milestones done", v: `${milestones.filter((m) => m.status === "Completed").length}/${milestones.length}` },
-    { k: "Tasks done", v: `${tasks.filter((t) => t.status === "Done").length}/${tasks.length}` },
-    { k: "Deliverables accepted", v: `${accepted}/${deliverables.length}` },
-  ];
+  const decide = async (decision: GateDecision, notes: string) => {
+    await ventureReviewService.reviewGate(bookedGateId, decision, notes);
+    showToast(decision === "Pass" ? `${bookedCode} approved. The next gate is unlocked.` : `Decision saved for ${bookedCode}: ${decision}`, "success");
+    await load();
+  };
 
   return (
     <ReviewCommentsProvider ventureId={venture.name || booking.venture} canWrite booking={bookingId} offering={booking.offering ?? undefined} initial={data.comments}>
@@ -512,45 +632,17 @@ export default function CumulativeMentorReviewDashboard({ bookingId, onBack }: {
               {gate && <GateStatusBadge status={gate.status} />}
               <DecisionBadge decision={bookingState(booking)} />
             </div>
-            <dl className="mt-3 grid grid-cols-2 gap-2 lg:grid-cols-4">
-              {kpis.map(({ k, v }) => (
-                <div key={k} className="min-w-0 rounded-xl bg-slate-50 px-3 py-2">
-                  <dt className="text-[11px] font-semibold text-slate-600">{k}</dt>
-                  <dd className="text-lg font-extrabold tabular-nums text-slate-900">{v}</dd>
-                </div>
-              ))}
-            </dl>
+            <GateKpis gate={gate} scope={scopeToGate(data, bookedGateId)} />
             {booking.mentor_notes && (
               <p className="mt-3 whitespace-pre-line break-words rounded-xl bg-slate-50 p-3 text-sm text-slate-700">
                 <span className="font-bold">Your last notes{booking.reviewed_on ? ` (${stampLabel(booking.reviewed_on)})` : ""}: </span>
                 {booking.mentor_notes}
               </p>
             )}
-            {gate && (gate.objective || gate.acceptance_criteria.length > 0) && (
-              <div className="mt-4 grid gap-4 lg:grid-cols-2">
-                {gate.objective && (
-                  <div className="min-w-0">
-                    <h4 className={label}>Objective</h4>
-                    <p className="mt-1 break-words text-sm text-slate-700">{gate.objective}</p>
-                  </div>
-                )}
-                {gate.acceptance_criteria.length > 0 && (
-                  <div className="min-w-0">
-                    <h4 className={label}>Acceptance criteria</h4>
-                    <ul className="mt-1 list-disc space-y-1 pl-4 text-sm text-slate-700">
-                      {gate.acceptance_criteria.map((c) => (
-                        <li key={c} className="break-words">
-                          {c}
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                )}
-              </div>
-            )}
-            <ReviewCommentsThread className="mt-3" entityType="Gate" entityId={gate?.name || booking.gate} title={gate?.title ?? booking.gate_title} />
+            {gate && <GateBrief gate={gate} />}
+            <ReviewCommentsThread className="mt-3" entityType="Gate" entityId={bookedGateId} title={gate?.title ?? booking.gate_title} />
           </div>
-          {(canReview || onHold) && <DecisionPanel onHold={onHold} onDecide={decide} />}
+          {(canReview || onHold) && <DecisionPanel gateCode={bookedCode} onHold={onHold} onDecide={decide} />}
         </Card>
 
         <Section id="past-reviews" title="Past Gate Reviews & Comments" sub="Across all mentors">
@@ -561,39 +653,67 @@ export default function CumulativeMentorReviewDashboard({ bookingId, onBack }: {
           <CanvasSnapshot bmc={bmc} />
         </Section>
 
-        <Section id="execution" title="Execution & Deliverables" sub={gate?.gate_code || undefined}>
-          {data.gates.length > 0 && (
-            <ol aria-label="All business gates" className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-5">
-              {data.gates.map((g) => (
-                <li key={g.name} title={g.title} data-review-gate={g.gate_code} className={cn("min-w-0 rounded-xl border bg-white p-2.5", g.name === gate?.name ? "border-[#0f0fbd] ring-1 ring-[#0f0fbd]" : "border-slate-200")}>
-                  <span className="flex items-center justify-between gap-1 text-xs font-extrabold text-slate-900">
-                    {g.gate_code} <span className="font-bold tabular-nums text-slate-500">{Math.round(g.completion_percent)}%</span>
+        <Section id="execution" title="Execution & Deliverables" sub={viewedGate?.gate_code ? `${viewedGate.gate_code}${isBookedGate ? "" : " · read-only"}` : undefined}>
+          {data.gates.length > 0 && <GateSwitcher gates={data.gates} activeId={activeGateId} bookedId={bookedGateId} onSelect={setSelectedGateId} />}
+
+          <div role="status">
+            {!isBookedGate && viewedGate && (
+              <div data-read-only-banner className="flex flex-col gap-2 rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950 sm:flex-row sm:items-center">
+                <p className="flex min-w-0 flex-1 items-start gap-2 font-semibold">
+                  <Eye className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
+                  <span className="min-w-0 break-words">
+                    Viewing {viewedGate.gate_code} ({viewedGate.title}) in read-only mode. You are booked to review {bookedCode}.
                   </span>
-                  <GateStatusBadge status={g.status} className="mt-1.5 max-w-full animate-none" />
-                </li>
-              ))}
-            </ol>
+                </p>
+                <VLButton size="sm" variant="outline" className="h-auto min-h-[44px] shrink-0 whitespace-normal bg-white" onClick={backToBooked} data-back-to-booked>
+                  Jump back to booked gate →
+                </VLButton>
+              </div>
+            )}
+          </div>
+
+          {/* The booked gate has its own card at the top, with the decision. */}
+          {!isBookedGate && viewedGate && (
+            <Card className="min-w-0 p-4 sm:p-5">
+              <div data-viewed-gate={viewedGate.gate_code} className="flex flex-wrap items-center gap-2">
+                <h4 className="min-w-0 break-words text-base font-extrabold tracking-tight text-slate-900">{viewedGate.title}</h4>
+                <GateStatusBadge status={viewedGate.status} className="animate-none" />
+              </div>
+              {notStarted && (
+                <p data-locked-note className="mt-1.5 flex items-center gap-1.5 text-xs font-semibold text-slate-500">
+                  <Lock className="h-3.5 w-3.5 shrink-0" aria-hidden /> Locked — not yet started by student
+                </p>
+              )}
+              <GateKpis gate={viewedGate} scope={scope} />
+              {viewedGate.reviewer_notes && (
+                <p className="mt-3 whitespace-pre-line break-words rounded-xl bg-slate-50 p-3 text-sm text-slate-700">
+                  <span className="font-bold">Reviewer notes: </span>
+                  {viewedGate.reviewer_notes}
+                </p>
+              )}
+              <GateBrief gate={viewedGate} />
+              <ReviewCommentsThread key={viewedGate.name} className="mt-3" entityType="Gate" entityId={viewedGate.name} title={viewedGate.title} />
+            </Card>
           )}
 
           <Card className="p-4">
-            <h4 className={label}>Business levers</h4>
+            <h4 className={label}>
+              Business levers <span className="normal-case tracking-normal text-slate-400">· {viewedGate?.gate_code || "Gate"} tasks</span>
+            </h4>
             <ul className="mt-2 grid gap-x-6 gap-y-3 sm:grid-cols-2 xl:grid-cols-3" data-lever-summary>
-              {levers.map((l) => {
-                const s = data.lever_summary[l] ?? { total: 0, done: 0, left: 0, percent: 0 };
-                return (
-                  <li key={l} className="min-w-0">
-                    <p className="flex justify-between gap-2 text-xs font-semibold text-slate-700">
-                      <span className="min-w-0 break-words">{l}</span>
-                      <span className="shrink-0 tabular-nums text-slate-500">
-                        {s.done}/{s.total}
-                      </span>
-                    </p>
-                    <div role="progressbar" aria-label={l} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(s.percent)} className="mt-1 h-1.5 overflow-hidden rounded-full bg-slate-100">
-                      <div className={cn("h-full rounded-full", leverMeta(l).bar)} style={{ width: `${Math.max(0, Math.min(100, s.percent))}%` }} />
-                    </div>
-                  </li>
-                );
-              })}
+              {Object.entries(leverCounts(tasks)).map(([l, s]) => (
+                <li key={l} className="min-w-0">
+                  <p className="flex justify-between gap-2 text-xs font-semibold text-slate-700">
+                    <span className="min-w-0 break-words">{l}</span>
+                    <span className="shrink-0 tabular-nums text-slate-500">
+                      {s.done}/{s.total}
+                    </span>
+                  </p>
+                  <div role="progressbar" aria-label={l} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(s.percent)} className="mt-1 h-1.5 overflow-hidden rounded-full bg-slate-100">
+                    <div className={cn("h-full rounded-full", leverMeta(l).bar)} style={{ width: `${Math.max(0, Math.min(100, s.percent))}%` }} />
+                  </div>
+                </li>
+              ))}
             </ul>
           </Card>
 
@@ -603,7 +723,15 @@ export default function CumulativeMentorReviewDashboard({ bookingId, onBack }: {
               {deliverables.length ? (
                 <ul className="mt-2 space-y-2">
                   {deliverables.map((d) => (
-                    <DeliverableCard key={d.name} d={d} canReview={canReview} onReviewed={load} />
+                    <DeliverableCard key={d.name} d={d} canReview={isBookedGate && (canReview || onHold)} onReviewed={load} />
+                  ))}
+                </ul>
+              ) : viewedGate?.expected_deliverables.length ? (
+                <ul data-expected-deliverables className="mt-2 list-disc space-y-1 rounded-xl border border-slate-200 bg-white p-3 pl-7 text-sm text-slate-700">
+                  {viewedGate.expected_deliverables.map((d) => (
+                    <li key={d} className="break-words">
+                      {d} <span className="text-xs text-slate-500">(expected)</span>
+                    </li>
                   ))}
                 </ul>
               ) : (

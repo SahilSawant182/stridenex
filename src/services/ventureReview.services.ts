@@ -135,6 +135,8 @@ export interface ReviewBooking {
   venture: string;
   offering: string | null;
   gate: string;
+  /** The only gate this booking may decide on (the mentor dashboard also returns the others). */
+  booked_gate?: string | null;
   gate_title: string;
   gate_code: string | null;
   mentor: string;
@@ -165,7 +167,8 @@ export const toBooking = (b: Row): ReviewBooking => ({
   name: text(b.name ?? b.booking),
   venture: text(b.venture),
   offering: str(b.offering ?? b.venture_offering),
-  gate: text(b.gate ?? b.venture_gate),
+  gate: str(b.gate) ?? str(b.venture_gate) ?? text(b.booked_gate),
+  booked_gate: str(b.booked_gate) ?? str(b.gate) ?? str(b.venture_gate),
   gate_title: str(b.gate_title) ?? str(b.gate_code) ?? "Business Gate",
   gate_code: str(b.gate_code),
   mentor: text(b.mentor),
@@ -285,6 +288,9 @@ export function buildThreads(list: ReviewComment[]): CommentThread[] {
 
 /** A deliverable with the step it was handed in for. */
 export interface ReviewDeliverable extends Deliverable {
+  gate: string | null;
+  milestone: string | null;
+  task: string | null;
   source: string;
 }
 
@@ -309,6 +315,7 @@ export interface MentorReviewDashboard {
   };
   gates: BusinessGate[];
   current_gate: BusinessGate | null;
+  /** Milestones, tasks and deliverables of every gate; `gate` says which one. */
   milestones: VentureMilestone[];
   tasks: VentureTask[];
   lever_summary: LeverSummary;
@@ -317,37 +324,47 @@ export interface MentorReviewDashboard {
   comments: ReviewComment[];
 }
 
+type Owner = Pick<ReviewDeliverable, "gate" | "milestone" | "task">;
+
 /**
- * Every deliverable of the gate once, labelled with its gate / milestone / task. The flat
- * list is the main source; ones that only appear on a milestone or task are added.
+ * Every deliverable of every gate once, with the gate / milestone / task it belongs to. The
+ * flat list is the main source; ones that only appear on a gate, milestone or task are added.
+ * IDs the backend leaves out are filled in from where the deliverable was found.
  */
-function collectDeliverables(flat: Row[], gate: BusinessGate | null, milestones: VentureMilestone[], tasks: VentureTask[]): ReviewDeliverable[] {
-  const milestoneLabel = (m: VentureMilestone) => `Milestone · ${m.milestone_code ? `${m.milestone_code} ` : ""}${m.title}`;
-  const taskLabel = (t: VentureTask) => `Task · ${t.title}`;
-  const source = new Map<string, string>();
-  const nested: Deliverable[] = [];
-  const add = (list: Deliverable[] | undefined, label: string) => {
+function collectDeliverables(flat: Row[], gates: BusinessGate[], milestones: VentureMilestone[], tasks: VentureTask[]): ReviewDeliverable[] {
+  const milestoneById = new Map(milestones.map((m) => [m.name, m]));
+  const taskById = new Map(tasks.map((t) => [t.name, t]));
+  const owners = new Map<string, Owner>();
+  const nested = new Map<string, Deliverable>();
+  const add = (list: Deliverable[] | undefined, owner: Owner) => {
     for (const d of list ?? []) {
-      if (!source.has(d.name)) source.set(d.name, label);
-      nested.push(d);
+      if (nested.has(d.name)) continue;
+      nested.set(d.name, d);
+      owners.set(d.name, owner);
     }
   };
-  add(gate?.deliverables, "Gate");
-  for (const m of milestones) add(m.deliverables, milestoneLabel(m));
-  for (const t of tasks) add(t.deliverables, taskLabel(t));
+  // Most specific first: a gate may repeat the deliverables of its milestones and tasks.
+  for (const t of tasks) add(t.deliverables, { gate: t.gate ?? null, milestone: t.milestone, task: t.name });
+  for (const m of milestones) add(m.deliverables, { gate: m.gate ?? null, milestone: m.name, task: null });
+  for (const g of gates) add(g.deliverables, { gate: g.name, milestone: null, task: null });
 
-  const labelOf = (r: Row): string => {
-    const known = source.get(text(r.name));
-    if (known) return known;
-    const m = milestones.find((x) => x.name === r.milestone);
-    const t = tasks.find((x) => x.name === r.task);
-    if (t) return taskLabel(t);
-    if (m) return milestoneLabel(m);
-    return str(r.entity_type) ?? "Gate";
+  const place = (d: Deliverable, r: Row = {}): ReviewDeliverable => {
+    const owner = owners.get(d.name);
+    const task = str(r.task) ?? owner?.task ?? null;
+    const t = task ? taskById.get(task) : undefined;
+    const milestone = str(r.milestone) ?? owner?.milestone ?? t?.milestone ?? null;
+    const m = milestone ? milestoneById.get(milestone) : undefined;
+    return {
+      ...d,
+      task,
+      milestone,
+      gate: str(r.gate) ?? owner?.gate ?? t?.gate ?? m?.gate ?? null,
+      source: t ? `Task · ${t.title}` : m ? `Milestone · ${m.milestone_code ? `${m.milestone_code} ` : ""}${m.title}` : (str(r.entity_type) ?? "Gate"),
+    };
   };
   const out = new Map<string, ReviewDeliverable>();
-  for (const r of flat) if (str(r.name)) out.set(text(r.name), { ...toDeliverable(r as Partial<Deliverable>), source: labelOf(r) });
-  for (const d of nested) if (!out.has(d.name)) out.set(d.name, { ...d, source: source.get(d.name) ?? "Gate" });
+  for (const r of flat) if (str(r.name)) out.set(text(r.name), place(toDeliverable(r as Partial<Deliverable>), r));
+  for (const d of nested.values()) if (!out.has(d.name)) out.set(d.name, place(d));
   return [...out.values()];
 }
 
@@ -355,9 +372,13 @@ export function toDashboard(raw: unknown): MentorReviewDashboard {
   const d = (raw ?? {}) as Row;
   const v = (d.venture ?? {}) as Row;
   const bmc = (d.bmc ?? {}) as Row;
+  const gates = rows(d.gates).map((g) => toGate(g as Partial<BusinessGate>)).sort((a, b) => a.sequence - b.sequence);
   const gate = d.current_gate && typeof d.current_gate === "object" ? toGate(d.current_gate as Partial<BusinessGate>) : null;
   const milestones = rows(d.milestones).map((m) => toMilestone(m as Partial<VentureMilestone>)).sort((a, b) => a.sequence - b.sequence);
-  const tasks = rows(d.tasks).map((t) => toTask(t as Partial<VentureTask>));
+  const milestoneGate = new Map(milestones.map((m) => [m.name, m.gate ?? null]));
+  const tasks = rows(d.tasks)
+    .map((t) => toTask(t as Partial<VentureTask>))
+    .map((t) => ({ ...t, gate: t.gate ?? milestoneGate.get(t.milestone ?? "") ?? null }));
   return {
     booking: toBooking((d.booking ?? {}) as Row),
     venture: {
@@ -377,12 +398,12 @@ export function toDashboard(raw: unknown): MentorReviewDashboard {
       assumptions_count: num(bmc.assumptions_count),
       block_progress: toBlockProgress(bmc.block_progress) ?? {},
     },
-    gates: rows(d.gates).map((g) => toGate(g as Partial<BusinessGate>)).sort((a, b) => a.sequence - b.sequence),
+    gates,
     current_gate: gate,
     milestones,
     tasks,
     lever_summary: toLeverSummary(d.lever_summary) ?? {},
-    deliverables: collectDeliverables(rows(d.deliverables), gate, milestones, tasks),
+    deliverables: collectDeliverables(rows(d.deliverables), gate ? [gate, ...gates] : gates, milestones, tasks),
     past_gate_reviews: rows(d.past_gate_reviews).map(toBooking),
     comments: toComments(d.comments),
   };
