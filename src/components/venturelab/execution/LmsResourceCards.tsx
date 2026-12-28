@@ -81,12 +81,12 @@ function CardLink({ r, className, children }: { r: LmsResource; className: strin
 
 const subline = (r: LmsResource) => (r.resource_type === "Lesson" || r.resource_type === "Chapter") && r.course_title ? `From: ${r.course_title}` : null;
 
-/** Gate panel: responsive grid of full cards (1 → 2 → 3 columns). */
+/** Gate panel: full cards in half the panel, two side by side (one on phones). */
 function GridCard({ r }: { r: LmsResource }) {
   const from = subline(r);
   return (
     <CardLink r={r} className="group flex h-full min-w-0 flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm transition hover:-translate-y-0.5 hover:border-indigo-200 hover:shadow-md">
-      <Thumb r={r} className="h-28 w-full" />
+      <Thumb r={r} className="h-36 w-full" />
       <span className="flex min-w-0 flex-1 flex-col p-3">
         <span className="flex min-w-0 items-center gap-1.5">
           <PriorityPill r={r} />
@@ -172,7 +172,7 @@ export function LmsResourceCards({
     <ul
       data-resources={resources.length}
       data-variant={variant}
-      className={cn(variant === "grid" ? "grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3" : variant === "stack" ? "space-y-2.5" : "space-y-1", className)}
+      className={cn(variant === "grid" ? cn("grid grid-cols-1 gap-3", resources.length > 1 && "sm:grid-cols-2") : variant === "stack" ? "space-y-2.5" : "space-y-1", className)}
     >
       {shown.map((r) => (
         <li key={r.name || r.title} className="min-w-0">

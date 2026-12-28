@@ -161,6 +161,9 @@ const AUTO_OPEN: GateStatus[] = ["Eligible for Review", "Under Review", "Rework 
 const jumpToTasks = () =>
   document.getElementById("vl-board")?.scrollIntoView({ behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
 
+/** Learning cards shown before "Show all", so they don't outgrow the deliverables beside them. */
+const LEARNING_SHOWN = 2;
+
 const section = "text-[11px] font-bold uppercase tracking-wide text-slate-500";
 
 /** Overview of the selected gate: objective, criteria, learning, deliverables, reviews and the review actions. */
@@ -193,6 +196,8 @@ export function GatePanel({
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [allGates, setAllGates] = useState(false);
+  const [allLearning, setAllLearning] = useState(false);
+  const learning = gate.recommended_resources;
   const pct = Math.round(gate.completion_percent);
   const rework = gate.status === "Rework Required";
   const canSubmit = !readOnly && (gate.status === "Eligible for Review" || rework);
@@ -369,7 +374,7 @@ export function GatePanel({
       </div>
 
       {open && (
-        <div id="vl-gate-body" className="grid gap-5 border-t border-slate-100 p-4 sm:p-5 lg:grid-cols-2">
+        <div id="vl-gate-body" className="grid gap-5 border-t border-slate-100 p-4 sm:p-5 lg:grid-cols-2 lg:grid-rows-[auto_1fr]">
           <div className="min-w-0 space-y-4">
             {gate.objective && (
               <div>
@@ -391,7 +396,8 @@ export function GatePanel({
               </div>
             )}
           </div>
-          <div className="min-w-0">
+          {/* Spans both rows, so learning sits right under the criteria instead of below the longer deliverables. */}
+          <div className="min-w-0 lg:col-start-2 lg:row-span-2 lg:row-start-1">
             <h4 className={section}>
               Gate deliverables
               {required.length > 0 && (
@@ -403,6 +409,18 @@ export function GatePanel({
             <div className="mt-1.5">
               <DeliverableList deliverables={gate.deliverables} readOnly={readOnly || gate.status === "Locked"} onSubmit={onEvidence} compact />
             </div>
+          </div>
+          <div className="min-w-0 lg:col-start-1 lg:row-start-2" data-gate-learning>
+            <h4 className={section}>
+              Recommended learning
+              {learning.length > 0 && <span className="ml-1.5 normal-case tracking-normal text-slate-400">· {learning.length}</span>}
+            </h4>
+            <LmsResourceCards resources={allLearning ? learning : learning.slice(0, LEARNING_SHOWN)} variant="grid" empty="No learning resources linked to this gate yet." className="mt-2" />
+            {learning.length > LEARNING_SHOWN && (
+              <button type="button" aria-expanded={allLearning} onClick={() => setAllLearning((a) => !a)} className="mt-2 min-h-9 rounded-lg px-2 text-xs font-bold text-[#0f0fbd] hover:bg-[#0f0fbd]/5">
+                {allLearning ? "Show fewer" : `Show all ${learning.length}`}
+              </button>
+            )}
           </div>
           {(reviews.bookings.length > 0 || reviews.error) && (
             <div className="min-w-0 lg:col-span-2" data-gate-history>
@@ -428,14 +446,6 @@ export function GatePanel({
             </div>
           )}
           <ReviewCommentsThread className="lg:col-span-2" entityType="Gate" entityId={gate.name} title={gate.title} />
-          {/* Full width so the cards get 1 / 2 / 3 columns. */}
-          <div className="min-w-0 lg:col-span-2" data-gate-learning>
-            <h4 className={section}>
-              Recommended learning
-              {gate.recommended_resources.length > 0 && <span className="ml-1.5 normal-case tracking-normal text-slate-400">· {gate.recommended_resources.length}</span>}
-            </h4>
-            <LmsResourceCards resources={gate.recommended_resources} variant="grid" empty="No learning resources linked to this gate yet." className="mt-2" />
-          </div>
         </div>
       )}
 
