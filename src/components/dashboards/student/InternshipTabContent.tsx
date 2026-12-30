@@ -1,4 +1,5 @@
 "use client";
+import { applicationStage, availability, applicationError, checkApplicationResponse } from "@/utils/opportunity";
 /* eslint-disable @typescript-eslint/no-explicit-any */
 /* eslint-disable @typescript-eslint/no-unused-vars */
 import { useEffect, useState } from "react";
@@ -32,7 +33,7 @@ import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { getStudentInternshipList, applyOpportunity, getStudentByEmail, getStudentApplications, updateApplicationStatus } from "@/services/student.services";
 import { useAuth } from "@/context/AuthContext";
-// import { useToast } from "@/components/ui/use-toast"; // use-toast not available
+import { useToast } from "@/context/ToastContext";
 
 
 const container: Variants = {
@@ -53,7 +54,7 @@ const item: Variants = {
 
 export default function InternshipTabContent() {
   const { currentUser } = useAuth();
-  // const { toast } = useToast();
+  const { showToast } = useToast();
   const [internships, setInternships] = useState<any[]>([]);
   const [studentApplications, setStudentApplications] = useState<any[]>([]);
   const [acceptingOffer, setAcceptingOffer] = useState<string | null>(null);
@@ -62,7 +63,7 @@ export default function InternshipTabContent() {
   const [applying, setApplying] = useState<string | null>(null);
   const [successfullyApplied, setSuccessfullyApplied] = useState<string[]>([]);
   const [workModeFilter, setWorkModeFilter] = useState("All");
-  const [feedback, setFeedback] = useState<{ type: 'success' | 'error', message: string } | null>(null);
+
   const [selectedInternship, setSelectedInternship] = useState<any>(null);
   const [showDetails, setShowDetails] = useState(false);
   const [matchMyProfile, setMatchMyProfile] = useState(false);
@@ -200,7 +201,11 @@ export default function InternshipTabContent() {
     }, 500);
 
     return () => clearTimeout(delayDebounceFn);
-  }, [search, workModeFilter, matchMyProfile, skillFilter, limitStart]);
+  }, [search, workModeFilter, matchMyProfile, skillFilter, limitStart, currentUser]);
+
+  useEffect(() => {
+    setSuccessfullyApplied([]);
+  }, [currentUser]);
 
   const fetchInternships = async () => {
     try {
@@ -237,11 +242,8 @@ export default function InternshipTabContent() {
       setHasMore(paginationData.has_next_page ?? paginationData.has_more ?? false);
 
       const mappedInternships = (Array.isArray(internshipData) ? internshipData : []).map((item: any) => {
-        const match = appsList.find(app => app.internship === item.name);
-        if (match) {
-          return { ...item, applied_status: match.status };
-        }
-        return item;
+        const match = Array.isArray(appsList) && appsList.find(app => app.internship === item.name);
+        return { ...item, applied_status: applicationStage(match?.status, item.applied_status) };
       });
 
       const stats = dataContainer?.data?.statistics || dataContainer?.statistics || {};
@@ -258,6 +260,7 @@ export default function InternshipTabContent() {
   };
 
   const handleApply = async (internship: any) => {
+    if (availability(internship).blocked) return;
     if (!currentUser) {
       alert("Authentication Required: Please log in to apply for internships.");
       return;
@@ -275,45 +278,20 @@ export default function InternshipTabContent() {
 
       const response = await applyOpportunity(payload);
 
-      const isSuccess = response && (
-        response.status === 200 ||
-        response.status === "200" ||
-        response.message?.status === 200 ||
-        (typeof response.message === 'string' && response.message.toLowerCase().includes('success')) ||
-        (typeof response.message === 'object' && response.message.message?.toLowerCase().includes('success'))
-      );
-
-      if (isSuccess) {
-        setSuccessfullyApplied(prev => [...prev, internship.name]);
-        const msg = (typeof response.message === 'string' ? response.message : null) ||
-          (typeof response.message === 'object' ? response.message.message : null) ||
-          `Application sent successfully for ${internship.role_name || internship.title || 'the internship'}!`;
-        setFeedback({
-          type: 'success',
-          message: msg
-        });
-        // Refresh the list to update statuses from the server
-        fetchInternships();
-      } else {
-        // Handle non-200 responses (e.g., 409 Conflict)
-        const errMsg = response && typeof response.message === 'object'
-          ? response.message.message
-          : response?.message;
-        setFeedback({
-          type: 'error',
-          message: errMsg || "Something went wrong. Please try again."
-        });
+      checkApplicationResponse(response, "Failed to submit application.");
+      const result = response?.message ?? response;
+      const text = typeof result === "string" ? result : result?.message;
+      const success = [response, result].some(value =>
+        value?.success === true || /^(2\d\d|success)$/i.test(String(value?.status)));
+      if (!success && !(typeof text === "string" && /\bsuccess(ful(ly)?)?\b/i.test(text))) {
+        throw new Error(applicationError({ response: { data: response } }, "Failed to submit application."));
       }
-
-      setTimeout(() => setFeedback(null), 5000);
-
-    } catch (err: any) {
-      console.error("Application error:", err);
-      setFeedback({
-        type: 'error',
-        message: err?.message || "Something went wrong. Please try again."
-      });
-      setTimeout(() => setFeedback(null), 5000);
+      setSuccessfullyApplied(prev => [...prev, internship.name]);
+      showToast("Application sent successfully!", "success");
+      fetchInternships();
+    } catch (err) {
+      showToast(applicationError(err, "Failed to submit application."), "error");
+      fetchInternships();
     } finally {
       setApplying(null);
     }
@@ -391,19 +369,6 @@ export default function InternshipTabContent() {
       animate="show"
       className="space-y-6"
     >
-      {feedback && (
-        <motion.div
-          initial={{ opacity: 0, y: -20 }}
-          animate={{ opacity: 1, y: 0 }}
-          className={`p-4 rounded-xl border ${feedback.type === 'success'
-              ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
-              : 'bg-red-50 border-red-200 text-red-800'
-            } text-sm font-medium mb-4 flex items-center justify-between`}
-        >
-          {feedback.message}
-          <button onClick={() => setFeedback(null)} className="ml-4 opacity-50 hover:opacity-100">×</button>
-        </motion.div>
-      )}
 
       {/* Header Section */}
       <motion.div variants={item} className="flex flex-col md:flex-row items-center justify-between gap-6 px-1">
@@ -555,13 +520,13 @@ export default function InternshipTabContent() {
                       <div className={`text-lg font-bold text-emerald-600`}>
                         {internship.match_score || 100}%
                       </div>
-                      <Badge className={`${internship.status?.toLowerCase() === "closed"
+                      <Badge className={`${availability(internship).blocked
                           ? "bg-red-50 text-red-600 border-red-100"
                           : "bg-emerald-50 text-emerald-600 border-emerald-100"
                         } rounded-full text-[9px] px-2 py-0.5 font-bold border`}>
-                        {internship.status || "Active"}
+                        {availability(internship).label || internship.status || "Active"}
                       </Badge>
-                      {internship.applied_status && internship.applied_status !== "Not Applied" && (
+                      {internship.applied_status && (
                         <Badge className={`${getStatusConfig(internship.applied_status).bg} ${getStatusConfig(internship.applied_status).text} ${getStatusConfig(internship.applied_status).border} rounded-full text-[9px] px-2 py-0.5 font-bold border animate-pulse`}>
                           {internship.applied_status}
                         </Badge>
@@ -629,24 +594,24 @@ export default function InternshipTabContent() {
                     onClick={() => handleApply(internship)}
                     disabled={
                       applying === internship.name ||
-                      internship.status?.toLowerCase() === "closed" ||
+                      availability(internship).blocked ||
                       successfullyApplied.includes(internship.name) ||
-                      (internship.applied_status && internship.applied_status !== "Not Applied")
+                      (internship.applied_status)
                     }
-                    className={`flex-1 ${internship.status?.toLowerCase() === "closed"
+                    className={`flex-1 ${availability(internship).blocked
                         ? "bg-slate-100 text-slate-400 border-slate-200 cursor-not-allowed"
-                        : (internship.applied_status && internship.applied_status !== "Not Applied") || successfullyApplied.includes(internship.name)
+                        : (internship.applied_status) || successfullyApplied.includes(internship.name)
                           ? `${getStatusConfig(internship.applied_status || "Applied").bg} ${getStatusConfig(internship.applied_status || "Applied").text} border ${getStatusConfig(internship.applied_status || "Applied").border} shadow-sm`
                           : "bg-orange-500 hover:bg-orange-600 text-white shadow-lg shadow-orange-500/10 active:scale-95"
                       } font-bold rounded-xl h-10 transition-all`}
                   >
                     {applying === internship.name ? (
                       <Loader2 className="w-4 h-4 animate-spin mr-2" />
-                    ) : (successfullyApplied.includes(internship.name) || (internship.applied_status && internship.applied_status !== "Not Applied")) ? (
+                    ) : (successfullyApplied.includes(internship.name) || (internship.applied_status)) ? (
                       <CheckCircle2 className="w-4 h-4 mr-2" />
                     ) : null}
-                    {successfullyApplied.includes(internship.name) || (internship.applied_status && internship.applied_status !== "Not Applied")
-                      ? (internship.applied_status && internship.applied_status !== "Not Applied" ? internship.applied_status : "Applied")
+                    {successfullyApplied.includes(internship.name) || (internship.applied_status)
+                      ? (internship.applied_status ? internship.applied_status : "Applied")
                       : "Apply Now"}
                   </Button>
 
@@ -724,6 +689,7 @@ export default function InternshipTabContent() {
                 </div>
                 <div>
                   <h2 className="text-xl font-bold text-slate-800">{selectedInternship.title || "Internship Details"}</h2>
+                  {availability(selectedInternship).label && <Badge className="bg-red-50 text-red-700 border-red-200">{availability(selectedInternship).label}</Badge>}
                   <p className="text-sm text-slate-500 font-semibold">{selectedInternship.industry || "Industry Partner"}</p>
                 </div>
               </div>
@@ -893,19 +859,19 @@ export default function InternshipTabContent() {
                 }}
                 disabled={
                   applying === selectedInternship.name ||
-                  selectedInternship.status?.toLowerCase() === "closed" ||
+                  availability(selectedInternship).blocked ||
                   successfullyApplied.includes(selectedInternship.name) ||
-                  (selectedInternship.applied_status && selectedInternship.applied_status !== "Not Applied")
+                  (selectedInternship.applied_status)
                 }
-                className={`px-10 h-12 rounded-xl text-sm font-bold ${selectedInternship.status?.toLowerCase() === "closed"
+                className={`px-10 h-12 rounded-xl text-sm font-bold ${availability(selectedInternship).blocked
                     ? "bg-slate-100 text-slate-400 border-slate-200"
-                    : (selectedInternship.applied_status && selectedInternship.applied_status !== "Not Applied") || successfullyApplied.includes(selectedInternship.name)
+                    : (selectedInternship.applied_status) || successfullyApplied.includes(selectedInternship.name)
                       ? `${getStatusConfig(selectedInternship.applied_status || "Applied").bg} ${getStatusConfig(selectedInternship.applied_status || "Applied").text} border ${getStatusConfig(selectedInternship.applied_status || "Applied").border}`
                       : "bg-orange-500 hover:bg-orange-600 text-white shadow-xl shadow-orange-500/10"
                   } transition-all`}
               >
-                {successfullyApplied.includes(selectedInternship.name) || (selectedInternship.applied_status && selectedInternship.applied_status !== "Not Applied")
-                  ? (selectedInternship.applied_status && selectedInternship.applied_status !== "Not Applied" ? selectedInternship.applied_status : "Applied")
+                {successfullyApplied.includes(selectedInternship.name) || (selectedInternship.applied_status)
+                  ? (selectedInternship.applied_status ? selectedInternship.applied_status : "Applied")
                   : "Apply Now"}
               </Button>
             </div>
