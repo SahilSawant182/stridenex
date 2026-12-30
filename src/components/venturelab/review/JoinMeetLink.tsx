@@ -14,6 +14,38 @@ const STYLE = {
 };
 
 /**
+ * Leaving a call only switches the Meet app to its own home screen: the address becomes /meet
+ * without a request to our server. Load it for real, so our "Meeting Ended" page shows instead.
+ * The script runs in the call's tab, so it keeps working when this page is closed.
+ */
+const LEAVE_HOOK = `(() => {
+  for (const name of ["pushState", "replaceState"]) {
+    const original = history[name];
+    history[name] = function (...args) {
+      original.apply(this, args);
+      if (/^\\/meet\\/?$/.test(location.pathname)) location.replace("/meet");
+    };
+  }
+})()`;
+
+/** Adds the hook once the room's page is there; gives up after a minute. */
+function hookLeave(tab: Window, room: string) {
+  const deadline = Date.now() + 60_000;
+  const timer = window.setInterval(() => {
+    try {
+      if (tab.closed || Date.now() > deadline) return window.clearInterval(timer);
+      if (tab.location.pathname !== room || !tab.document.body) return;
+      window.clearInterval(timer);
+      const script = tab.document.createElement("script");
+      script.textContent = LEAVE_HOOK;
+      tab.document.body.append(script);
+    } catch {
+      window.clearInterval(timer); // the tab went to another site
+    }
+  }, 250);
+}
+
+/**
  * Opens the video call of an open, paid booking in a new tab, signed in as the current user
  * (rooms don't admit guests). Renders nothing for any other booking.
  */
@@ -36,7 +68,10 @@ export default function JoinMeetLink({ booking, variant = "primary", className }
     try {
       await ventureReviewService.createMeetSession();
       if (!tab) window.location.assign(href);
-      else if (!tab.closed) tab.location.replace(new URL(href, window.location.origin).href);
+      else if (!tab.closed) {
+        tab.location.replace(new URL(href, window.location.origin).href);
+        hookLeave(tab, href);
+      }
     } catch (e) {
       tab?.close();
       showToast(e instanceof Error && e.message ? e.message : "Couldn’t open the meeting. Please try again.", "error");

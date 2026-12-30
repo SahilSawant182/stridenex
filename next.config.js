@@ -69,11 +69,8 @@ const nextConfig = {
       },
 
       // Video calls: the Meet app, its assets and its media server, all on our own origin.
-      // (src/middleware.ts adds the Frappe site name.)
-      {
-        source: "/meet",
-        destination: `${FRAPPE_INTERNAL_URL}/meet`,
-      },
+      // (src/middleware.ts adds the Frappe site name.) The bare /meet is our own page,
+      // src/app/meet, which Next serves before it looks at these rewrites.
       {
         source: "/meet/:path*",
         destination: `${FRAPPE_INTERNAL_URL}/meet/:path*`,
