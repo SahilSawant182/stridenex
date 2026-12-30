@@ -1,5 +1,7 @@
 "use client";
-import { applicationStage, availability, applicationError, checkApplicationResponse } from "@/utils/opportunity";
+import { Pagination } from "@/components/ui/Pagination";
+import { useOpportunityPage } from "@/hooks/useOpportunityPage";
+import { availability, applicationError, checkApplicationResponse } from "@/utils/opportunity";
 /* eslint-disable @typescript-eslint/no-explicit-any */
 /* eslint-disable @typescript-eslint/no-unused-vars */
 import { useEffect, useState } from "react";
@@ -31,7 +33,7 @@ import { OfferLetterModal } from "@/components/dashboards/shared/OfferLetterModa
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
-import { getStudentInternshipList, applyOpportunity, getStudentByEmail, getStudentApplications, updateApplicationStatus } from "@/services/student.services";
+import { getStudentInternshipList, applyOpportunity, getStudentByEmail, updateApplicationStatus } from "@/services/student.services";
 import { useAuth } from "@/context/AuthContext";
 import { useToast } from "@/context/ToastContext";
 
@@ -55,11 +57,7 @@ const item: Variants = {
 export default function InternshipTabContent() {
   const { currentUser } = useAuth();
   const { showToast } = useToast();
-  const [internships, setInternships] = useState<any[]>([]);
-  const [studentApplications, setStudentApplications] = useState<any[]>([]);
   const [acceptingOffer, setAcceptingOffer] = useState<string | null>(null);
-  const [statistics, setStatistics] = useState({ total_internships: 0, scheduled_interview_count: 0 });
-  const [loading, setLoading] = useState(true);
   const [applying, setApplying] = useState<string | null>(null);
   const [successfullyApplied, setSuccessfullyApplied] = useState<string[]>([]);
   const [workModeFilter, setWorkModeFilter] = useState("All");
@@ -68,10 +66,6 @@ export default function InternshipTabContent() {
   const [showDetails, setShowDetails] = useState(false);
   const [matchMyProfile, setMatchMyProfile] = useState(false);
   const [skillFilter, setSkillFilter] = useState("");
-  const [limitStart, setLimitStart] = useState(0);
-  const [totalCount, setTotalCount] = useState(0);
-  const [hasMore, setHasMore] = useState(false);
-  const limitPageLength = 20;
 
   // Offer Letter State
   const [showOfferModal, setShowOfferModal] = useState(false);
@@ -115,7 +109,7 @@ export default function InternshipTabContent() {
       setAcceptingOffer(item.name);
       await updateApplicationStatus(appName, "Accepted");
       alert("Congratulations! You have accepted the offer.");
-      fetchInternships();
+      refresh();
     } catch (err: any) {
       console.error("Error accepting offer:", err);
       alert(err.message || "Failed to accept the offer. Please try again.");
@@ -135,7 +129,7 @@ export default function InternshipTabContent() {
       setRejectingOffer(item.name);
       await updateApplicationStatus(appName, "Rejected");
       alert("You have rejected the offer.");
-      fetchInternships();
+      refresh();
     } catch (err: any) {
       console.error("Error rejecting offer:", err);
       alert(err.message || "Failed to reject the offer. Please try again.");
@@ -191,73 +185,18 @@ export default function InternshipTabContent() {
 
   const [search, setSearch] = useState("");
 
-  useEffect(() => {
-    setLimitStart(0);
-  }, [search, workModeFilter, matchMyProfile, skillFilter]);
-
-  useEffect(() => {
-    const delayDebounceFn = setTimeout(() => {
-      fetchInternships();
-    }, 500);
-
-    return () => clearTimeout(delayDebounceFn);
-  }, [search, workModeFilter, matchMyProfile, skillFilter, limitStart, currentUser]);
+  const {
+    items: internships, studentApplications, statistics, totalCount, loading, initialized, error, pagination, refresh,
+  } = useOpportunityPage("Internship", currentUser, [search, workModeFilter, matchMyProfile, skillFilter],
+    (offset, size) => getStudentInternshipList(
+      currentUser || undefined, null, null, null, search, workModeFilter,
+      matchMyProfile, skillFilter || undefined, offset, size
+    )
+  );
 
   useEffect(() => {
     setSuccessfullyApplied([]);
   }, [currentUser]);
-
-  const fetchInternships = async () => {
-    try {
-      setLoading(true);
-
-      let appsList: any[] = [];
-      if (currentUser) {
-        try {
-          const resApps = await getStudentApplications({ student: currentUser, opportunity_type: "Internship" });
-          appsList = resApps?.data?.data || resApps?.message?.data || resApps?.data || resApps?.message || [];
-          setStudentApplications(Array.isArray(appsList) ? appsList : []);
-        } catch (err) {
-          console.error("Error fetching student applications list:", err);
-        }
-      }
-
-      const response = await getStudentInternshipList(
-        currentUser || undefined,
-        null,
-        null,
-        null,
-        search,
-        workModeFilter,
-        matchMyProfile,
-        skillFilter || undefined,
-        limitStart,
-        limitPageLength
-      );
-      const dataContainer = (response?.data && typeof response.data === 'object' && !Array.isArray(response.data)) ? response : (response?.message && typeof response.message === 'object' ? response.message : response);
-      const internshipData = dataContainer?.data?.internships || dataContainer?.internships || [];
-      const paginationData = dataContainer?.data?.pagination || dataContainer?.pagination || {};
-
-      setTotalCount(paginationData.total_count || 0);
-      setHasMore(paginationData.has_next_page ?? paginationData.has_more ?? false);
-
-      const mappedInternships = (Array.isArray(internshipData) ? internshipData : []).map((item: any) => {
-        const match = Array.isArray(appsList) && appsList.find(app => app.internship === item.name);
-        return { ...item, applied_status: applicationStage(match?.status, item.applied_status) };
-      });
-
-      const stats = dataContainer?.data?.statistics || dataContainer?.statistics || {};
-      setInternships(mappedInternships);
-      setStatistics({
-        total_internships: stats.total_internships ?? mappedInternships.length,
-        scheduled_interview_count: stats.scheduled_interview_count ?? 0,
-      });
-    } catch (err) {
-      console.error("Error fetching internships:", err);
-    } finally {
-      setLoading(false);
-    }
-  };
 
   const handleApply = async (internship: any) => {
     if (availability(internship).blocked) return;
@@ -288,10 +227,10 @@ export default function InternshipTabContent() {
       }
       setSuccessfullyApplied(prev => [...prev, internship.name]);
       showToast("Application sent successfully!", "success");
-      fetchInternships();
+      refresh();
     } catch (err) {
       showToast(applicationError(err, "Failed to submit application."), "error");
-      fetchInternships();
+      refresh();
     } finally {
       setApplying(null);
     }
@@ -325,14 +264,14 @@ export default function InternshipTabContent() {
   const statsData = [
     {
       id: 1,
-      title: "APPLIED",
+      title: "APPLIED ON THIS PAGE",
       value: internships.filter(i => i.applied_status === "Applied").length.toString(),
       icon: Send,
       color: "blue"
     },
     {
       id: 2,
-      title: "SHORTLISTED",
+      title: "SHORTLISTED ON THIS PAGE",
       value: internships.filter(i => i.applied_status === "Shortlisted").length.toString(),
       icon: CheckCircle2,
       color: "emerald"
@@ -340,20 +279,20 @@ export default function InternshipTabContent() {
     {
       id: 3,
       title: "INTERVIEWS",
-      value: statistics.scheduled_interview_count.toString(),
+      value: (statistics.scheduled_interview_count ?? 0).toString(),
       icon: Calendar,
       color: "purple"
     },
     {
       id: 4,
       title: "TOTAL OPENINGS",
-      value: (statistics.total_internships || internships.length).toString(),
+      value: totalCount.toString(),
       icon: Briefcase,
       color: "orange"
     }
   ];
 
-  if (loading && internships.length === 0) {
+  if (!initialized) {
     return (
       <div className="flex flex-col items-center justify-center min-h-[400px] space-y-4">
         <Loader2 className="w-10 h-10 text-orange-500 animate-spin" />
@@ -641,36 +580,8 @@ export default function InternshipTabContent() {
         )}
       </motion.div>
 
-      {/* Pagination Controls */}
-      {!loading && totalCount > limitPageLength && (
-        <div className="flex items-center justify-center gap-4 mt-8">
-          <Button
-            variant="outline"
-            onClick={() => {
-              setLimitStart(Math.max(0, limitStart - limitPageLength));
-              window.scrollTo({ top: 0, behavior: 'smooth' });
-            }}
-            disabled={limitStart === 0}
-            className="px-6 h-11 rounded-xl font-bold text-slate-700 disabled:opacity-50"
-          >
-            Previous
-          </Button>
-          <span className="text-sm font-bold text-slate-500">
-            Page {Math.floor(limitStart / limitPageLength) + 1} of {Math.ceil(totalCount / limitPageLength)}
-          </span>
-          <Button
-            variant="outline"
-            onClick={() => {
-              setLimitStart(limitStart + limitPageLength);
-              window.scrollTo({ top: 0, behavior: 'smooth' });
-            }}
-            disabled={!hasMore}
-            className="px-6 h-11 rounded-xl font-bold text-slate-700 disabled:opacity-50"
-          >
-            Next
-          </Button>
-        </div>
-      )}
+      {error && <button className="text-sm text-red-700 underline" onClick={refresh}>Unable to load results. Retry</button>}
+      {!loading && <Pagination {...pagination} />}
 
       {/* Details Modal */}
       {showDetails && selectedInternship && createPortal(
@@ -896,7 +807,7 @@ export default function InternshipTabContent() {
         onReject={() => selectedOfferApp && handleRejectOffer(selectedOfferApp.item, selectedOfferApp.type)}
       />
 
-      {internships.length === 0 && !loading && (
+      {internships.length === 0 && !loading && !error && (
         <div className="py-20 flex flex-col items-center justify-center bg-white border border-dashed border-slate-200 rounded-3xl">
           <Briefcase className="w-12 h-12 text-slate-200 mb-4" />
           <h3 className="text-lg font-bold text-slate-800">No Openings Found</h3>

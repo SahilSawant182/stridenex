@@ -157,7 +157,9 @@ export const getStudentProjectList = async (
   course?: string | null,
   department?: string | null,
   academicYear?: string | null,
-  search?: string
+  search?: string,
+  offset = 0,
+  pageSize = 20
 ) => {
   try {
     let url = "method/stridenex_app.stridenex_app.doctype.industry_project.industry_project.get_project_list";
@@ -174,6 +176,8 @@ export const getStudentProjectList = async (
       params.append("search", search);
     }
 
+    params.set("limit_start", String(offset));
+    params.set("limit_page_length", String(pageSize));
     const queryString = params.toString();
     if (queryString) {
       url += `?${queryString}`;
@@ -1770,10 +1774,11 @@ export const getTodaysOpportunityAlerts = async (studentEmail: string): Promise<
   }
 };
 
-export const getJobProfiles = async (studentEmail?: string, employmentType?: string) => {
+export const getJobProfiles = async (studentEmail?: string, employmentType?: string, search = "", offset = 0, pageSize = 20) => {
   try {
     let url = `method/stridenex_app.stridenex_app.doctype.student_job_applications.student_job_applications.get_job_profile_list`;
-    const queryParams = [];
+    const queryParams = [`limit_start=${offset}`, `limit_page_length=${pageSize}`];
+    if (search.trim()) queryParams.push(`search=${encodeURIComponent(search.trim())}`);
     if (studentEmail) queryParams.push(`student=${encodeURIComponent(studentEmail)}`);
     if (employmentType && employmentType !== "All") queryParams.push(`employment_type=${encodeURIComponent(employmentType)}`);
     
