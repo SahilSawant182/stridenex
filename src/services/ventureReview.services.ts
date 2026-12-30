@@ -240,6 +240,66 @@ const toMentorReview = (r: Row): MentorVentureReview => ({
   gate_status: str(r.gate_status),
 });
 
+/* ---------------- Live meetings ---------------- */
+
+/** A paid call of the signed-in student or mentor that is on now or about to start. */
+export interface LiveMeetingItem {
+  booking: string;
+  role: "student" | "mentor";
+  is_venture_review: number;
+  title: string;
+  venture: string | null;
+  venture_name: string | null;
+  venture_gate: string | null;
+  gate_title: string | null;
+  counterpart_name: string;
+  session_date: string;
+  from_time: string;
+  to_time: string;
+  live_status: "live" | "starting_soon";
+  /** 0 once live. */
+  starts_in_minutes: number;
+  /** Always "/meet/<room>". */
+  meeting_link: string;
+  /** A page of this app, or null. */
+  dashboard_url: string | null;
+}
+
+/** The backend links to "/mentor?tab=<tab>&booking=<id>"; that page is /mentor/dashboard/<tab>?booking=<id> here. */
+function toDashboardPath(raw: unknown): string | null {
+  const m = /^\/(mentor|student)\/?\?(.+)$/.exec(text(raw));
+  const params = new URLSearchParams(m?.[2]);
+  const tab = params.get("tab");
+  if (!m || !tab || !/^[a-z0-9-]+$/i.test(tab)) return null;
+  const booking = params.get("booking");
+  return `/${m[1]}/dashboard/${tab}${booking ? `?booking=${encodeURIComponent(booking)}` : ""}`;
+}
+
+/** Null when there is no booking or no safe room to join. */
+export function toLiveMeeting(m: Row): LiveMeetingItem | null {
+  const booking = str(m.booking);
+  const meeting_link = toSafeMeetPath(m.meeting_link);
+  if (!booking || !meeting_link) return null;
+  return {
+    booking,
+    role: m.role === "mentor" ? "mentor" : "student",
+    is_venture_review: num(m.is_venture_review) ? 1 : 0,
+    title: str(m.title) ?? str(m.gate_title) ?? "Mentor session",
+    venture: str(m.venture),
+    venture_name: str(m.venture_name),
+    venture_gate: str(m.venture_gate),
+    gate_title: str(m.gate_title),
+    counterpart_name: text(m.counterpart_name),
+    session_date: text(m.session_date),
+    from_time: toTime(m.from_time),
+    to_time: toTime(m.to_time),
+    live_status: m.live_status === "live" ? "live" : "starting_soon",
+    starts_in_minutes: Math.max(0, Math.round(num(m.starts_in_minutes))),
+    meeting_link,
+    dashboard_url: toDashboardPath(m.dashboard_url),
+  };
+}
+
 /* ---------------- Comments ---------------- */
 
 export type CommentEntity = "Gate" | "Milestone" | "Deliverable" | "Task" | "BMC Item";
@@ -479,6 +539,16 @@ export const ventureReviewService = {
   async confirmPayment(payload: { booking: string; razorpay_payment_id?: string; razorpay_order_id?: string; razorpay_signature?: string; payment_reference?: string }): Promise<Pick<BookedSlot, "meeting_link">> {
     const data = await request<Row | null>(apiService.post(`${REVIEW}.confirm_venture_review_payment`, clean(payload)));
     return { meeting_link: toSafeMeetPath(data?.meeting_link) };
+  },
+
+  /** Calls on now or starting within 15 minutes, live ones first. Never throws: the banner is an extra. */
+  async getLiveMeetings(): Promise<LiveMeetingItem[]> {
+    try {
+      const data = await request<unknown>(apiService.get(`${REVIEW}.get_live_meetings`, { timeout: 20000 }));
+      return rows(data).map(toLiveMeeting).filter((m): m is LiveMeetingItem => !!m);
+    } catch {
+      return [];
+    }
   },
 
   /**
