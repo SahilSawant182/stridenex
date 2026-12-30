@@ -1,4 +1,6 @@
 "use client";
+import { PostingStatus } from "../shared/PostingStatus";
+import { availability } from "@/utils/opportunity";
 
 import { useEffect, useState, useMemo } from "react";
 import { motion, Variants } from "framer-motion";
@@ -17,7 +19,6 @@ import {
   Zap,
   Globe,
   Award,
-  CircleDot,
   Pen,
   Trash2,
   Trophy
@@ -70,22 +71,14 @@ export default function InternshipsTabContent() {
   const [error, setError] = useState<string | null>(null);
 
   const [currentPage, setCurrentPage] = useState(1);
-  const [pagination, setPagination] = useState<any>({
-    total: 0,
-    page: 1,
-    page_size: 7,
-    total_pages: 1,
-  });
+  const [statusFilter, setStatusFilter] = useState("All");
   const PAGE_SIZE = 7;
-  const [isServerPaged, setIsServerPaged] = useState(false);
-
-  const displayedInternships = useMemo(() => {
-    if (isServerPaged) {
-      return internships;
-    }
-    const startIndex = (currentPage - 1) * PAGE_SIZE;
-    return internships.slice(startIndex, startIndex + PAGE_SIZE);
-  }, [internships, isServerPaged, currentPage]);
+  const filtered = useMemo(() => statusFilter === "All" ? internships
+    : internships.filter(post => availability(post).industryStatus === statusFilter),
+    [internships, statusFilter]);
+  const totalPages = Math.ceil(filtered.length / PAGE_SIZE);
+  const page = Math.min(currentPage, totalPages || 1);
+  const displayedInternships = filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
 
   const companyName = industryData?.company_name || "";
 
@@ -195,65 +188,23 @@ export default function InternshipsTabContent() {
       setLoading(true);
       setError(null);
       const [response, countRes, statusCountRes] = await Promise.all([
-        getInternshipList(industry, currentPage, PAGE_SIZE),
+        getInternshipList(industry, 1, 100),
         getApplicationsCount({ opportunity_type: "Internship", industry }).catch(() => null),
         getApplicationStatusCount(industry).catch(() => null),
       ]);
 
       const dataObj = response?.data || response?.message?.data || response?.message || {};
       
-      let internshipList: any[] = [];
-      let serverPaged = false;
-      let totalPages = 1;
-      let totalCount = 0;
-
-      if (dataObj?.pagination) {
-        serverPaged = true;
-        internshipList = dataObj.internships || [];
-        totalPages = dataObj.pagination.total_pages || 1;
-        totalCount = dataObj.pagination.total || internshipList.length;
-        setPagination(dataObj.pagination);
-      } else {
-        // Fallback to array check
-        let rawData: any[] = [];
-        if (Array.isArray(dataObj)) {
-          rawData = dataObj;
-        } else if (Array.isArray(dataObj?.internships)) {
-          rawData = dataObj.internships;
-        } else if (Array.isArray(response?.data)) {
-          rawData = response.data;
-        } else if (Array.isArray(response?.message)) {
-          rawData = response.message;
-        } else if (Array.isArray(response?.message?.data)) {
-          rawData = response.message.data;
-        }
-        internshipList = rawData;
-        totalCount = rawData.length;
-        totalPages = Math.ceil(rawData.length / PAGE_SIZE) || 1;
-        
-        setPagination({
-          total: totalCount,
-          page: currentPage,
-          page_size: PAGE_SIZE,
-          total_pages: totalPages,
-        });
+      const statsList: any[] = Array.isArray(dataObj) ? [...dataObj]
+        : [...(dataObj.internships ?? dataObj.data ?? [])];
+      // Filter across all pages, including when the API caps page_size.
+      const pages = dataObj.pagination?.total_pages ?? 1;
+      for (let pageNumber = 2; pageNumber <= pages; pageNumber++) {
+        const next = await getInternshipList(industry, pageNumber, 100);
+        const body = next?.data ?? next?.message?.data ?? next?.message;
+        statsList.push(...(body?.internships ?? body?.data ?? body));
       }
-
-      setInternships(internshipList);
-      setIsServerPaged(serverPaged);
-
-      let statsList = internshipList;
-      if (serverPaged && totalCount > internshipList.length) {
-        try {
-          const allRes = await getInternshipList(industry, 1, Math.max(totalCount, 100));
-          const allObj = allRes?.data || allRes?.message?.data || allRes?.message || {};
-          if (Array.isArray(allObj?.internships)) {
-            statsList = allObj.internships;
-          } else if (Array.isArray(allObj)) {
-            statsList = allObj;
-          }
-        } catch (_) {}
-      }
+      setInternships(statsList);
 
       const sumCountObj = (res: any) => {
         if (!res) return 0;
@@ -288,13 +239,13 @@ export default function InternshipsTabContent() {
       const sevenDaysEnd = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 7, 23, 59, 59, 999);
 
       const closingSoon = statsList.filter((i: any) => {
-        if (i.status !== "Active") return false;
+        if (availability(i).industryStatus !== "Active") return false;
         const deadlineDate = parseLocalDate(i.application_deadline);
         return deadlineDate !== null && deadlineDate >= todayStart && deadlineDate <= sevenDaysEnd;
       }).length;
 
       setInternshipStats({
-        active: statsList.filter((i: any) => i.status === "Active").length,
+        active: statsList.filter((i: any) => availability(i).industryStatus === "Active").length,
         applications: totalApplications,
         openings: statsList.reduce((acc: number, curr: any) => acc + (Number(curr.openings) || 0), 0),
         closingSoon,
@@ -322,7 +273,7 @@ export default function InternshipsTabContent() {
     } else if (!industryLoading) {
       setLoading(false);
     }
-  }, [companyName, currentPage, industryLoading]);
+  }, [companyName, industryLoading]);
 
   const handleModalSubmit = async (formData: any) => {
     setModalLoading(true);
@@ -514,9 +465,26 @@ export default function InternshipsTabContent() {
         ))}
       </div>
 
+      <select
+        aria-label="Filter internships by status"
+        className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm"
+        value={statusFilter}
+        onChange={event => {
+          setStatusFilter(event.target.value);
+          setCurrentPage(1);
+        }}
+      >
+        <option value="All">All statuses</option>
+        {["Active", "Draft", "Disable", "Closed", "Expired"].map(status => (
+          <option key={status} value={status}>{status}</option>
+        ))}
+      </select>
+
       <motion.div variants={item} className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
         <div className="overflow-x-auto overflow-y-auto max-h-[480px] hide-scrollbar">
-          {internships.length > 0 ? (
+          {statusFilter !== "All" && !filtered.length ? (
+            <p className="p-6 text-center text-slate-500">No matching internships.</p>
+          ) : internships.length > 0 ? (
             <table className="w-full text-left border-collapse min-w-[1000px]">
               <thead>
                 <tr className="border-b border-slate-200/60 bg-slate-50/50">
@@ -571,13 +539,7 @@ export default function InternshipsTabContent() {
                       {internship.openings !== undefined && internship.openings !== null ? internship.openings : "0"}
                     </td>
                     <td className="py-4 px-6 whitespace-nowrap">
-                      <span className={`text-[10px] font-bold px-2.5 py-1 rounded-lg flex items-center gap-1.5 w-fit uppercase tracking-wider ${internship.status === 'Active'
-                        ? 'text-emerald-600 bg-emerald-50 border border-emerald-100'
-                        : 'text-slate-400 bg-slate-50 border border-slate-100'
-                        }`}>
-                        <CircleDot className="w-2.5 h-2.5" />
-                        {internship.status}
-                      </span>
+                      <PostingStatus post={internship} />
                     </td>
                     <td className="py-4 px-6 whitespace-nowrap text-right flex items-center justify-end gap-2">
                       <button
@@ -597,9 +559,9 @@ export default function InternshipsTabContent() {
                           setEditingInternship(internship);
                           setIsModalOpen(true);
                         }}
-                        disabled={internship.status === "Closed" || internship.status === "Disable"}
-                        className={`text-slate-500 border border-slate-200 bg-white rounded-lg transition-all active:scale-95 flex items-center justify-center w-8 h-8 disabled:opacity-30 disabled:cursor-not-allowed ${internship.status === 'Closed' || internship.status === 'Disable' ? '' : 'hover:text-blue-600 hover:border-blue-200 hover:bg-blue-50'}`}
-                        title={internship.status === "Closed" || internship.status === "Disable" ? "Internship is closed/disabled" : "Edit Internship"}
+                        disabled={internship.status === "Disable"}
+                        className={`text-slate-500 border border-slate-200 bg-white rounded-lg transition-all active:scale-95 flex items-center justify-center w-8 h-8 disabled:opacity-30 disabled:cursor-not-allowed ${internship.status === 'Disable' ? '' : 'hover:text-blue-600 hover:border-blue-200 hover:bg-blue-50'}`}
+                        title={internship.status === "Disable" ? "Internship is disabled" : "Edit Internship"}
                       >
                         <Pen className="w-4 h-4" />
                       </button>
@@ -625,11 +587,11 @@ export default function InternshipsTabContent() {
             </div>
           )}
         </div>
-        {pagination.total_pages > 1 && (
+        {totalPages > 1 && (
           <div className="p-4 border-t border-slate-100 bg-white">
             <Pagination
-              currentPage={currentPage}
-              totalPages={pagination.total_pages}
+              currentPage={page}
+              totalPages={totalPages}
               onPageChange={setCurrentPage}
             />
           </div>

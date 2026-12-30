@@ -1,4 +1,5 @@
 "use client";
+import { applicationError, checkApplicationResponse } from "@/utils/opportunity";
 
 import { useEffect, useState, useMemo, useCallback } from "react";
 import { createPortal } from "react-dom";
@@ -308,13 +309,14 @@ export default function PipelineTabContent() {
 
     try {
       setUpdateStatusLoading(true);
-      await updateApplicationStatus(selectedCandidate.id, selectedStatus);
+      const response = await updateApplicationStatus(selectedCandidate.id, selectedStatus);
+      checkApplicationResponse(response, "Failed to update status");
       await fetchApplications(companyName, opportunityType, selectedSubFilter);
       setSelectedCandidate(prev => prev ? { ...prev, status: selectedStatus } : null);
       showToast(`Status updated to ${selectedStatus}`, "success");
       setIsModalOpen(false);
     } catch (err: any) {
-      showToast(err?.message || "Failed to update status", "error");
+      showToast(applicationError(err, "Failed to update status"), "error");
       console.error(err);
     } finally {
       setUpdateStatusLoading(false);
