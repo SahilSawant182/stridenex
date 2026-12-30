@@ -1,4 +1,6 @@
 "use client";
+import { PostingStatus } from "../shared/PostingStatus";
+import { availability } from "@/utils/opportunity";
 
 import { useEffect, useState, useMemo, useRef } from "react";
 import { motion, Variants } from "framer-motion";
@@ -16,7 +18,6 @@ import {
   Zap,
   Globe,
   Award,
-  CircleDot,
   Mail,
   Phone,
   User,
@@ -56,12 +57,7 @@ export default function JobsTabContent() {
   const [error, setError] = useState<string | null>(null);
 
   const [currentPage, setCurrentPage] = useState(1);
-  const [pagination, setPagination] = useState<any>({
-    total: 0,
-    page: 1,
-    page_size: 7,
-    total_pages: 1,
-  });
+  const [statusFilter, setStatusFilter] = useState("All");
   const PAGE_SIZE = 7;
 
   const companyName = industryData?.company_name || "";
@@ -187,12 +183,7 @@ export default function JobsTabContent() {
       const filtered = list.filter((job: any) => job.industry === industry);
 
       setJobs(filtered);
-      setPagination({
-        total: filtered.length,
-        page: currentPage,
-        page_size: PAGE_SIZE,
-        total_pages: Math.ceil(filtered.length / PAGE_SIZE) || 1,
-      });
+
     } catch (err: any) {
       console.error("Error fetching jobs:", err);
       const isNotFound = err?.status === 404 || err?.message?.includes("not found");
@@ -214,10 +205,12 @@ export default function JobsTabContent() {
     }
   }, [companyName, industryLoading]);
 
-  const displayedJobs = useMemo(() => {
-    const startIndex = (currentPage - 1) * PAGE_SIZE;
-    return jobs.slice(startIndex, startIndex + PAGE_SIZE);
-  }, [jobs, currentPage]);
+  const filtered = useMemo(() => statusFilter === "All" ? jobs
+    : jobs.filter(post => availability(post).industryStatus === statusFilter),
+    [jobs, statusFilter]);
+  const totalPages = Math.ceil(filtered.length / PAGE_SIZE);
+  const page = Math.min(currentPage, totalPages || 1);
+  const displayedJobs = filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
 
   const handleModalSubmit = async (formData: any) => {
     setModalLoading(true);
@@ -368,9 +361,26 @@ export default function JobsTabContent() {
         </div>
       )}
 
+      <select
+        aria-label="Filter jobs by status"
+        className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm"
+        value={statusFilter}
+        onChange={event => {
+          setStatusFilter(event.target.value);
+          setCurrentPage(1);
+        }}
+      >
+        <option value="All">All statuses</option>
+        {["Open", "Closed", "Expired"].map(status => (
+          <option key={status} value={status}>{status}</option>
+        ))}
+      </select>
+
       <motion.div variants={item} className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
         <div className="overflow-x-auto overflow-y-auto max-h-[480px] hide-scrollbar">
-          {jobs.length > 0 ? (
+          {statusFilter !== "All" && !filtered.length ? (
+            <p className="p-6 text-center text-slate-500">No matching jobs.</p>
+          ) : jobs.length > 0 ? (
             <table className="w-full text-left border-collapse min-w-[1000px]">
               <thead>
                 <tr className="border-b border-slate-200/60 bg-slate-50/50">
@@ -429,13 +439,7 @@ export default function JobsTabContent() {
                       {job.openings !== undefined && job.openings !== null ? job.openings : "0"}
                     </td>
                     <td className="py-4 px-6 whitespace-nowrap">
-                      <span className={`text-[10px] font-bold px-2.5 py-1 rounded-lg flex items-center gap-1.5 w-fit uppercase tracking-wider ${job.status === 'Open'
-                        ? 'text-emerald-600 bg-emerald-50 border border-emerald-100'
-                        : 'text-slate-400 bg-slate-50 border border-slate-100'
-                        }`}>
-                        <CircleDot className="w-2.5 h-2.5" />
-                        {job.status}
-                      </span>
+                      <PostingStatus post={job} />
                     </td>
                     <td className="py-4 px-6 whitespace-nowrap text-right">
                       <button
@@ -470,11 +474,11 @@ export default function JobsTabContent() {
             </div>
           )}
         </div>
-        {pagination.total_pages > 1 && (
+        {totalPages > 1 && (
           <div className="p-4 border-t border-slate-100 bg-white">
             <Pagination
-              currentPage={currentPage}
-              totalPages={pagination.total_pages}
+              currentPage={page}
+              totalPages={totalPages}
               onPageChange={setCurrentPage}
             />
           </div>

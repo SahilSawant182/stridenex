@@ -1,5 +1,6 @@
 "use client";
 
+import { applicationStage } from "@/utils/opportunity";
 import { useEffect, useState } from "react";
 import { motion, Variants } from "framer-motion";
 
@@ -192,12 +193,12 @@ export default function ProjectsTabContent() {
     }, 500);
 
     return () => clearTimeout(delayDebounceFn);
-  }, [search]);
+  }, [search, currentUser]);
 
   const fetchProjects = async () => {
     try {
       setLoading(true);
-      const studentEmail = localStorage.getItem("userEmail") || currentUser || "";
+      const studentEmail = currentUser || "";
       
       let course = null;
       let department = null;
@@ -231,11 +232,8 @@ export default function ProjectsTabContent() {
       const projectsData = dataContainer?.data?.projects || dataContainer?.projects || [];
       
       const mappedProjects = (Array.isArray(projectsData) ? projectsData : []).map((item: any) => {
-        const match = appsList.find(app => app.project === item.name);
-        if (match) {
-          return { ...item, applied_status: match.status };
-        }
-        return item;
+        const match = Array.isArray(appsList) && appsList.find(app => app.project === item.name);
+        return { ...item, applied_status: applicationStage(match?.status, item.applied_status) };
       });
 
       const stats = dataContainer?.data?.statistics || dataContainer?.statistics || {};
@@ -411,7 +409,7 @@ export default function ProjectsTabContent() {
 
                     <div className="flex items-center gap-2 flex-wrap justify-end">
                       <Badge className={`${
-                        project.applied_status && project.applied_status !== "Not Applied"
+                        project.applied_status
                           ? "hidden"
                           : project.status?.toLowerCase() === "disabled" || project.status?.toLowerCase() === "disable"
                             ? "bg-red-50 text-red-600 border-red-100"
@@ -419,7 +417,7 @@ export default function ProjectsTabContent() {
                         } rounded-full text-[10px] px-3 py-1 font-bold`}>
                         {project.status || "Active"}
                       </Badge>
-                       {project.applied_status && project.applied_status !== "Not Applied" && (
+                       {project.applied_status && (
                         <Badge className={`rounded-full text-[10px] px-3 py-1 font-bold shadow-sm whitespace-nowrap border ${getStatusConfig(project.applied_status).bg}`}>
                           {getStatusConfig(project.applied_status).label}
                         </Badge>
@@ -497,25 +495,25 @@ export default function ProjectsTabContent() {
                       enrolling === project.name ||
                       project.status?.toLowerCase() === "disabled" ||
                       project.status?.toLowerCase() === "disable" ||
-                      (project.applied_status && project.applied_status !== "Not Applied")
+                      (project.applied_status)
                     }
                     className={`flex-1 ${project.status?.toLowerCase() === "disabled" || project.status?.toLowerCase() === "disable"
                       ? "bg-slate-100 text-slate-400 border-slate-200 cursor-not-allowed"
-                      : (project.applied_status && project.applied_status !== "Not Applied")
+                      : (project.applied_status)
                         ? "bg-emerald-500 hover:bg-emerald-600 text-white shadow-lg shadow-emerald-500/20 active:scale-95 translate-y-0 hover:-translate-y-0.5"
                         : "bg-orange-500 hover:bg-orange-600 text-white shadow-lg shadow-orange-500/20 active:scale-95 translate-y-0 hover:-translate-y-0.5"
                       } font-bold h-10 rounded-xl transition-all text-xs`}
                   >
                     {enrolling === project.name ? (
                       <Loader2 className="w-4 h-4 animate-spin mr-2" />
-                    ) : (project.applied_status && project.applied_status !== "Not Applied") ? (
+                    ) : (project.applied_status) ? (
                       <CheckCircle2 className="w-4 h-4 mr-2" />
                     ) : project.status?.toLowerCase() === "disabled" || project.status?.toLowerCase() === "disable" ? null : (
                       <ArrowRight className="w-4 h-4 mr-2" />
                     )}
                     {project.status?.toLowerCase() === "disabled" || project.status?.toLowerCase() === "disable"
                       ? "Disabled"
-                      : (project.applied_status && project.applied_status !== "Not Applied")
+                      : (project.applied_status)
                         ? String(project.applied_status)
                         : "Apply Now"}
                   </Button>

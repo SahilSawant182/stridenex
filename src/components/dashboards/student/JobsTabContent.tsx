@@ -1,4 +1,5 @@
 "use client";
+import { applicationStage, availability, applicationError, checkApplicationResponse } from "@/utils/opportunity";
 
 import { useEffect, useState, useMemo } from "react";
 import { createPortal } from "react-dom";
@@ -48,7 +49,6 @@ export default function JobsTabContent() {
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
   const [applying, setApplying] = useState<string | null>(null);
-  const [successfullyApplied, setSuccessfullyApplied] = useState<string[]>([]);
   const [selectedJob, setSelectedJob] = useState<any>(null);
   const [showDetails, setShowDetails] = useState(false);
   const [employmentTypeFilter, setEmploymentTypeFilter] = useState("All");
@@ -197,15 +197,6 @@ export default function JobsTabContent() {
   const [applyModalError, setApplyModalError] = useState<string | null>(null);
 
   useEffect(() => {
-    // Load local storage applied jobs
-    try {
-      const stored = localStorage.getItem("applied_job_profiles");
-      if (stored) {
-        setSuccessfullyApplied(JSON.parse(stored));
-      }
-    } catch (e) {
-      console.error("Error reading applied jobs from localStorage:", e);
-    }
     fetchJobs();
   }, [currentUser, employmentTypeFilter]);
 
@@ -233,14 +224,14 @@ export default function JobsTabContent() {
       }
 
       const mappedJobs = list.map((item: any) => {
-        const match = appsList.find(app => app.job_profile === item.name);
-        if (match) {
-          return { ...item, applied_status: match.status };
-        }
-        return { ...item, applied_status: item.status || null };
+        const match = Array.isArray(appsList) && appsList.find(app => app.job_profile === item.name);
+        return { ...item, applied_status: applicationStage(match?.status, item.applied_status, item.status) };
       });
 
       setJobs(mappedJobs);
+      setSelectedJob((previous: any) => previous
+        ? mappedJobs.find((job: any) => job.name === previous.name) ?? previous
+        : null);
     } catch (err) {
       console.error("Error fetching job profiles:", err);
     } finally {
@@ -260,6 +251,7 @@ export default function JobsTabContent() {
   }, [jobs, search]);
 
   const handleApply = (job: any) => {
+    if (job.applied_status || availability(job).blocked) return;
     if (!currentUser) {
       alert("Authentication Required: Please log in to apply for jobs.");
       return;
@@ -286,9 +278,9 @@ export default function JobsTabContent() {
   const statsData = useMemo(() => {
     return [
       { id: "total", title: "Total Job Openings", value: filteredJobs.length, icon: Briefcase, iconBg: "bg-blue-50", iconColor: "text-blue-600" },
-      { id: "applied", title: "Applied Jobs", value: successfullyApplied.length, icon: CheckCircle2, iconBg: "bg-emerald-50", iconColor: "text-emerald-600" }
+      { id: "applied", title: "Applied Jobs", value: filteredJobs.filter(job => job.applied_status).length, icon: CheckCircle2, iconBg: "bg-emerald-50", iconColor: "text-emerald-600" }
     ];
-  }, [filteredJobs.length, successfullyApplied.length]);
+  }, [filteredJobs]);
 
   if (loading && jobs.length === 0) {
     return (
@@ -376,7 +368,7 @@ export default function JobsTabContent() {
       {/* Jobs Grid */}
       <motion.div variants={item} className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
         {filteredJobs.map((job, idx) => {
-          const isApplied = successfullyApplied.includes(job.name) || (job.applied_status && job.applied_status !== "Not Applied");
+          const isApplied = !!job.applied_status;
           return (
             <BaseCard key={job.name || idx} padding="none" className="h-full flex flex-col justify-between overflow-hidden border-slate-200 hover:shadow-lg transition-all group">
               <div className="p-5 flex-1 flex flex-col justify-between">
@@ -393,6 +385,7 @@ export default function JobsTabContent() {
                       </div>
                     </div>
                     <div>
+                      {availability(job).label && <Badge className="bg-red-50 text-red-700 border-red-200">{availability(job).label}</Badge>}
                       {isApplied && (
                         <Badge className={`rounded-full text-[9px] px-2 py-0.5 font-bold border ${getStatusConfig(job.applied_status || "Applied").bg}`}>
                           {getStatusConfig(job.applied_status || "Applied").label}
@@ -417,10 +410,10 @@ export default function JobsTabContent() {
                     <Badge variant="outline" className="bg-emerald-50 text-emerald-700 border-emerald-200 gap-1 text-[10px] font-bold">
                       {formatSalary(job.salary_from, job.salary_to)}
                     </Badge>
-                    {job.application_deadline && (
+                    {(job.last_date || job.application_deadline) && (
                       <Badge variant="outline" className="bg-orange-50 text-orange-700 border-orange-200 gap-1 text-[10px] font-bold">
                         <Calendar className="w-3 h-3 text-orange-400" />
-                        Apply By: {new Date(job.application_deadline).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })}
+                        Apply By: {new Date((job.last_date || job.application_deadline)).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })}
                       </Badge>
                     )}
                   </div>
@@ -459,7 +452,7 @@ export default function JobsTabContent() {
                   </button>
                   <Button
                     onClick={() => handleApply(job)}
-                    disabled={isApplied || applying === job.name}
+                    disabled={availability(job).blocked || isApplied || applying === job.name}
                     className={`h-9 px-4 rounded-xl text-xs font-bold transition-all shadow-sm ${isApplied
                         ? "bg-slate-100 border border-slate-200 text-slate-400 hover:bg-slate-100 cursor-not-allowed shadow-none"
                         : "bg-orange-500 hover:bg-orange-600 text-white"
@@ -513,6 +506,7 @@ export default function JobsTabContent() {
                 <div>
                   <h3 className="font-extrabold text-slate-800 leading-tight">{selectedJob.job_title}</h3>
                   <p className="text-xs font-semibold text-slate-500 mt-0.5">{selectedJob.industry}</p>
+                  {availability(selectedJob).label && <Badge className="bg-red-50 text-red-700 border-red-200">{availability(selectedJob).label}</Badge>}
                 </div>
               </div>
               <button
@@ -542,10 +536,10 @@ export default function JobsTabContent() {
                   <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Openings</p>
                   <p className="text-sm font-bold text-slate-700 mt-1">{selectedJob.openings} positions</p>
                 </div>
-                {selectedJob.application_deadline && (
+                {(selectedJob.last_date || selectedJob.application_deadline) && (
                   <div className="bg-slate-50/50 rounded-xl p-3 border border-slate-100">
                     <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Deadline</p>
-                    <p className="text-sm font-bold text-slate-700 mt-1">{new Date(selectedJob.application_deadline).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })}</p>
+                    <p className="text-sm font-bold text-slate-700 mt-1">{new Date((selectedJob.last_date || selectedJob.application_deadline)).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })}</p>
                   </div>
                 )}
               </div>
@@ -609,10 +603,10 @@ export default function JobsTabContent() {
                   handleApply(selectedJob);
                   setShowDetails(false);
                 }}
-                disabled={successfullyApplied.includes(selectedJob.name) || (selectedJob.applied_status && selectedJob.applied_status !== "Not Applied") || applying === selectedJob.name}
+                disabled={availability(selectedJob).blocked || !!selectedJob.applied_status || applying === selectedJob.name}
                 className="h-10 px-6 bg-orange-500 hover:bg-orange-600 text-white font-bold rounded-xl"
               >
-                {(successfullyApplied.includes(selectedJob.name) || (selectedJob.applied_status && selectedJob.applied_status !== "Not Applied")) ? (selectedJob.applied_status || "Applied") : "Apply Now"}
+                {(!!selectedJob.applied_status) ? (selectedJob.applied_status || "Applied") : "Apply Now"}
               </Button>
             </div>
           </motion.div>
@@ -649,6 +643,7 @@ export default function JobsTabContent() {
             <form
               onSubmit={async (e) => {
                 e.preventDefault();
+                if (selectedJob.applied_status || availability(selectedJob).blocked) return;
                 if (!expectedSalary) {
                   setApplyModalError("Expected salary is required.");
                   return;
@@ -658,25 +653,28 @@ export default function JobsTabContent() {
                 setApplying(selectedJob.name);
 
                 try {
-                  await applyOpportunity({
+                  const response = await applyOpportunity({
                     student: currentUser || "",
                     opportunity_type: "Job",
                     opportunity_name: selectedJob.name,
                     notes: coverLetter,
                     expected_salary: expectedSalary
                   });
+                  checkApplicationResponse(response, "Failed to submit application.");
 
-                  const updatedApplied = [...successfullyApplied, selectedJob.name];
-                  setSuccessfullyApplied(updatedApplied);
-                  localStorage.setItem("applied_job_profiles", JSON.stringify(updatedApplied));
+                  setJobs(previous => previous.map(job => job.name === selectedJob.name
+                    ? { ...job, applied_status: "Applied" }
+                    : job));
 
-                  alert("Applied Successfully!");
                   showToast(`Applied successfully for ${selectedJob.job_title}!`, "success");
                   setShowApplyModal(false);
                   setShowDetails(false);
                 } catch (err: any) {
                   console.error("Apply error:", err);
-                  setApplyModalError(err?.message || "Failed to submit application. Please try again.");
+                  const message = applicationError(err, "Failed to submit application.");
+                  setApplyModalError(message);
+                  showToast(message, "error");
+                  fetchJobs();
                 } finally {
                   setApplying(null);
                 }
@@ -726,7 +724,7 @@ export default function JobsTabContent() {
                 </button>
                 <Button
                   type="submit"
-                  disabled={applying !== null}
+                  disabled={availability(selectedJob).blocked || applying !== null}
                   className="h-10 px-6 bg-orange-500 hover:bg-orange-600 text-white font-bold rounded-xl shadow-md shadow-orange-500/10"
                 >
                   {applying ? (
