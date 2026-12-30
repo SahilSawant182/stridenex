@@ -45,15 +45,18 @@ function hookLeave(tab: Window, room: string) {
   }, 250);
 }
 
-/**
- * Opens the video call of an open, paid booking in a new tab, signed in as the current user
- * (rooms don't admit guests). Renders nothing for any other booking.
- */
-export default function JoinMeetLink({ booking, variant = "primary", className }: { booking: ReviewBooking; variant?: keyof typeof STYLE; className?: string }) {
+type LinkStyle = { variant?: keyof typeof STYLE; className?: string };
+
+/** The video call of an open, paid booking. Renders nothing for any other booking. */
+export default function JoinMeetLink({ booking, ...style }: LinkStyle & { booking: ReviewBooking }) {
+  const href = activeMeetLink(booking);
+  return href ? <MeetLink href={href} id={booking.name} {...style} /> : null;
+}
+
+/** Opens a room ("/meet/<room>") in a new tab, signed in as the current user: rooms don't admit guests. */
+export function MeetLink({ href, id, label, variant = "primary", className }: LinkStyle & { href: string; id: string; label?: string }) {
   const { showToast } = useToast();
   const [joining, setJoining] = useState(false);
-  const href = activeMeetLink(booking);
-  if (!href) return null;
 
   const join = async () => {
     if (joining) return;
@@ -85,7 +88,7 @@ export default function JoinMeetLink({ booking, variant = "primary", className }
       href={href}
       target="_blank"
       rel="noopener noreferrer"
-      data-join-meet={booking.name}
+      data-join-meet={id}
       aria-busy={joining}
       onClick={(e) => {
         e.preventDefault();
@@ -99,7 +102,7 @@ export default function JoinMeetLink({ booking, variant = "primary", className }
         className,
       )}
     >
-      {joining ? <Loader2 className="h-4 w-4 shrink-0 animate-spin" aria-hidden /> : <Video className="h-4 w-4 shrink-0" aria-hidden />} {variant === "primary" ? "Join Meet Session" : "Join Meet"}
+      {joining ? <Loader2 className="h-4 w-4 shrink-0 animate-spin" aria-hidden /> : <Video className="h-4 w-4 shrink-0" aria-hidden />} {label ?? (variant === "primary" ? "Join Meet Session" : "Join Meet")}
       <span className="sr-only"> (opens in a new tab)</span>
     </a>
   );
