@@ -1031,8 +1031,8 @@ function ExecutionBody({
           gate={booking.gate}
           resume={booking.resume}
           onClose={closeBooking}
-          onBooked={({ mentorName, slot }) => {
-            showToast(`${booking.gate.gate_code} review booked with ${mentorName} · ${slot}`, "success");
+          onBooked={({ mentorName, slot, meetingLink }) => {
+            showToast(`${booking.gate.gate_code} review booked with ${mentorName} · ${slot}${meetingLink ? ". Join the Meet session from the gate panel." : ""}`, "success");
             closeBooking();
             void x.refreshAll();
           }}

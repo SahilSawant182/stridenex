@@ -59,5 +59,20 @@ export function DecisionBadge({ decision, className }: { decision: string | null
   );
 }
 
+const OPEN_DECISIONS = ["In Review", "Rework Requested", "Hold"];
+
+/**
+ * The video call of a booking, while it can still be joined: paid (or free) and not decided.
+ * Some mentor endpoints leave the payment out; the backend only sends them paid bookings.
+ */
+export function activeMeetLink(b: ReviewBooking): string | null {
+  const payment = b.payment_status?.toLowerCase();
+  const paid = !payment || payment === "paid" || (b.fee_amount === 0 && payment !== "pending");
+  return paid && !isCancelled(b) && OPEN_DECISIONS.includes(b.review_decision ?? "In Review") ? b.meeting_link : null;
+}
+
+/** The mentor closed the review, so there is no call left to join. */
+export const isSessionCompleted = (b: ReviewBooking) => !isCancelled(b) && (b.review_decision === "Approved" || b.review_decision === "Not Approved");
+
 /** What to show for a booking: its decision, or that it still has to be paid. */
 export const bookingState = (b: ReviewBooking) => (isCancelled(b) ? b.status : b.payment_status?.toLowerCase() === "pending" ? "Payment pending" : b.review_decision);

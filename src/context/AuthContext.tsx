@@ -264,6 +264,8 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
   };
 
   const logout = async (redirectPath: string = "/") => {
+    // The "Join Meet" session lives on this domain, not the backend's.
+    const meetLogout = fetch("/api/meet-session", { method: "DELETE", signal: AbortSignal.timeout(5000) }).catch(() => undefined);
     try {
       if (apiKey && apiSecret) {
         await fetch(
@@ -282,6 +284,7 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
     } catch (error) {
       console.warn("Logout API error:", error);
     }
+    await meetLogout;
 
     // Clear state
     setApiKey(null);

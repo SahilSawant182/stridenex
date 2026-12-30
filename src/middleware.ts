@@ -4,6 +4,14 @@ import type { NextRequest } from "next/server";
 export function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
+  // Proxied to Frappe by next.config.js. Reached over an internal address, Frappe can only
+  // tell which site is meant from this header.
+  if (/^\/(meet|socket\.io)(\/|$)/.test(pathname)) {
+    const headers = new Headers(request.headers);
+    headers.set("X-Frappe-Site-Name", process.env.FRAPPE_SITE_NAME || process.env.NEXT_PUBLIC_FRAPPE_SITE_NAME || "devstridenex.quantcloud.in");
+    return NextResponse.next({ request: { headers } });
+  }
+
   // Intercept users who are not permitted to access StrideNex hub
   const canAccessStridenex = request.cookies.get("can_access_stridenex")?.value;
   if (canAccessStridenex === "false") {
@@ -80,6 +88,8 @@ export function middleware(request: NextRequest) {
 
 export const config = {
   matcher: [
+    "/meet/:path*",
+    "/socket.io/:path*",
     "/venturelab/:path*",
     "/industry/:path*",
     "/college/:path*",

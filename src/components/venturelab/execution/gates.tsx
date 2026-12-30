@@ -8,8 +8,9 @@ import { cn } from "@/lib/utils";
 import { Modal, VLButton } from "../shared/primitives";
 import { useLocalFlag } from "../shared/useLocalFlag";
 import GateReviewHistory from "../review/GateReviewHistory";
+import JoinMeetLink from "../review/JoinMeetLink";
 import ReviewCommentsThread from "../review/ReviewCommentsThread";
-import { feeLabel, isAwaitingPayment, isConfirmed, slotLabel } from "../review/bookings";
+import { activeMeetLink, feeLabel, isAwaitingPayment, isConfirmed, slotLabel } from "../review/bookings";
 import type { ReviewHistory } from "../review/useReviewHistory";
 import { DeliverableList, isSubmitted } from "./deliverables";
 import { LmsResourceCards } from "./LmsResourceCards";
@@ -212,6 +213,8 @@ export function GatePanel({
   /** The mentor asked for changes on a paid booking: resubmitting goes back to them for free. */
   const reworkBooking = rework ? confirmed.find((b) => b.review_decision === "Rework Requested") : undefined;
   const reviewBooking = gate.status === "Under Review" ? (confirmed.find((b) => !b.review_decision || b.review_decision === "In Review") ?? confirmed[0]) : undefined;
+  /** Rework and hold keep the call open; "Under Review" shows it with the booked slot below. */
+  const openBooking = reworkBooking ?? (gate.status === "Hold" ? confirmed.find((b) => b.review_decision === "Hold") : undefined);
   const unpaid = gateBookings.find((b) => isAwaitingPayment(b));
   /** Until we know whether a paid booking exists, a reworked gate must not offer to pay again. */
   const reworkUnknown = rework && !reworkBooking && (reviews.loading || !!reviews.error);
@@ -290,6 +293,18 @@ export function GatePanel({
         </div>
       )}
 
+      {openBooking && activeMeetLink(openBooking) && (
+        <div data-gate-meet className="mx-4 mb-3 flex flex-col gap-2 rounded-xl bg-violet-50 p-3 sm:mx-5 sm:flex-row sm:items-center">
+          <p className="flex min-w-0 flex-1 items-start gap-2 text-xs font-semibold text-violet-800">
+            <CalendarClock className="mt-px h-3.5 w-3.5 shrink-0" aria-hidden />
+            <span className="min-w-0 break-words">
+              {openBooking.mentor_name} · {slotLabel(openBooking)}
+            </span>
+          </p>
+          <JoinMeetLink booking={openBooking} />
+        </div>
+      )}
+
       {/* Review actions / what's left */}
       <div className="mx-4 mb-4 sm:mx-5">
         {canSubmit && reworkUnknown ? (
@@ -350,12 +365,15 @@ export function GatePanel({
           </p>
         ) : gate.status === "Under Review" ? (
           reviewBooking ? (
-            <p data-gate-booking={reviewBooking.name} className="flex items-start gap-2 rounded-xl bg-violet-50 px-3 py-2 text-xs font-semibold text-violet-800">
-              <CalendarClock className="mt-px h-3.5 w-3.5 shrink-0" aria-hidden />
-              <span className="min-w-0 break-words">
-                {reviewBooking.mentor_name} is reviewing this gate. Booked slot: {slotLabel(reviewBooking)}. You’ll see their decision here.
-              </span>
-            </p>
+            <div data-gate-booking={reviewBooking.name} className="flex flex-col gap-2 rounded-xl bg-violet-50 px-3 py-2 sm:flex-row sm:items-center">
+              <p className="flex min-w-0 flex-1 items-start gap-2 text-xs font-semibold text-violet-800">
+                <CalendarClock className="mt-px h-3.5 w-3.5 shrink-0" aria-hidden />
+                <span className="min-w-0 break-words">
+                  {reviewBooking.mentor_name} is reviewing this gate. Booked slot: {slotLabel(reviewBooking)}. You’ll see their decision here.
+                </span>
+              </p>
+              <JoinMeetLink booking={reviewBooking} />
+            </div>
           ) : (
             <p className="flex items-center gap-2 rounded-xl bg-violet-50 px-3 py-2 text-xs font-semibold text-violet-800">
               <Hourglass className="h-3.5 w-3.5" aria-hidden /> Sent to your mentor{gate.submitted_on ? ` on ${new Date(gate.submitted_on).toLocaleDateString()}` : ""}. You’ll see their decision here.

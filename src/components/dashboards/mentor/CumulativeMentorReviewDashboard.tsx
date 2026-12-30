@@ -16,6 +16,7 @@ import { LinkedBlockPills, MilestoneStatusBadge } from "@/components/venturelab/
 import { LeverTag, leverCounts, leverMeta } from "@/components/venturelab/execution/levers";
 import { ReviewCommentsProvider } from "@/components/venturelab/review/ReviewCommentsProvider";
 import ReviewCommentsThread, { CommentThreads } from "@/components/venturelab/review/ReviewCommentsThread";
+import JoinMeetLink from "@/components/venturelab/review/JoinMeetLink";
 import GateReviewHistory from "@/components/venturelab/review/GateReviewHistory";
 import { DecisionBadge, bookingState, slotLabel, stampLabel } from "@/components/venturelab/review/bookings";
 import "@/app/venturelab/venturelab.css";
@@ -120,6 +121,7 @@ function PastReviews({ reviews, comments }: { reviews: ReviewBooking[]; comments
     <GateReviewHistory
       bookings={reviews}
       showFees={false}
+      showMeet={false}
       extra={(b) => {
         const threads = buildThreads(commentsOf(b, comments));
         if (!threads.length) return null;
@@ -616,11 +618,14 @@ export default function CumulativeMentorReviewDashboard({ bookingId, onBack }: {
               <ProgressBar value={Math.round(venture.overall_progress)} label="Overall venture progress" className="mt-1.5" />
             </div>
           </div>
-          <div data-booked-slot className="mt-4 rounded-xl bg-violet-50 p-3 text-sm text-violet-900">
-            <p className="flex items-start gap-2 font-bold">
-              <CalendarClock className="mt-0.5 h-4 w-4 shrink-0" aria-hidden /> <span className="min-w-0 break-words">Booked slot: {slotLabel(booking)}</span>
-            </p>
-            {booking.student_note && <p className="mt-1.5 whitespace-pre-line break-words pl-6 text-[13px]">Student’s note: {booking.student_note}</p>}
+          <div data-booked-slot className="mt-4 flex flex-col gap-3 rounded-xl bg-violet-50 p-3 text-sm text-violet-900 sm:flex-row sm:items-center">
+            <div className="min-w-0 flex-1">
+              <p className="flex items-start gap-2 font-bold">
+                <CalendarClock className="mt-0.5 h-4 w-4 shrink-0" aria-hidden /> <span className="min-w-0 break-words">Booked slot: {slotLabel(booking)}</span>
+              </p>
+              {booking.student_note && <p className="mt-1.5 whitespace-pre-line break-words pl-6 text-[13px]">Student’s note: {booking.student_note}</p>}
+            </div>
+            <JoinMeetLink booking={booking} />
           </div>
         </Card>
 
