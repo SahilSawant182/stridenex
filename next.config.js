@@ -1,3 +1,4 @@
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- this config is CommonJS
 const withPWA = require("next-pwa")({
   dest: "public",
   disable: true,
@@ -5,6 +6,15 @@ const withPWA = require("next-pwa")({
 
 const LMS_PORT = process.env.LMS_PORT || (process.env.NODE_ENV === "production" ? "3004" : "3003");
 const LMS_BASE_URL = process.env.LMS_URL || process.env.LMS_INTERNAL_URL || `http://127.0.0.1:${LMS_PORT}`;
+
+// Video calls (Frappe Suite Meet). Used only by this server's rewrites; never sent to the browser.
+const FRAPPE_INTERNAL_URL = (process.env.FRAPPE_INTERNAL_URL || process.env.BACKEND_INTERNAL_URL || process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000").replace(/\/+$/, "");
+const SFU_INTERNAL_URL = (process.env.SFU_INTERNAL_URL || "http://127.0.0.1:19003").replace(/\/+$/, "");
+// Frappe's realtime server only accepts its own host as Origin, which the backend's nginx takes
+// care of. So go through that address when we have it, and to the port directly otherwise.
+const SOCKETIO_INTERNAL_URL = (
+  process.env.SOCKETIO_INTERNAL_URL || (/\/\/(127\.0\.0\.1|localhost)(:|$)/.test(FRAPPE_INTERNAL_URL) ? "http://127.0.0.1:9000" : FRAPPE_INTERNAL_URL)
+).replace(/\/+$/, "");
 
 /** @type {import('next').NextConfig} */
 const nextConfig = {
@@ -16,6 +26,14 @@ const nextConfig = {
   experimental: {
     webpackBuildWorker: false,
     cpus: 1,
+  },
+
+  // Next's own trailing-slash redirect would break "/sfu/socket.io/" and "/socket.io/"
+  // (WebSockets can't follow redirects). redirects() below does the same job for every other path.
+  skipTrailingSlashRedirect: true,
+
+  async redirects() {
+    return [{ source: "/:path((?!sfu/|socket\\.io/|_next/).+)/", destination: "/:path", permanent: true }];
   },
 
   images: {
@@ -48,6 +66,35 @@ const nextConfig = {
       {
         source: "/lms/:path*",
         destination: `${LMS_BASE_URL}/lms/:path*`,
+      },
+
+      // Video calls: the Meet app, its assets and its media server, all on our own origin.
+      // (src/middleware.ts adds the Frappe site name.)
+      {
+        source: "/meet",
+        destination: `${FRAPPE_INTERNAL_URL}/meet`,
+      },
+      {
+        source: "/meet/:path*",
+        destination: `${FRAPPE_INTERNAL_URL}/meet/:path*`,
+      },
+      {
+        source: "/assets/suite/:path*",
+        destination: `${FRAPPE_INTERNAL_URL}/assets/suite/:path*`,
+      },
+      // Realtime events of the Meet app.
+      {
+        source: "/socket.io",
+        destination: `${SOCKETIO_INTERNAL_URL}/socket.io/`,
+      },
+      // Its own rule, as ":path*" drops the final slash and the SFU answers 404 without it.
+      {
+        source: "/sfu/socket.io",
+        destination: `${SFU_INTERNAL_URL}/socket.io/`,
+      },
+      {
+        source: "/sfu/:path*",
+        destination: `${SFU_INTERNAL_URL}/:path*`,
       },
 
       // 2. Direct Root Shorthands mapped to their LMS basePath equivalent

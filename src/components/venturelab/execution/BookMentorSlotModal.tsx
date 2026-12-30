@@ -24,6 +24,7 @@ const fromBooking = (b: ReviewBooking, checkout = loadCheckout(b.name)): Reserva
   booking: b.name,
   fee_amount: b.fee_amount,
   requires_payment: b.fee_amount > 0,
+  meeting_link: b.meeting_link,
   // The backend's order works on any device; the saved one covers a history that came without it.
   razorpay_key: b.razorpay_key ?? checkout?.key ?? null,
   razorpay_order_id: b.razorpay_order_id ?? checkout?.orderId ?? null,
@@ -260,7 +261,7 @@ function SlotPicker({ calendar, date, slot, onDate, onSlot }: { calendar: SlotCa
  * Book a mentor's 1-on-1 slot for a gate review: pick a mentor, pick a slot, reserve and
  * pay. `resume` jumps to paying for a slot that was reserved earlier.
  */
-export default function BookMentorSlotModal({ gate, resume, onClose, onBooked }: { gate: BusinessGate; resume?: ReviewBooking; onClose: () => void; onBooked: (summary: { mentorName: string; slot: string }) => void }) {
+export default function BookMentorSlotModal({ gate, resume, onClose, onBooked }: { gate: BusinessGate; resume?: ReviewBooking; onClose: () => void; onBooked: (summary: { mentorName: string; slot: string; meetingLink: string | null }) => void }) {
   const { currentUser } = useAuth();
   const [mentor, setMentor] = useState<ReviewMentor | null>(null);
   const [calendar, setCalendar] = useState<SlotCalendar | null>(null);
@@ -312,13 +313,14 @@ export default function BookMentorSlotModal({ gate, resume, onClose, onBooked }:
   };
 
   const confirm = async (r: Reservation, payment?: RazorpayPayment, reference?: string) => {
+    let meetingLink: string | null;
     try {
-      await ventureReviewService.confirmPayment({ booking: r.booking, ...payment, payment_reference: reference ?? payment?.razorpay_payment_id });
+      ({ meeting_link: meetingLink } = await ventureReviewService.confirmPayment({ booking: r.booking, ...payment, payment_reference: reference ?? payment?.razorpay_payment_id }));
     } catch (e) {
       throw new Error(payment ? `Your payment went through (${payment.razorpay_payment_id}), but the booking isn’t confirmed yet: ${errMsg(e)}` : errMsg(e));
     }
     saveCheckout(r.booking, null);
-    onBooked({ mentorName: r.mentorName, slot: slotLabel(r) });
+    onBooked({ mentorName: r.mentorName, slot: slotLabel(r), meetingLink });
   };
 
   /** Pay for (or, when free, just confirm) a reserved slot. */

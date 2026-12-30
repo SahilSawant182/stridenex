@@ -6,6 +6,7 @@ import { AlertTriangle, ArrowRight, Briefcase, CalendarClock, Loader2, Mail, Sea
 import { REVIEW_DECISIONS, ventureReviewService, type MentorVentureReview } from "@/services/ventureReview.services";
 import { cn } from "@/lib/utils";
 import { EmptyState, VLButton, inputClass } from "@/components/venturelab/shared/primitives";
+import JoinMeetLink from "@/components/venturelab/review/JoinMeetLink";
 import { DecisionBadge, bookingState, feeLabel, slotLabel } from "@/components/venturelab/review/bookings";
 import "@/app/venturelab/venturelab.css";
 import CumulativeMentorReviewDashboard from "./CumulativeMentorReviewDashboard";
@@ -127,9 +128,12 @@ function ReviewList({ onOpen }: { onOpen: (booking: string) => void }) {
               </div>
               <div className="mt-auto flex flex-wrap items-center justify-between gap-2 pt-4">
                 <span className="text-base font-extrabold tabular-nums text-slate-900">{feeLabel(r.fee_amount)}</span>
-                <VLButton size="sm" onClick={() => onOpen(r.name)} data-open-review={r.name}>
-                  Open Review Dashboard <ArrowRight className="h-4 w-4" aria-hidden />
-                </VLButton>
+                <div className="flex flex-wrap gap-2">
+                  <JoinMeetLink booking={r} variant="secondary" />
+                  <VLButton size="sm" onClick={() => onOpen(r.name)} data-open-review={r.name}>
+                    Open Review Dashboard <ArrowRight className="h-4 w-4" aria-hidden />
+                  </VLButton>
+                </div>
               </div>
             </li>
           ))}

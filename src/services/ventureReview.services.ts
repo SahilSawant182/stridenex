@@ -44,6 +44,20 @@ const toTime = (v: unknown) => {
   return m ? `${m[1].padStart(2, "0")}:${m[2]}:${m[3] ?? "00"}` : "";
 };
 
+/**
+ * The video room as a path on our own origin ("/meet/<room>"), which next.config.js proxies.
+ * Any host in front of it is dropped so the backend's address never reaches a link; anything
+ * that isn't exactly a room is refused.
+ */
+export function toSafeMeetPath(raw: unknown): string | null {
+  const s = str(raw)?.trim();
+  if (!s || (/^[a-z][a-z0-9+.-]*:/i.test(s) && !/^https?:/i.test(s))) return null;
+  const at = s.indexOf("/meet/");
+  if (at < 0) return null;
+  const path = `/meet/${s.slice(at + "/meet/".length).replace(/^\/+/, "")}`;
+  return /^\/meet\/[a-z0-9-]+$/i.test(path) ? path : null;
+}
+
 /* ---------------- Mentors & slots ---------------- */
 
 export interface MentorReviewSettings {
@@ -152,6 +166,8 @@ export interface ReviewBooking {
   mentor_notes: string | null;
   reviewed_on: string | null;
   student_note: string | null;
+  /** "/meet/<room>" once the booking is paid; see activeMeetLink for whether it can be joined. */
+  meeting_link: string | null;
   /** Checkout details of an unpaid booking (history only), so it can be paid later. */
   razorpay_key: string | null;
   razorpay_order_id: string | null;
@@ -183,6 +199,7 @@ export const toBooking = (b: Row): ReviewBooking => ({
   mentor_notes: str(b.mentor_notes ?? b.venture_review_notes),
   reviewed_on: str(b.reviewed_on ?? b.venture_reviewed_on),
   student_note: str(b.student_note),
+  meeting_link: toSafeMeetPath(b.meeting_link),
   ...toCheckout(b),
 });
 
@@ -190,6 +207,8 @@ export interface BookedSlot {
   booking: string;
   fee_amount: number;
   requires_payment: boolean;
+  /** Set once the booking is paid. */
+  meeting_link: string | null;
   /** Checkout details; both null where the backend has no Razorpay keys. */
   razorpay_key: string | null;
   razorpay_order_id: string | null;
@@ -452,12 +471,27 @@ export const ventureReviewService = {
       booking,
       fee_amount: fee,
       requires_payment: fee > 0 && data?.requires_payment !== false && data?.requires_payment !== 0,
+      meeting_link: toSafeMeetPath(data?.meeting_link),
       ...toCheckout(data),
     };
   },
 
-  async confirmPayment(payload: { booking: string; razorpay_payment_id?: string; razorpay_order_id?: string; razorpay_signature?: string; payment_reference?: string }): Promise<void> {
-    await request(apiService.post(`${REVIEW}.confirm_venture_review_payment`, clean(payload)));
+  async confirmPayment(payload: { booking: string; razorpay_payment_id?: string; razorpay_order_id?: string; razorpay_signature?: string; payment_reference?: string }): Promise<Pick<BookedSlot, "meeting_link">> {
+    const data = await request<Row | null>(apiService.post(`${REVIEW}.confirm_venture_review_payment`, clean(payload)));
+    return { meeting_link: toSafeMeetPath(data?.meeting_link) };
+  },
+
+  /**
+   * Sign this browser in to the Meet app, so /meet knows the student or mentor. It must go
+   * through our own origin (not BASE_URL): that is where the session cookie has to end up.
+   */
+  async createMeetSession(): Promise<{ user: string }> {
+    const data = await request<Row | null>(
+      apiService.post("/api/method/stridenex_app.entrepreneurship.venture_mentor_review.create_meet_browser_session", {}, { baseURL: window.location.origin, timeout: 20000 }),
+    );
+    const user = str(data?.user);
+    if (!user || user === "Guest") throw new Error("Couldn’t sign you in to the meeting. Please log in again.");
+    return { user };
   },
 
   /** Every gate review booking and decision of a venture, across mentors; newest slot first. */

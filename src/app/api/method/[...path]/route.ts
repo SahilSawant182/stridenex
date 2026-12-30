@@ -49,11 +49,22 @@ async function handleProxy(
     const contentType = req.headers.get("content-type");
     if (contentType) headers["Content-Type"] = contentType;
 
-    const cookie = req.headers.get("cookie");
-    if (cookie) headers["Cookie"] = cookie;
-
     const authorization = req.headers.get("authorization");
     if (authorization) headers["Authorization"] = authorization;
+
+    // Cookie-based callers (the Meet app) can't POST without it.
+    const csrfToken = req.headers.get("x-frappe-csrf-token");
+    if (csrfToken) headers["X-Frappe-CSRF-Token"] = csrfToken;
+
+    // "Join Meet" leaves a Frappe session on this domain. Frappe refuses a POST that carries it
+    // without the CSRF token, so callers that sign in with their API token go without it, and
+    // the cookies they get back must not replace it.
+    const cookie = req.headers.get("cookie");
+    const withoutSid = cookie?.split(";").map((c) => c.trim()).filter((c) => c && !c.startsWith("sid=")).join("; ") ?? "";
+    const tokenOnly = !!authorization && !csrfToken && !!cookie && /(?:^|;\s*)sid=/.test(cookie);
+    const forwardedCookie = tokenOnly ? withoutSid : cookie;
+    if (forwardedCookie) headers["Cookie"] = forwardedCookie;
+    const keepsCookies = !tokenOnly || pathStr.endsWith(".create_meet_browser_session");
 
     try {
         const bodyText =
@@ -77,12 +88,12 @@ async function handleProxy(
 
         // Forward Set-Cookie headers from Frappe backend back to browser
         // Remove 'Domain' attribute so cookies are accepted by localhost
-        const getSetCookie = (response.headers as any).getSetCookie;
+        const getSetCookie = (response.headers as Headers & { getSetCookie?: () => string[] }).getSetCookie;
         const rawCookies: string[] = typeof getSetCookie === "function"
             ? getSetCookie.call(response.headers)
             : [response.headers.get("set-cookie")].filter(Boolean) as string[];
 
-        for (const rawCookie of rawCookies) {
+        for (const rawCookie of keepsCookies ? rawCookies : []) {
             const rewritten = rawCookie
                 .replace(/Domain=[^;]+;?\s*/gi, "")
                 .replace(/Secure;?\s*/gi, "");
