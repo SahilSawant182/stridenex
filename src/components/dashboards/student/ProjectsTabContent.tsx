@@ -1,4 +1,5 @@
 "use client";
+import { ProjectCapacity } from "../shared/ProjectCapacity";
 import { browseStatus } from "@/utils/opportunity";
 import { OpportunityBadge, OpportunityStatusFilter } from "./OpportunityStatus";
 import { ApplicationHistory, OpportunityViews } from "./ApplicationHistory";
@@ -603,6 +604,7 @@ export default function ProjectsTabContent() {
                     )}
 
                     <div className="space-y-3 mb-6">
+                      <ProjectCapacity project={project} />
                       <div className="grid grid-cols-2 gap-3">
                         <div className="flex items-center gap-2.5 bg-slate-50 p-2.5 rounded-xl border border-slate-100/50 group-hover:bg-white transition-colors">
                           <Clock className="w-4 h-4 text-orange-500" />
