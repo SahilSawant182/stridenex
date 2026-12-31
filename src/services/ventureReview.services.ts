@@ -247,6 +247,8 @@ export interface LiveMeetingItem {
   booking: string;
   role: "student" | "mentor";
   is_venture_review: number;
+  /** "1:1 Mentorship", "Group Session", "Workshop"…; null when the backend leaves it out. */
+  offering_type: string | null;
   title: string;
   venture: string | null;
   venture_name: string | null;
@@ -284,6 +286,7 @@ export function toLiveMeeting(m: Row): LiveMeetingItem | null {
     booking,
     role: m.role === "mentor" ? "mentor" : "student",
     is_venture_review: num(m.is_venture_review) ? 1 : 0,
+    offering_type: str(m.offering_type),
     title: str(m.title) ?? str(m.gate_title) ?? "Mentor session",
     venture: str(m.venture),
     venture_name: str(m.venture_name),

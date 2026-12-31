@@ -717,6 +717,24 @@ export const getHabitCompletionHeatmap = async (studentEmail: string, year?: num
 };
 
 
+/** One row of get_booked_sessions. */
+export interface StudentBookedSession {
+  name: string;
+  mentor: string;
+  offering_type: string;
+  session_date: string;
+  session_type: string;
+  status: string;
+  priority: string;
+  topic: string;
+  from_time: string;
+  to_time: string;
+  duration: string;
+  offering?: string;
+  /** "/meet/<room>" once the booking is Scheduled. Open it with MeetLink, never as a plain link. */
+  meeting_link?: string | null;
+}
+
 export const getBookedSessions = async (studentEmail: string) => {
   try {
     const response = await apiService.get(
