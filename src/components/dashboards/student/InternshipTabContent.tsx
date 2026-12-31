@@ -1,7 +1,9 @@
 "use client";
+import { OpportunityBadge, OpportunityStatusFilter } from "./OpportunityStatus";
+import { ApplicationHistory, OpportunityViews } from "./ApplicationHistory";
 import { Pagination } from "@/components/ui/Pagination";
 import { useOpportunityPage } from "@/hooks/useOpportunityPage";
-import { availability, applicationError, checkApplicationResponse } from "@/utils/opportunity";
+import { browseStatus, applicationError, checkApplicationResponse } from "@/utils/opportunity";
 /* eslint-disable @typescript-eslint/no-explicit-any */
 /* eslint-disable @typescript-eslint/no-unused-vars */
 import { useEffect, useState } from "react";
@@ -186,11 +188,12 @@ export default function InternshipTabContent() {
   const [search, setSearch] = useState("");
 
   const {
-    items: internships, studentApplications, statistics, totalCount, loading, initialized, error, pagination, refresh,
+    items: internships, studentApplications, statistics, totalCount, loading, initialized, error, pagination, refresh, history,
+    browseFilter, setBrowseFilter,
   } = useOpportunityPage("Internship", currentUser, [search, workModeFilter, matchMyProfile, skillFilter],
-    (offset, size) => getStudentInternshipList(
+    (offset, size, apiStatus) => getStudentInternshipList(
       currentUser || undefined, null, null, null, search, workModeFilter,
-      matchMyProfile, skillFilter || undefined, offset, size
+      matchMyProfile, skillFilter || undefined, offset, size, apiStatus
     )
   );
 
@@ -199,7 +202,7 @@ export default function InternshipTabContent() {
   }, [currentUser]);
 
   const handleApply = async (internship: any) => {
-    if (availability(internship).blocked) return;
+    if (browseStatus(internship) !== "Open") return;
     if (!currentUser) {
       alert("Authentication Required: Please log in to apply for internships.");
       return;
@@ -285,7 +288,7 @@ export default function InternshipTabContent() {
     },
     {
       id: 4,
-      title: "TOTAL OPENINGS",
+      title: "MATCHING INTERNSHIPS",
       value: totalCount.toString(),
       icon: Briefcase,
       color: "orange"
@@ -301,7 +304,27 @@ export default function InternshipTabContent() {
     );
   }
 
-  return (
+  const offerModal = (
+      <OfferLetterModal
+        isOpen={showOfferModal}
+        onClose={() => {
+          setShowOfferModal(false);
+          if (offerPdfUrl) URL.revokeObjectURL(offerPdfUrl);
+        }}
+        pdfUrl={offerPdfUrl}
+        isLoading={loadingOffer}
+        title="Internship Offer Letter"
+        isAccepting={!!(selectedOfferApp && acceptingOffer === selectedOfferApp.item.name)}
+        isRejecting={!!(selectedOfferApp && rejectingOffer === selectedOfferApp.item.name)}
+        onAccept={() => selectedOfferApp && handleAcceptOffer(selectedOfferApp.item, selectedOfferApp.type)}
+        onReject={() => selectedOfferApp && handleRejectOffer(selectedOfferApp.item, selectedOfferApp.type)}
+      />
+  );
+
+  const content = history.showHistory ? (
+    <ApplicationHistory history={history} totalCount={totalCount} pagination={pagination}
+      loading={loading} error={error} refresh={refresh} onOffer={handleViewOfferLetter} />
+  ) : (
     <motion.div
       variants={container}
       initial="hidden"
@@ -370,6 +393,8 @@ export default function InternshipTabContent() {
           </div>
         </div>
       </motion.div>
+
+      <OpportunityStatusFilter value={browseFilter} onChange={setBrowseFilter} />
 
       {/* Stats Grid */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
@@ -459,12 +484,7 @@ export default function InternshipTabContent() {
                       <div className={`text-lg font-bold text-emerald-600`}>
                         {internship.match_score || 100}%
                       </div>
-                      <Badge className={`${availability(internship).blocked
-                          ? "bg-red-50 text-red-600 border-red-100"
-                          : "bg-emerald-50 text-emerald-600 border-emerald-100"
-                        } rounded-full text-[9px] px-2 py-0.5 font-bold border`}>
-                        {availability(internship).label || internship.status || "Active"}
-                      </Badge>
+                      <OpportunityBadge post={internship} />
                       {internship.applied_status && (
                         <Badge className={`${getStatusConfig(internship.applied_status).bg} ${getStatusConfig(internship.applied_status).text} ${getStatusConfig(internship.applied_status).border} rounded-full text-[9px] px-2 py-0.5 font-bold border animate-pulse`}>
                           {internship.applied_status}
@@ -533,11 +553,11 @@ export default function InternshipTabContent() {
                     onClick={() => handleApply(internship)}
                     disabled={
                       applying === internship.name ||
-                      availability(internship).blocked ||
+                      browseStatus(internship) !== "Open" ||
                       successfullyApplied.includes(internship.name) ||
                       (internship.applied_status)
                     }
-                    className={`flex-1 ${availability(internship).blocked
+                    className={`flex-1 ${browseStatus(internship) !== "Open"
                         ? "bg-slate-100 text-slate-400 border-slate-200 cursor-not-allowed"
                         : (internship.applied_status) || successfullyApplied.includes(internship.name)
                           ? `${getStatusConfig(internship.applied_status || "Applied").bg} ${getStatusConfig(internship.applied_status || "Applied").text} border ${getStatusConfig(internship.applied_status || "Applied").border} shadow-sm`
@@ -600,7 +620,7 @@ export default function InternshipTabContent() {
                 </div>
                 <div>
                   <h2 className="text-xl font-bold text-slate-800">{selectedInternship.title || "Internship Details"}</h2>
-                  {availability(selectedInternship).label && <Badge className="bg-red-50 text-red-700 border-red-200">{availability(selectedInternship).label}</Badge>}
+                  <OpportunityBadge post={selectedInternship} />
                   <p className="text-sm text-slate-500 font-semibold">{selectedInternship.industry || "Industry Partner"}</p>
                 </div>
               </div>
@@ -770,11 +790,11 @@ export default function InternshipTabContent() {
                 }}
                 disabled={
                   applying === selectedInternship.name ||
-                  availability(selectedInternship).blocked ||
+                  browseStatus(selectedInternship) !== "Open" ||
                   successfullyApplied.includes(selectedInternship.name) ||
                   (selectedInternship.applied_status)
                 }
-                className={`px-10 h-12 rounded-xl text-sm font-bold ${availability(selectedInternship).blocked
+                className={`px-10 h-12 rounded-xl text-sm font-bold ${browseStatus(selectedInternship) !== "Open"
                     ? "bg-slate-100 text-slate-400 border-slate-200"
                     : (selectedInternship.applied_status) || successfullyApplied.includes(selectedInternship.name)
                       ? `${getStatusConfig(selectedInternship.applied_status || "Applied").bg} ${getStatusConfig(selectedInternship.applied_status || "Applied").text} border ${getStatusConfig(selectedInternship.applied_status || "Applied").border}`
@@ -791,31 +811,23 @@ export default function InternshipTabContent() {
         document.body
       )}
 
-      {/* Offer Letter Modal */}
-      <OfferLetterModal
-        isOpen={showOfferModal}
-        onClose={() => {
-          setShowOfferModal(false);
-          if (offerPdfUrl) URL.revokeObjectURL(offerPdfUrl);
-        }}
-        pdfUrl={offerPdfUrl}
-        isLoading={loadingOffer}
-        title="Internship Offer Letter"
-        isAccepting={!!(selectedOfferApp && acceptingOffer === selectedOfferApp.item.name)}
-        isRejecting={!!(selectedOfferApp && rejectingOffer === selectedOfferApp.item.name)}
-        onAccept={() => selectedOfferApp && handleAcceptOffer(selectedOfferApp.item, selectedOfferApp.type)}
-        onReject={() => selectedOfferApp && handleRejectOffer(selectedOfferApp.item, selectedOfferApp.type)}
-      />
-
       {internships.length === 0 && !loading && !error && (
         <div className="py-20 flex flex-col items-center justify-center bg-white border border-dashed border-slate-200 rounded-3xl">
           <Briefcase className="w-12 h-12 text-slate-200 mb-4" />
           <h3 className="text-lg font-bold text-slate-800">No Openings Found</h3>
           <p className="text-sm text-slate-500 max-w-xs text-center mt-2">
-            We could not find any internships matching your profile right now. Check back later!
+            Try another status or change your search filters.
           </p>
         </div>
       )}
     </motion.div>
+  );
+
+  return (
+    <div className="space-y-6">
+      <OpportunityViews {...history} />
+      {content}
+      {offerModal}
+    </div>
   );
 }

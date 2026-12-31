@@ -1,4 +1,7 @@
 "use client";
+import { browseStatus } from "@/utils/opportunity";
+import { OpportunityBadge, OpportunityStatusFilter } from "./OpportunityStatus";
+import { ApplicationHistory, OpportunityViews } from "./ApplicationHistory";
 import { Pagination } from "@/components/ui/Pagination";
 import { useOpportunityPage } from "@/hooks/useOpportunityPage";
 
@@ -186,8 +189,9 @@ export default function ProjectsTabContent() {
   };
 
   const {
-    items: projects, setItems: setProjects, studentApplications, statistics, totalCount, loading, initialized, error, pagination, refresh,
-  } = useOpportunityPage("Project", currentUser, [search], async (offset, size) => {
+    items: projects, setItems: setProjects, studentApplications, statistics, totalCount, loading, initialized, error, pagination, refresh, history,
+    browseFilter, setBrowseFilter,
+  } = useOpportunityPage("Project", currentUser, [search], async (offset, size, apiStatus) => {
     const studentEmail = currentUser || "";
 
     let course = null;
@@ -205,10 +209,11 @@ export default function ProjectsTabContent() {
         console.error("Error fetching student profile:", err);
       }
     }
-    return getStudentProjectList(studentEmail, course, department, academicYear, search, offset, size);
+    return getStudentProjectList(studentEmail, course, department, academicYear, search, offset, size, apiStatus);
   });
 
   const handleEnroll = async (project: any) => {
+    if (project.applied_status || browseStatus(project) !== "Open") return;
     const { name, project_name } = { ...project };
 
     if (!currentUser) {
@@ -274,7 +279,27 @@ export default function ProjectsTabContent() {
     );
   }
 
-  return (
+  const offerModal = (
+      <OfferLetterModal
+        isOpen={showOfferModal}
+        onClose={() => {
+          setShowOfferModal(false);
+          if (offerPdfUrl) URL.revokeObjectURL(offerPdfUrl);
+        }}
+        pdfUrl={offerPdfUrl}
+        isLoading={loadingOffer}
+        title="Project Offer Letter"
+        isAccepting={!!(selectedOfferApp && acceptingOffer === selectedOfferApp.item.name)}
+        isRejecting={!!(selectedOfferApp && rejectingOffer === selectedOfferApp.item.name)}
+        onAccept={() => selectedOfferApp && handleAcceptOffer(selectedOfferApp.item, selectedOfferApp.type)}
+        onReject={() => selectedOfferApp && handleRejectOffer(selectedOfferApp.item, selectedOfferApp.type)}
+      />
+  );
+
+  const content = history.showHistory ? (
+    <ApplicationHistory history={history} totalCount={totalCount} pagination={pagination}
+      loading={loading} error={error} refresh={refresh} onOffer={handleViewOfferLetter} />
+  ) : (
     <motion.div variants={container} initial="hidden" animate="show" className="space-y-8">
       {feedback && (
         <motion.div
@@ -312,10 +337,12 @@ export default function ProjectsTabContent() {
         </div>
       </motion.div>
 
+      <OpportunityStatusFilter value={browseFilter} onChange={setBrowseFilter} />
+
       {/* Stats Grid */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
       {[
-          { label: "AVAILABLE PROJECTS", value: totalCount.toString(), icon: Briefcase, color: "orange" },
+          { label: "MATCHING PROJECTS", value: totalCount.toString(), icon: Briefcase, color: "orange" },
           { label: "APPLIED PROJECTS", value: (statistics.total_applied ?? 0).toString(), icon: Target, color: "blue" },
           { label: "COMPLETED", value: (statistics.total_completed ?? 0).toString(), icon: CheckCircle2, color: "emerald" },
           { label: "AWARDED", value: (statistics.total_awarded ?? 0).toString(), icon: Trophy, color: "purple" },
@@ -362,15 +389,7 @@ export default function ProjectsTabContent() {
                     </div>
 
                     <div className="flex items-center gap-2 flex-wrap justify-end">
-                      <Badge className={`${
-                        project.applied_status
-                          ? "hidden"
-                          : project.status?.toLowerCase() === "disabled" || project.status?.toLowerCase() === "disable"
-                            ? "bg-red-50 text-red-600 border-red-100"
-                            : "bg-emerald-50 text-emerald-600 border-emerald-100"
-                        } rounded-full text-[10px] px-3 py-1 font-bold`}>
-                        {project.status || "Active"}
-                      </Badge>
+                      <OpportunityBadge post={project} />
                        {project.applied_status && (
                         <Badge className={`rounded-full text-[10px] px-3 py-1 font-bold shadow-sm whitespace-nowrap border ${getStatusConfig(project.applied_status).bg}`}>
                           {getStatusConfig(project.applied_status).label}
@@ -447,11 +466,10 @@ export default function ProjectsTabContent() {
                     onClick={() => handleEnroll(project)}
                     disabled={
                       enrolling === project.name ||
-                      project.status?.toLowerCase() === "disabled" ||
-                      project.status?.toLowerCase() === "disable" ||
+                      browseStatus(project) !== "Open" ||
                       (project.applied_status)
                     }
-                    className={`flex-1 ${project.status?.toLowerCase() === "disabled" || project.status?.toLowerCase() === "disable"
+                    className={`flex-1 ${browseStatus(project) !== "Open"
                       ? "bg-slate-100 text-slate-400 border-slate-200 cursor-not-allowed"
                       : (project.applied_status)
                         ? "bg-emerald-500 hover:bg-emerald-600 text-white shadow-lg shadow-emerald-500/20 active:scale-95 translate-y-0 hover:-translate-y-0.5"
@@ -462,11 +480,11 @@ export default function ProjectsTabContent() {
                       <Loader2 className="w-4 h-4 animate-spin mr-2" />
                     ) : (project.applied_status) ? (
                       <CheckCircle2 className="w-4 h-4 mr-2" />
-                    ) : project.status?.toLowerCase() === "disabled" || project.status?.toLowerCase() === "disable" ? null : (
+                    ) : browseStatus(project) !== "Open" ? null : (
                       <ArrowRight className="w-4 h-4 mr-2" />
                     )}
-                    {project.status?.toLowerCase() === "disabled" || project.status?.toLowerCase() === "disable"
-                      ? "Disabled"
+                    {browseStatus(project) !== "Open"
+                      ? browseStatus(project)
                       : (project.applied_status)
                         ? String(project.applied_status)
                         : "Apply Now"}
@@ -494,29 +512,21 @@ export default function ProjectsTabContent() {
           </div>
           <h3 className="text-xl font-bold text-slate-800">No Projects Available</h3>
           <p className="text-slate-500 max-w-sm text-center mt-2 font-medium">
-            Check back soon for new industry projects and research opportunities.
+            Try another status or change your search filters.
           </p>
         </div>
       )}
       {error && <button className="text-sm text-red-700 underline" onClick={refresh}>Unable to load results. Retry</button>}
       {!loading && <Pagination {...pagination} />}
 
-      {/* Offer Letter Modal */}
-      <OfferLetterModal 
-        isOpen={showOfferModal}
-        onClose={() => {
-          setShowOfferModal(false);
-          if (offerPdfUrl) URL.revokeObjectURL(offerPdfUrl);
-        }}
-        pdfUrl={offerPdfUrl}
-        isLoading={loadingOffer}
-        title="Project Offer Letter"
-        isAccepting={!!(selectedOfferApp && acceptingOffer === selectedOfferApp.item.name)}
-        isRejecting={!!(selectedOfferApp && rejectingOffer === selectedOfferApp.item.name)}
-        onAccept={() => selectedOfferApp && handleAcceptOffer(selectedOfferApp.item, selectedOfferApp.type)}
-        onReject={() => selectedOfferApp && handleRejectOffer(selectedOfferApp.item, selectedOfferApp.type)}
-      />
-
     </motion.div>
+  );
+
+  return (
+    <div className="space-y-6">
+      <OpportunityViews {...history} />
+      {content}
+      {offerModal}
+    </div>
   );
 }
