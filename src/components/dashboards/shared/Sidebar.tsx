@@ -352,12 +352,13 @@ export default function Sidebar({ role, collapsed = false, onToggle, isMobile, o
                 `}
               >
                 <HelpCircle
-                  className={`${collapsed ? "w-6 h-6" : "w-5 h-5"} shrink-0 transition-colors ${isSupportActive
+                  className={`${collapsed ? "w-6 h-6" : "w-5 h-5"} shrink-0 transition-colors ${
+                    isSupportActive
                       ? getActiveIconStyles()
                       : isShortsPage
                         ? "text-zinc-500 group-hover:text-zinc-300"
                         : "text-slate-400 group-hover:text-slate-600"
-                    }`}
+                  }`}
                 />
 
                 {!collapsed && (
