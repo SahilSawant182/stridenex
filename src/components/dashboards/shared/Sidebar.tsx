@@ -363,7 +363,7 @@ export default function Sidebar({ role, collapsed = false, onToggle, isMobile, o
 
                 {!collapsed && (
                   <span className={`flex-1 text-[14px] tracking-wide ${isSupportActive ? "font-bold" : "font-medium"}`}>
-                    Support
+                    Support & Suggestions
                   </span>
                 )}
 
@@ -374,7 +374,7 @@ export default function Sidebar({ role, collapsed = false, onToggle, isMobile, o
                     animate={{ opacity: 1, x: 0 }}
                     className="absolute left-full ml-3 px-3 py-1.5 bg-slate-800 text-white text-xs font-medium rounded-md shadow-lg whitespace-nowrap z-50 pointer-events-none"
                   >
-                    Support
+                    Support & Suggestions
                   </motion.div>
                 )}
               </Link>
