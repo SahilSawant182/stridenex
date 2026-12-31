@@ -2,9 +2,30 @@ type Posting = {
   status?: string;
   openings?: number | string;
   filled?: number | string;
+  positions?: number | string | null;
+  filled_positions?: number | string | null;
+  remaining_positions?: number | string | null;
   last_date?: string;
   application_deadline?: string;
 };
+
+function readCount(value: number | string | null | undefined) {
+  if (value == null || String(value).trim() === "") return undefined;
+  const count = Number(value);
+  return Number.isSafeInteger(count) && count >= 0 ? count : undefined;
+}
+
+export function capacity(post: Posting) {
+  const total = readCount(post.positions) ?? readCount(post.openings);
+  const filled = readCount(post.filled_positions) ?? readCount(post.filled);
+  const remaining = readCount(post.remaining_positions);
+  // A missing count is unknown. Only derive it when the API provides the other count.
+  return {
+    total,
+    filled: filled ?? (total != null && remaining != null && remaining <= total ? total - remaining : undefined),
+    remaining: remaining ?? (total != null && filled != null ? Math.max(0, total - filled) : undefined),
+  };
+}
 
 export function availability(post: Posting, today = new Date()) {
   const status = post.status?.trim().toLowerCase();
@@ -13,7 +34,8 @@ export function availability(post: Posting, today = new Date()) {
   const day = today.getFullYear() * 10000 + (today.getMonth() + 1) * 100 + today.getDate();
   const expired = status === "expired" || (!!deadline && /^\d{4}-\d{2}-\d{2}/.test(deadline)
     && Number(deadline.slice(0, 10).replaceAll("-", "")) < day);
-  const full = Number(post.openings) > 0 && Number(post.filled) >= Number(post.openings);
+  const { total, filled, remaining } = capacity(post);
+  const full = total != null && total > 0 && (remaining === 0 || (filled != null && filled >= total));
   const closed = status === "closed" || full;
   const industryStatus = status === "expired" ? "Expired" : closed ? "Closed" : expired ? "Expired" : post.status;
   const label = full ? "Positions Filled" : closed || expired ? "Closed" : null;
