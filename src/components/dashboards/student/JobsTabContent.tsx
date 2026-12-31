@@ -1,7 +1,11 @@
 "use client";
-import { applicationStage, availability, applicationError, checkApplicationResponse } from "@/utils/opportunity";
+import { OpportunityBadge, OpportunityStatusFilter } from "./OpportunityStatus";
+import { ApplicationHistory, OpportunityViews } from "./ApplicationHistory";
+import { Pagination } from "@/components/ui/Pagination";
+import { useOpportunityPage } from "@/hooks/useOpportunityPage";
+import { browseStatus, applicationError, checkApplicationResponse } from "@/utils/opportunity";
 
-import { useEffect, useState, useMemo } from "react";
+import { useState, useMemo } from "react";
 import { createPortal } from "react-dom";
 import { motion, Variants } from "framer-motion";
 import {
@@ -22,7 +26,7 @@ import { OfferLetterModal } from "@/components/dashboards/shared/OfferLetterModa
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
-import { getJobProfiles, applyOpportunity, getStudentApplications, updateApplicationStatus } from "@/services/student.services";
+import { getJobProfiles, applyOpportunity, updateApplicationStatus } from "@/services/student.services";
 import { useAuth } from "@/context/AuthContext";
 import { useToast } from "@/context/ToastContext";
 
@@ -43,13 +47,10 @@ export default function JobsTabContent() {
   const { currentUser } = useAuth();
   const { showToast } = useToast();
 
-  const [jobs, setJobs] = useState<any[]>([]);
-  const [studentApplications, setStudentApplications] = useState<any[]>([]);
   const [acceptingOffer, setAcceptingOffer] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
   const [applying, setApplying] = useState<string | null>(null);
-  const [selectedJob, setSelectedJob] = useState<any>(null);
+  const [selectedPosting, setSelectedJob] = useState<any>(null);
   const [showDetails, setShowDetails] = useState(false);
   const [employmentTypeFilter, setEmploymentTypeFilter] = useState("All");
 
@@ -95,7 +96,7 @@ export default function JobsTabContent() {
       setAcceptingOffer(item.name);
       await updateApplicationStatus(appName, "Accepted");
       alert("Congratulations! You have accepted the offer.");
-      fetchJobs();
+      refresh();
     } catch (err: any) {
       console.error("Error accepting offer:", err);
       alert(err.message || "Failed to accept the offer. Please try again.");
@@ -115,7 +116,7 @@ export default function JobsTabContent() {
       setRejectingOffer(item.name);
       await updateApplicationStatus(appName, "Rejected");
       alert("You have rejected the offer.");
-      fetchJobs();
+      refresh();
     } catch (err: any) {
       console.error("Error rejecting offer:", err);
       alert(err.message || "Failed to reject the offer. Please try again.");
@@ -196,62 +197,16 @@ export default function JobsTabContent() {
   const [coverLetter, setCoverLetter] = useState("I am interested in this position.");
   const [applyModalError, setApplyModalError] = useState<string | null>(null);
 
-  useEffect(() => {
-    fetchJobs();
-  }, [currentUser, employmentTypeFilter]);
-
-  const fetchJobs = async () => {
-    try {
-      setLoading(true);
-      let appsList: any[] = [];
-      if (currentUser) {
-        try {
-          const resApps = await getStudentApplications({ student: currentUser, opportunity_type: "Job" });
-          appsList = resApps?.data?.data || resApps?.message?.data || resApps?.data || resApps?.message || [];
-          setStudentApplications(Array.isArray(appsList) ? appsList : []);
-        } catch (err) {
-          console.error("Error fetching student applications list:", err);
-        }
-      }
-
-      const response = await getJobProfiles(currentUser || undefined, employmentTypeFilter);
-      const dataObj = response?.data || response?.message?.data || response?.message || {};
-      let list = [];
-      if (Array.isArray(dataObj)) {
-        list = dataObj;
-      } else if (Array.isArray(dataObj?.data)) {
-        list = dataObj.data;
-      }
-
-      const mappedJobs = list.map((item: any) => {
-        const match = Array.isArray(appsList) && appsList.find(app => app.job_profile === item.name);
-        return { ...item, applied_status: applicationStage(match?.status, item.applied_status, item.status) };
-      });
-
-      setJobs(mappedJobs);
-      setSelectedJob((previous: any) => previous
-        ? mappedJobs.find((job: any) => job.name === previous.name) ?? previous
-        : null);
-    } catch (err) {
-      console.error("Error fetching job profiles:", err);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const filteredJobs = useMemo(() => {
-    if (!search.trim()) return jobs;
-    const s = search.toLowerCase();
-    return jobs.filter(
-      (job) =>
-        (job.job_title && job.job_title.toLowerCase().includes(s)) ||
-        (job.industry && job.industry.toLowerCase().includes(s)) ||
-        (job.location && job.location.toLowerCase().includes(s))
-    );
-  }, [jobs, search]);
+  const {
+    items: jobs, setItems: setJobs, studentApplications, totalCount, loading, initialized, error, pagination, refresh, history,
+    browseFilter, setBrowseFilter,
+  } = useOpportunityPage("Job", currentUser, [search, employmentTypeFilter], (offset, size, apiStatus) =>
+    getJobProfiles(currentUser || undefined, employmentTypeFilter, search, offset, size, apiStatus)
+  );
+  const selectedJob = jobs.find(job => job.name === selectedPosting?.name) ?? selectedPosting;
 
   const handleApply = (job: any) => {
-    if (job.applied_status || availability(job).blocked) return;
+    if (job.applied_status || browseStatus(job) !== "Open") return;
     if (!currentUser) {
       alert("Authentication Required: Please log in to apply for jobs.");
       return;
@@ -277,12 +232,12 @@ export default function JobsTabContent() {
 
   const statsData = useMemo(() => {
     return [
-      { id: "total", title: "Total Job Openings", value: filteredJobs.length, icon: Briefcase, iconBg: "bg-blue-50", iconColor: "text-blue-600" },
-      { id: "applied", title: "Applied Jobs", value: filteredJobs.filter(job => job.applied_status).length, icon: CheckCircle2, iconBg: "bg-emerald-50", iconColor: "text-emerald-600" }
+      { id: "total", title: "Matching Jobs", value: totalCount, icon: Briefcase, iconBg: "bg-blue-50", iconColor: "text-blue-600" },
+      { id: "applied", title: "Applied on This Page", value: jobs.filter(job => job.applied_status).length, icon: CheckCircle2, iconBg: "bg-emerald-50", iconColor: "text-emerald-600" }
     ];
-  }, [filteredJobs]);
+  }, [jobs, totalCount]);
 
-  if (loading && jobs.length === 0) {
+  if (!initialized) {
     return (
       <div className="flex flex-col items-center justify-center min-h-[400px] space-y-4">
         <Loader2 className="w-10 h-10 text-orange-500 animate-spin" />
@@ -291,7 +246,27 @@ export default function JobsTabContent() {
     );
   }
 
-  return (
+  const offerModal = (
+      <OfferLetterModal
+        isOpen={showOfferModal}
+        onClose={() => {
+          setShowOfferModal(false);
+          if (offerPdfUrl) URL.revokeObjectURL(offerPdfUrl);
+        }}
+        pdfUrl={offerPdfUrl}
+        isLoading={loadingOffer}
+        title="Job Offer Letter"
+        isAccepting={!!(selectedOfferApp && acceptingOffer === selectedOfferApp.item.name)}
+        isRejecting={!!(selectedOfferApp && rejectingOffer === selectedOfferApp.item.name)}
+        onAccept={() => selectedOfferApp && handleAcceptOffer(selectedOfferApp.item, selectedOfferApp.type)}
+        onReject={() => selectedOfferApp && handleRejectOffer(selectedOfferApp.item, selectedOfferApp.type)}
+      />
+  );
+
+  const content = history.showHistory ? (
+    <ApplicationHistory history={history} totalCount={totalCount} pagination={pagination}
+      loading={loading} error={error} refresh={refresh} onOffer={handleViewOfferLetter} />
+  ) : (
     <motion.div variants={container} initial="hidden" animate="show" className="space-y-6">
       {/* Header */}
       <motion.div variants={item} className="flex flex-col md:flex-row md:items-center justify-between gap-4">
@@ -334,6 +309,8 @@ export default function JobsTabContent() {
         </div>
       </motion.div>
 
+      <OpportunityStatusFilter value={browseFilter} onChange={setBrowseFilter} />
+
       {/* Stats Widgets */}
       <motion.div variants={item} className="grid grid-cols-1 sm:grid-cols-2 gap-4">
         {statsData.map((stat) => (
@@ -349,25 +326,10 @@ export default function JobsTabContent() {
         ))}
       </motion.div>
 
-      {/* Offer Letter Modal */}
-      <OfferLetterModal
-        isOpen={showOfferModal}
-        onClose={() => {
-          setShowOfferModal(false);
-          if (offerPdfUrl) URL.revokeObjectURL(offerPdfUrl);
-        }}
-        pdfUrl={offerPdfUrl}
-        isLoading={loadingOffer}
-        title="Job Offer Letter"
-        isAccepting={!!(selectedOfferApp && acceptingOffer === selectedOfferApp.item.name)}
-        isRejecting={!!(selectedOfferApp && rejectingOffer === selectedOfferApp.item.name)}
-        onAccept={() => selectedOfferApp && handleAcceptOffer(selectedOfferApp.item, selectedOfferApp.type)}
-        onReject={() => selectedOfferApp && handleRejectOffer(selectedOfferApp.item, selectedOfferApp.type)}
-      />
-
       {/* Jobs Grid */}
       <motion.div variants={item} className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-        {filteredJobs.map((job, idx) => {
+        {loading && <p role="status" className="col-span-full py-8 text-center text-slate-500">Loading results…</p>}
+        {!loading && jobs.map((job, idx) => {
           const isApplied = !!job.applied_status;
           return (
             <BaseCard key={job.name || idx} padding="none" className="h-full flex flex-col justify-between overflow-hidden border-slate-200 hover:shadow-lg transition-all group">
@@ -384,8 +346,8 @@ export default function JobsTabContent() {
                         <p className="text-xs text-slate-500 font-medium">{job.industry}</p>
                       </div>
                     </div>
-                    <div>
-                      {availability(job).label && <Badge className="bg-red-50 text-red-700 border-red-200">{availability(job).label}</Badge>}
+                    <div className="flex flex-col items-end gap-1">
+                      <OpportunityBadge post={job} />
                       {isApplied && (
                         <Badge className={`rounded-full text-[9px] px-2 py-0.5 font-bold border ${getStatusConfig(job.applied_status || "Applied").bg}`}>
                           {getStatusConfig(job.applied_status || "Applied").label}
@@ -452,7 +414,7 @@ export default function JobsTabContent() {
                   </button>
                   <Button
                     onClick={() => handleApply(job)}
-                    disabled={availability(job).blocked || isApplied || applying === job.name}
+                    disabled={browseStatus(job) !== "Open" || isApplied || applying === job.name}
                     className={`h-9 px-4 rounded-xl text-xs font-bold transition-all shadow-sm ${isApplied
                         ? "bg-slate-100 border border-slate-200 text-slate-400 hover:bg-slate-100 cursor-not-allowed shadow-none"
                         : "bg-orange-500 hover:bg-orange-600 text-white"
@@ -480,14 +442,17 @@ export default function JobsTabContent() {
             </BaseCard>
           );
         })}
-        {filteredJobs.length === 0 && (
+        {!loading && !error && jobs.length === 0 && (
           <div className="col-span-full py-16 flex flex-col items-center justify-center bg-white border border-dashed border-slate-200 rounded-3xl">
             <Briefcase className="w-12 h-12 text-slate-200 mb-3" />
             <h3 className="text-base font-bold text-slate-700">No Job Openings</h3>
-            <p className="text-xs text-slate-400 mt-1">Check back later for new job postings.</p>
+            <p className="text-xs text-slate-400 mt-1">Try another status or change your search filters.</p>
           </div>
         )}
       </motion.div>
+
+      {error && <button className="text-sm text-red-700 underline" onClick={refresh}>Unable to load results. Retry</button>}
+      {!loading && <Pagination {...pagination} />}
 
       {/* Details modal overlay */}
       {showDetails && selectedJob && createPortal(
@@ -506,7 +471,7 @@ export default function JobsTabContent() {
                 <div>
                   <h3 className="font-extrabold text-slate-800 leading-tight">{selectedJob.job_title}</h3>
                   <p className="text-xs font-semibold text-slate-500 mt-0.5">{selectedJob.industry}</p>
-                  {availability(selectedJob).label && <Badge className="bg-red-50 text-red-700 border-red-200">{availability(selectedJob).label}</Badge>}
+                  <OpportunityBadge post={selectedJob} />
                 </div>
               </div>
               <button
@@ -603,7 +568,7 @@ export default function JobsTabContent() {
                   handleApply(selectedJob);
                   setShowDetails(false);
                 }}
-                disabled={availability(selectedJob).blocked || !!selectedJob.applied_status || applying === selectedJob.name}
+                disabled={browseStatus(selectedJob) !== "Open" || !!selectedJob.applied_status || applying === selectedJob.name}
                 className="h-10 px-6 bg-orange-500 hover:bg-orange-600 text-white font-bold rounded-xl"
               >
                 {(!!selectedJob.applied_status) ? (selectedJob.applied_status || "Applied") : "Apply Now"}
@@ -643,7 +608,7 @@ export default function JobsTabContent() {
             <form
               onSubmit={async (e) => {
                 e.preventDefault();
-                if (selectedJob.applied_status || availability(selectedJob).blocked) return;
+                if (selectedJob.applied_status || browseStatus(selectedJob) !== "Open") return;
                 if (!expectedSalary) {
                   setApplyModalError("Expected salary is required.");
                   return;
@@ -674,7 +639,7 @@ export default function JobsTabContent() {
                   const message = applicationError(err, "Failed to submit application.");
                   setApplyModalError(message);
                   showToast(message, "error");
-                  fetchJobs();
+                  refresh();
                 } finally {
                   setApplying(null);
                 }
@@ -724,7 +689,7 @@ export default function JobsTabContent() {
                 </button>
                 <Button
                   type="submit"
-                  disabled={availability(selectedJob).blocked || applying !== null}
+                  disabled={browseStatus(selectedJob) !== "Open" || applying !== null}
                   className="h-10 px-6 bg-orange-500 hover:bg-orange-600 text-white font-bold rounded-xl shadow-md shadow-orange-500/10"
                 >
                   {applying ? (
@@ -740,5 +705,13 @@ export default function JobsTabContent() {
         document.body
       )}
     </motion.div>
+  );
+
+  return (
+    <div className="space-y-6">
+      <OpportunityViews {...history} />
+      {content}
+      {offerModal}
+    </div>
   );
 }
