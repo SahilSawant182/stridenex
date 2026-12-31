@@ -2,6 +2,7 @@
 
 import { useEffect, useState, useMemo } from "react";
 
+import SessionJoinButton from "@/components/dashboards/shared/SessionJoinButton";
 import { useAuth } from "@/context/AuthContext";
 import { getUpcomingSessions, getSlotCalendar, getWeeklyBookedSessions, getMonthlyBookedSessions, getPendingRequests, blockTime, rescheduleSession, saveMentorAvailability, deleteMentorAvailability, getSessionNote, saveSessionNotes, markSessionCompleted } from "@/services/mentor.services";
 import { useToast } from "@/context/ToastContext";
@@ -18,7 +19,6 @@ import {
   List,
   X,
   Loader2,
-  Video,
   Trash2,
   FileText,
   User,
@@ -628,7 +628,9 @@ export default function ScheduleTabContent() {
       duration: `${s.duration || 60} min`,
       color,
       borderColor,
-      meeting_link: s.meeting_link
+      meeting_link: s.meeting_link,
+      status: s.status,
+      offeringType: s.offering_type
     };
   });
 
@@ -659,7 +661,9 @@ export default function ScheduleTabContent() {
       duration: `${s.duration || 60} min`,
       color,
       borderColor,
-      meeting_link: s.meeting_link
+      meeting_link: s.meeting_link,
+      status: s.status,
+      offeringType: s.offering_type
     };
   });
 
@@ -730,7 +734,9 @@ export default function ScheduleTabContent() {
       type: s.isPendingRequest || (s.status && s.status.toLowerCase() === "pending") ? "Pending Approval" : "Mentorship",
       typeColor: s.isPendingRequest || (s.status && s.status.toLowerCase() === "pending") ? "text-amber-700 bg-amber-50 border border-amber-200" : "text-blue-600 bg-blue-50",
       fee: "—",
-      meeting_link: s.meeting_link
+      meeting_link: s.meeting_link,
+      status: s.isPendingRequest ? "Pending" : s.status,
+      offeringType: s.offering_type
     };
   });
 
@@ -774,14 +780,29 @@ export default function ScheduleTabContent() {
     return dynamicUpcomingBookings.slice(startIndex, startIndex + ITEMS_PER_PAGE);
   }, [dynamicUpcomingBookings, upcomingBookingsPage]);
 
+  const renderBookingActions = (session: (typeof dynamicUpcomingBookings)[number]) => (
+    <div className="flex flex-wrap items-center gap-2 sm:shrink-0 sm:justify-end xl:min-w-[170px]">
+      <SessionJoinButton id={session.id} meetingLink={session.meeting_link} status={session.status} offeringType={session.offeringType} className="text-xs font-bold" />
+      <button
+        onClick={() => handleOpenNotes(session.id, session.studentEmail, session.name, session.topic)}
+        className="min-h-9 px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-lg transition-colors"
+      >
+        Notes
+      </button>
+      <button
+        onClick={() => handleRescheduleClick(session.id, session.mentor, session.student)}
+        className="min-h-9 px-3 py-1.5 border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-bold rounded-lg transition-colors">Reschedule</button>
+    </div>
+  );
+
   return (
     <div className="space-y-6">
-      <div className="flex justify-between items-end mb-6">
+      <div className="flex flex-col gap-4 sm:flex-row sm:flex-wrap sm:items-end sm:justify-between mb-6">
         <div>
           <h2 className="text-2xl font-bold text-slate-800">Schedule & Availability</h2>
           <p className="text-sm text-slate-500 mt-1">Manage your bookings and block off time</p>
         </div>
-        <div className="flex items-center gap-4">
+        <div className="flex flex-wrap items-center gap-3 sm:gap-4">
           <div className="bg-slate-100 rounded-full p-1 flex">
             <button
               onClick={() => handleSwitchView('week')}
@@ -800,7 +821,7 @@ export default function ScheduleTabContent() {
           </div>
           <button
             onClick={() => setBlockModalOpen(true)}
-            className="flex items-center gap-1.5 bg-orange-500 hover:bg-orange-600 text-white px-4 py-2 rounded-lg text-sm font-semibold shadow-sm transition-colors"
+            className="flex items-center gap-1.5 whitespace-nowrap bg-orange-500 hover:bg-orange-600 text-white px-4 py-2 rounded-lg text-sm font-semibold shadow-sm transition-colors"
           >
             <Plus className="w-4 h-4" /> Block Time
           </button>
@@ -829,12 +850,12 @@ export default function ScheduleTabContent() {
             ) : (
               <>
                 {paginatedBookedSessions.map((session, i) => (
-                  <div key={i} className={`flex flex-col sm:flex-row sm:items-center justify-between p-4 border rounded-xl border-slate-200 ${session.borderColor} border-l-[4px] shadow-sm`}>
-                    <div className="flex items-start gap-4 mb-4 sm:mb-0">
+                  <div key={i} className={`flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 border rounded-xl border-slate-200 ${session.borderColor} border-l-[4px] shadow-sm`}>
+                    <div className="flex min-w-0 items-start gap-4">
                       <div className={`w-10 h-10 rounded-full ${session.color} flex items-center justify-center text-white font-bold text-sm shrink-0 mt-1`}>
                         {session.initials}
                       </div>
-                      <div>
+                      <div className="min-w-0 break-words">
                         <h4 className="font-bold text-slate-800">{session.name}</h4>
                         <p className="text-sm text-slate-600 mb-2">{session.topic}</p>
                         <div className="flex items-center gap-3">
@@ -844,27 +865,18 @@ export default function ScheduleTabContent() {
                         </div>
                       </div>
                     </div>
-                    <div className="flex flex-col gap-2">
-                      {session.meeting_link && (
-                        <a
-                          href={session.meeting_link}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold rounded-lg transition-colors flex items-center justify-center gap-1"
-                        >
-                          <Video className="w-3.5 h-3.5" /> Join
-                        </a>
-                      )}
+                    <div className="flex flex-wrap gap-2 sm:shrink-0 sm:flex-col">
+                      <SessionJoinButton id={session.id} meetingLink={session.meeting_link} status={session.status} offeringType={session.offeringType} />
                       <button
                         onClick={() => handleOpenNotes(session.id, session.studentEmail, session.name, session.topic)}
-                        className="px-3 py-1.5 text-orange-600 hover:bg-orange-50 bg-orange-50/50 border border-orange-100 text-sm font-semibold rounded-lg transition-colors flex items-center gap-1"
+                        className="px-3 py-1.5 text-orange-600 hover:bg-orange-50 bg-orange-50/50 border border-orange-100 min-h-9 text-sm font-semibold rounded-lg transition-colors flex items-center justify-center gap-1"
                       >
                         <Edit3 className="w-3.5 h-3.5" /> Prep Notes
                       </button>
                       <button
                         onClick={() => handleCompleteSession(session.id)}
                         disabled={completingSessionId === session.id}
-                        className="px-3 py-1.5 text-emerald-600 hover:bg-emerald-50 bg-emerald-50/50 border border-emerald-100 text-sm font-semibold rounded-lg transition-colors flex items-center gap-1 justify-center disabled:opacity-50"
+                        className="px-3 py-1.5 text-emerald-600 hover:bg-emerald-50 bg-emerald-50/50 border border-emerald-100 min-h-9 text-sm font-semibold rounded-lg transition-colors flex items-center gap-1 justify-center disabled:opacity-50"
                       >
                         {completingSessionId === session.id ? (
                           <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -995,18 +1007,44 @@ export default function ScheduleTabContent() {
             <List className="w-4 h-4 text-slate-500" /> All Upcoming Bookings
           </h3>
         </div>
-        <div className="overflow-x-auto">
+        {/* The table needs a wide screen; below that every booking is a card with its buttons in view. */}
+        <div className="divide-y divide-slate-100 xl:hidden">
+          {loading ? (
+            <p className="py-8 text-center text-sm text-slate-500">Loading bookings...</p>
+          ) : dynamicUpcomingBookings.length === 0 ? (
+            <p className="py-8 text-center text-sm text-slate-500">No upcoming bookings.</p>
+          ) : paginatedUpcomingBookings.map((session, i) => (
+            <div key={i} data-booking-card={session.id} className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
+              <div className="flex min-w-0 items-start gap-3">
+                <div className={`w-9 h-9 shrink-0 rounded-full ${session.color} flex items-center justify-center text-white font-bold text-xs`}>
+                  {session.initials}
+                </div>
+                <div className="min-w-0 break-words text-sm">
+                  <p className="font-bold text-slate-800">{session.name}</p>
+                  <p className="text-slate-600">{session.topic}</p>
+                  <p className="mt-1 text-xs font-medium text-slate-500">{session.date} • {session.duration}</p>
+                  <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-slate-500">
+                    <span className={`px-2.5 py-1 rounded-md text-[11px] font-bold ${session.typeColor}`}>{session.type}</span>
+                    <span>{session.id}</span>
+                  </div>
+                </div>
+              </div>
+              {renderBookingActions(session)}
+            </div>
+          ))}
+        </div>
+        <div className="hidden overflow-x-auto xl:block">
           <table className="w-full text-left border-collapse min-w-[800px]">
             <thead>
               <tr className="bg-slate-50/80 border-b border-slate-100 text-[10px] font-bold text-slate-500 uppercase tracking-widest">
-                <th className="py-4 px-6 font-bold">Session ID</th>
-                <th className="py-4 px-6 font-bold">Student</th>
-                <th className="py-4 px-6 font-bold">Topic</th>
-                <th className="py-4 px-6 font-bold">Date & Time</th>
-                <th className="py-4 px-6 font-bold">Duration</th>
-                <th className="py-4 px-6 font-bold">Type</th>
-                <th className="py-4 px-6 font-bold">Fee</th>
-                <th className="py-4 px-6 font-bold text-right">Actions</th>
+                <th className="py-4 px-4 font-bold">Session ID</th>
+                <th className="py-4 px-4 font-bold">Student</th>
+                <th className="py-4 px-4 font-bold">Topic</th>
+                <th className="py-4 px-4 font-bold">Date & Time</th>
+                <th className="py-4 px-4 font-bold">Duration</th>
+                <th className="py-4 px-4 font-bold">Type</th>
+                <th className="py-4 px-4 font-bold">Fee</th>
+                <th className="py-4 px-4 font-bold text-right">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 text-sm">
@@ -1020,8 +1058,8 @@ export default function ScheduleTabContent() {
                 </tr>
               ) : paginatedUpcomingBookings.map((session, i) => (
                 <tr key={i} className="hover:bg-slate-50/50 transition-colors">
-                  <td className="py-4 px-6 text-slate-500 font-medium whitespace-nowrap">{session.id}</td>
-                  <td className="py-4 px-6">
+                  <td className="py-4 px-4 text-slate-500 font-medium whitespace-nowrap">{session.id}</td>
+                  <td className="py-4 px-4">
                     <div className="flex items-center gap-2">
                       <div className={`w-7 h-7 rounded-full ${session.color} flex items-center justify-center text-white font-bold text-[10px]`}>
                         {session.initials}
@@ -1029,37 +1067,17 @@ export default function ScheduleTabContent() {
                       <span className="font-bold text-slate-800 whitespace-nowrap">{session.name}</span>
                     </div>
                   </td>
-                  <td className="py-4 px-6 text-slate-600 min-w-[200px]">{session.topic}</td>
-                  <td className="py-4 px-6 text-slate-600 whitespace-nowrap font-medium">{session.date}</td>
-                  <td className="py-4 px-6 text-slate-600 whitespace-nowrap">{session.duration}</td>
-                  <td className="py-4 px-6">
+                  <td className="py-4 px-4 text-slate-600 min-w-[200px]">{session.topic}</td>
+                  <td className="py-4 px-4 text-slate-600 whitespace-nowrap font-medium">{session.date}</td>
+                  <td className="py-4 px-4 text-slate-600 whitespace-nowrap">{session.duration}</td>
+                  <td className="py-4 px-4">
                     <span className={`px-2.5 py-1 rounded-md text-[11px] font-bold whitespace-nowrap ${session.typeColor}`}>
                       {session.type}
                     </span>
                   </td>
-                  <td className="py-4 px-6 font-bold text-emerald-600">{session.fee}</td>
-                  <td className="py-4 px-6 text-right whitespace-nowrap">
-                    <div className="flex items-center justify-end gap-2">
-                      {session.meeting_link && (
-                        <a
-                          href={session.meeting_link}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-lg transition-colors flex items-center gap-1"
-                        >
-                          <Video className="w-3.5 h-3.5" /> Join
-                        </a>
-                      )}
-                      <button
-                        onClick={() => handleOpenNotes(session.id, session.studentEmail, session.name, session.topic)}
-                        className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-lg transition-colors"
-                      >
-                        Notes
-                      </button>
-                      <button
-                        onClick={() => handleRescheduleClick(session.id, session.mentor, session.student)}
-                        className="px-3 py-1.5 border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-bold rounded-lg transition-colors">Reschedule</button>
-                    </div>
+                  <td className="py-4 px-4 font-bold text-emerald-600">{session.fee}</td>
+                  <td className="py-4 px-4 text-right">
+                    {renderBookingActions(session)}
                   </td>
                 </tr>
               ))}
