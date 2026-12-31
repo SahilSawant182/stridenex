@@ -15,11 +15,24 @@ import {
   Layers,
   Zap,
   Loader2,
-  Trash2
+  Trash2,
 } from "lucide-react";
-import { getProjectList, createProject, updateProject, deleteProject, getMasterData, getProjectApplicationCount, createSkill, getDepartmentsByCourse, getApplications, getApplicationsCount } from "@/services/industry.services";
+import {
+  getProjectList,
+  createProject,
+  updateProject,
+  deleteProject,
+  getMasterData,
+  getProjectApplicationCount,
+  createSkill,
+  getDepartmentsByCourse,
+  getApplications,
+  getApplicationsCount,
+} from "@/services/industry.services";
 import { useIndustry } from "@/context/IndustryContext";
-import DashboardDynamicModal, { DynamicField } from "@/components/dashboards/shared/DashboardDynamicModal";
+import DashboardDynamicModal, {
+  DynamicField,
+} from "@/components/dashboards/shared/DashboardDynamicModal";
 import { Pagination } from "@/components/ui/Pagination";
 import ApplicationsPipelineModal from "./ApplicationsPipelineModal";
 import { calculateEndDate, getLocalDateString } from "@/utils/date.utils";
@@ -41,7 +54,11 @@ const item: Variants = {
 };
 
 export default function ProjectsTabContent() {
-  const { industryData, loading: industryLoading, refreshIndustryData } = useIndustry();
+  const {
+    industryData,
+    loading: industryLoading,
+    refreshIndustryData,
+  } = useIndustry();
   const { showToast } = useToast();
   const searchParams = useSearchParams();
   const router = useRouter();
@@ -88,7 +105,9 @@ export default function ProjectsTabContent() {
   const [applicationsModalOpen, setApplicationsModalOpen] = useState(false);
   const [applicationsLoading, setApplicationsLoading] = useState(false);
   const [applicationsData, setApplicationsData] = useState<any[]>([]);
-  const [selectedProjectName, setSelectedProjectName] = useState<string | null>(null);
+  const [selectedProjectName, setSelectedProjectName] = useState<string | null>(
+    null,
+  );
 
   useEffect(() => {
     const action = searchParams.get("action");
@@ -98,58 +117,179 @@ export default function ProjectsTabContent() {
     }
   }, [searchParams]);
 
-  const fetchOptions = async (doctype: string, setter: (val: string[]) => void, extraPayload?: any) => {
+  const fetchOptions = async (
+    doctype: string,
+    setter: (val: string[]) => void,
+    extraPayload?: any,
+  ) => {
     try {
       let data;
       if (extraPayload?.customUrl) {
-        data = await getDepartmentsByCourse(extraPayload.customUrl.split('?courses=')[1]);
+        data = await getDepartmentsByCourse(
+          extraPayload.customUrl.split("?courses=")[1],
+        );
       } else {
         data = await getMasterData(doctype, extraPayload);
       }
       const apiData = data.message?.data || data.data || data.message || [];
-      let options = Array.isArray(apiData) ? apiData.map((item: any) => item.name || item.department_name || item.department || item) : [];
+      let options = Array.isArray(apiData)
+        ? apiData.map(
+            (item: any) =>
+              item.name || item.department_name || item.department || item,
+          )
+        : [];
       setter(options);
     } catch (err) {
       console.error(`Error fetching ${doctype} options:`, err);
     }
   };
 
-  const projectFields: DynamicField[] = useMemo(() => [
-    { name: "project_name", label: "Project Name", type: "text", icon: Briefcase, required: true, colSpan: 2, placeholder: "e.g. AI Resume Screening System", disabled: !!projectToEdit },
-    { name: "project_code", label: "Project Code", type: "text", icon: FileText, required: true, placeholder: "e.g. AI-001" },
-    { name: "industry", label: "Industry", type: "text", icon: Layers, required: true, placeholder: "e.g. Razorpay Technologies", disabled: true },
-    { name: "status", label: "Status", type: "select", icon: Zap, options: ["Active", "Completed", "Disable"], required: true, placeholder: "Select Status" },
-    { name: "duration", label: "Duration (Days)", type: "number", icon: Clock, required: true, placeholder: "e.g. 30" },
-    { name: "start_date", label: "Start Date", type: "date", icon: Calendar, required: true, placeholder: "DD-MM-YYYY", textTransform: "uppercase", min: getLocalDateString() },
-    { name: "end_date", label: "End Date", type: "date", icon: Calendar, placeholder: "DD-MM-YYYY", textTransform: "uppercase" },
-    { name: "application_deadline", label: "Application Deadline", type: "date", icon: Calendar, required: true, placeholder: "DD-MM-YYYY", textTransform: "uppercase", min: getLocalDateString(), max: modalValues.start_date },
-    { name: "course", label: "Course", type: "select", icon: Briefcase, options: courseOptions, required: true, placeholder: "Select Courses", multiple: true },
-    { name: "department", label: "Department", type: "select", icon: Briefcase, options: departmentOptions, required: true, placeholder: "Select Departments", multiple: true },
-    { name: "academic_year", label: "Academic Year", type: "select", icon: Calendar, options: ["2", "3", "4"], required: true, placeholder: "Select Years", multiple: true },
-    {
-      name: "required_skills",
-      label: "Required Skills",
-      type: "select",
-      icon: Target,
-      apiEndpoint: "method/stridenex_app.api_stridenex_app.college.master.get_master_data",
-      apiParams: { doctype: "Skill" },
-      required: true,
-      colSpan: 2,
-      placeholder: "Select Required Skills",
-      multiple: true,
-      allowCustom: true,
-      customPlaceholder: "Enter custom skill...",
-      onCreateCustomValue: async (val: string) => {
-        try {
-          await createSkill(val);
-        } catch (err) {
-          console.error("Failed to create skill record:", err);
-          throw err;
-        }
-      }
-    },
-    { name: "description", label: "Description", type: "textarea", icon: FileText, required: true, colSpan: 2, placeholder: "Describe the project objective and tasks..." },
-  ], [courseOptions, departmentOptions, projectToEdit, modalValues.start_date, modalValues.course]);
+  const projectFields: DynamicField[] = useMemo(
+    () => [
+      {
+        name: "project_name",
+        label: "Project Name",
+        type: "text",
+        icon: Briefcase,
+        required: true,
+        colSpan: 2,
+        placeholder: "e.g. AI Resume Screening System",
+        disabled: !!projectToEdit,
+      },
+      {
+        name: "project_code",
+        label: "Project Code",
+        type: "text",
+        icon: FileText,
+        required: true,
+        placeholder: "e.g. AI-001",
+      },
+      {
+        name: "industry",
+        label: "Industry",
+        type: "text",
+        icon: Layers,
+        required: true,
+        placeholder: "e.g. Razorpay Technologies",
+        disabled: true,
+      },
+      {
+        name: "status",
+        label: "Status",
+        type: "select",
+        icon: Zap,
+        options: ["Active", "Completed", "Disable"],
+        required: true,
+        placeholder: "Select Status",
+      },
+      {
+        name: "duration",
+        label: "Duration (Days)",
+        type: "number",
+        icon: Clock,
+        required: true,
+        placeholder: "e.g. 30",
+      },
+      {
+        name: "start_date",
+        label: "Start Date",
+        type: "date",
+        icon: Calendar,
+        required: true,
+        placeholder: "DD-MM-YYYY",
+        textTransform: "uppercase",
+        min: getLocalDateString(),
+      },
+      {
+        name: "end_date",
+        label: "End Date",
+        type: "date",
+        icon: Calendar,
+        placeholder: "DD-MM-YYYY",
+        textTransform: "uppercase",
+      },
+      {
+        name: "application_deadline",
+        label: "Application Deadline",
+        type: "date",
+        icon: Calendar,
+        required: true,
+        placeholder: "DD-MM-YYYY",
+        textTransform: "uppercase",
+        min: getLocalDateString(),
+        max: modalValues.start_date,
+      },
+      {
+        name: "course",
+        label: "Course",
+        type: "select",
+        icon: Briefcase,
+        options: courseOptions,
+        required: true,
+        placeholder: "Select Courses",
+        multiple: true,
+      },
+      {
+        name: "department",
+        label: "Department",
+        type: "select",
+        icon: Briefcase,
+        options: departmentOptions,
+        required: true,
+        placeholder: "Select Departments",
+        multiple: true,
+      },
+      {
+        name: "academic_year",
+        label: "Academic Year",
+        type: "select",
+        icon: Calendar,
+        options: ["2", "3", "4"],
+        required: true,
+        placeholder: "Select Years",
+        multiple: true,
+      },
+      {
+        name: "required_skills",
+        label: "Required Skills",
+        type: "select",
+        icon: Target,
+        apiEndpoint:
+          "method/stridenex_app.api_stridenex_app.college.master.get_master_data",
+        apiParams: { doctype: "Skill" },
+        required: true,
+        colSpan: 2,
+        placeholder: "Select Required Skills",
+        multiple: true,
+        allowCustom: true,
+        customPlaceholder: "Enter custom skill...",
+        onCreateCustomValue: async (val: string) => {
+          try {
+            await createSkill(val);
+          } catch (err) {
+            console.error("Failed to create skill record:", err);
+            throw err;
+          }
+        },
+      },
+      {
+        name: "description",
+        label: "Description",
+        type: "textarea",
+        icon: FileText,
+        required: true,
+        colSpan: 2,
+        placeholder: "Describe the project objective and tasks...",
+      },
+    ],
+    [
+      courseOptions,
+      departmentOptions,
+      projectToEdit,
+      modalValues.start_date,
+      modalValues.course,
+    ],
+  );
 
   const fetchProjects = async (industry: string) => {
     try {
@@ -157,11 +297,14 @@ export default function ProjectsTabContent() {
       setError(null);
       const [response, appsRes] = await Promise.all([
         getProjectList(industry),
-        getApplications({ opportunity_type: "Project", industry }).catch(() => null)
+        getApplications({ opportunity_type: "Project", industry }).catch(
+          () => null,
+        ),
       ]);
 
-      const dataObj = response?.data || response?.message?.data || response?.message || {};
-      
+      const dataObj =
+        response?.data || response?.message?.data || response?.message || {};
+
       let projectList = [];
       let serverPaged = false;
       let totalPages = 1;
@@ -190,7 +333,7 @@ export default function ProjectsTabContent() {
         projectList = rawData;
         totalCount = rawData.length;
         totalPages = Math.ceil(rawData.length / PAGE_SIZE) || 1;
-        
+
         setPagination({
           total: totalCount,
           page: currentPage,
@@ -200,11 +343,12 @@ export default function ProjectsTabContent() {
       }
 
       // Extract real applications list to calculate counts
-      const appsList = appsRes?.data?.data 
-        || appsRes?.message?.data 
-        || (Array.isArray(appsRes?.data) ? appsRes.data : []) 
-        || (Array.isArray(appsRes?.message) ? appsRes.message : []) 
-        || [];
+      const appsList =
+        appsRes?.data?.data ||
+        appsRes?.message?.data ||
+        (Array.isArray(appsRes?.data) ? appsRes.data : []) ||
+        (Array.isArray(appsRes?.message) ? appsRes.message : []) ||
+        [];
 
       const totalApps = Array.isArray(appsList) ? appsList.length : 0;
       if (totalApps > 0) {
@@ -212,34 +356,60 @@ export default function ProjectsTabContent() {
       }
 
       if (Array.isArray(appsList)) {
-        const awardedFromApps = appsList.filter((a: any) =>
-          String(a?.status || "").trim().toLowerCase() === "awarded" || Boolean(a?.is_awarded || a?.awarded)
+        const awardedFromApps = appsList.filter(
+          (a: any) =>
+            String(a?.status || "")
+              .trim()
+              .toLowerCase() === "awarded" ||
+            Boolean(a?.is_awarded || a?.awarded),
         ).length;
-        const ppoStatuses = ["selected", "accepted", "hired", "ppo", "converted to ppo"];
-        const ppoFromApps = appsList.filter((a: any) =>
-          ppoStatuses.includes(String(a?.status || "").trim().toLowerCase()) || Boolean(a?.converted_to_ppo || a?.is_ppo)
+        const ppoStatuses = [
+          "selected",
+          "accepted",
+          "hired",
+          "ppo",
+          "converted to ppo",
+        ];
+        const ppoFromApps = appsList.filter(
+          (a: any) =>
+            ppoStatuses.includes(
+              String(a?.status || "")
+                .trim()
+                .toLowerCase(),
+            ) || Boolean(a?.converted_to_ppo || a?.is_ppo),
         ).length;
-        setAwardedCount(prev => Math.max(prev, awardedFromApps));
-        setPpoCount(prev => Math.max(prev, ppoFromApps));
+        setAwardedCount((prev) => Math.max(prev, awardedFromApps));
+        setPpoCount((prev) => Math.max(prev, ppoFromApps));
       }
 
       const mappedProjectList = (projectList || []).map((proj: any) => {
         const projId = proj.name || "";
         const projTitle = proj.project_name || "";
-        const matchingApps = (Array.isArray(appsList) ? appsList : []).filter((app: any) => {
-          return app.project === projId || 
-                 app.project === projTitle || 
-                 (projTitle && app.project?.startsWith(projTitle)) ||
-                 (projId && app.project?.startsWith(projId));
-        });
+        const matchingApps = (Array.isArray(appsList) ? appsList : []).filter(
+          (app: any) => {
+            return (
+              app.project === projId ||
+              app.project === projTitle ||
+              (projTitle && app.project?.startsWith(projTitle)) ||
+              (projId && app.project?.startsWith(projId))
+            );
+          },
+        );
         const applied = matchingApps.length;
-        const shortlisted = matchingApps.filter((a: any) => 
-          ["shortlisted", "selected", "accepted", "awarded", "tech interview", "hr"].includes((a.status || "").toLowerCase())
+        const shortlisted = matchingApps.filter((a: any) =>
+          [
+            "shortlisted",
+            "selected",
+            "accepted",
+            "awarded",
+            "tech interview",
+            "hr",
+          ].includes((a.status || "").toLowerCase()),
         ).length;
         return {
           ...proj,
           applied_count: applied,
-          shortlisted_count: shortlisted
+          shortlisted_count: shortlisted,
         };
       });
 
@@ -247,7 +417,8 @@ export default function ProjectsTabContent() {
       setIsServerPaged(serverPaged);
     } catch (err: any) {
       console.error("Error fetching projects:", err);
-      const isNotFound = err?.status === 404 || err?.message?.includes("not found");
+      const isNotFound =
+        err?.status === 404 || err?.message?.includes("not found");
       if (isNotFound) {
         setProjects([]);
       } else {
@@ -261,13 +432,20 @@ export default function ProjectsTabContent() {
   const fetchApplicationCount = async (industry: string) => {
     try {
       const [countRes, appsRes] = await Promise.all([
-        getApplicationsCount({ opportunity_type: "Project", industry }).catch(() => null),
-        getProjectApplicationCount(industry).catch(() => null)
+        getApplicationsCount({ opportunity_type: "Project", industry }).catch(
+          () => null,
+        ),
+        getProjectApplicationCount(industry).catch(() => null),
       ]);
-      
+
       let count = 0;
       if (countRes) {
-        const data = countRes?.data?.data || countRes?.message?.data || countRes?.data || countRes?.message || countRes;
+        const data =
+          countRes?.data?.data ||
+          countRes?.message?.data ||
+          countRes?.data ||
+          countRes?.message ||
+          countRes;
         if (typeof data === "object" && data !== null && !Array.isArray(data)) {
           const normalized: Record<string, number> = {};
           for (const [k, val] of Object.entries(data)) {
@@ -278,16 +456,23 @@ export default function ProjectsTabContent() {
           }
           count = Object.values(normalized).reduce((acc, val) => acc + val, 0);
           const awardedFromCount = normalized["awarded"] || 0;
-          const ppoFromCount = ["selected", "accepted", "hired", "ppo", "converted to ppo"]
-            .reduce((acc, key) => acc + (normalized[key] || 0), 0);
-          if (awardedFromCount > 0) setAwardedCount(prev => Math.max(prev, awardedFromCount));
-          if (ppoFromCount > 0) setPpoCount(prev => Math.max(prev, ppoFromCount));
+          const ppoFromCount = [
+            "selected",
+            "accepted",
+            "hired",
+            "ppo",
+            "converted to ppo",
+          ].reduce((acc, key) => acc + (normalized[key] || 0), 0);
+          if (awardedFromCount > 0)
+            setAwardedCount((prev) => Math.max(prev, awardedFromCount));
+          if (ppoFromCount > 0)
+            setPpoCount((prev) => Math.max(prev, ppoFromCount));
         }
       }
       if (count === 0 && appsRes?.data?.total_applications) {
         count = appsRes.data.total_applications;
       }
-      setApplicationCount(prev => count > 0 ? count : prev);
+      setApplicationCount((prev) => (count > 0 ? count : prev));
     } catch (err) {
       console.error("Error fetching application count:", err);
     }
@@ -299,7 +484,9 @@ export default function ProjectsTabContent() {
 
   const handleProjectClick = (project: any) => {
     const projId = project.name || project.project_name || "";
-    router.push(`/industry/dashboard/pipeline?type=project&project=${encodeURIComponent(projId)}`);
+    router.push(
+      `/industry/dashboard/pipeline?type=project&project=${encodeURIComponent(projId)}`,
+    );
   };
 
   useEffect(() => {
@@ -326,7 +513,9 @@ export default function ProjectsTabContent() {
     try {
       const skillsArray = Array.isArray(formData.required_skills)
         ? formData.required_skills.map((s: string) => ({ skill: s }))
-        : (typeof formData.required_skills === 'string' ? [{ skill: formData.required_skills }] : []);
+        : typeof formData.required_skills === "string"
+          ? [{ skill: formData.required_skills }]
+          : [];
 
       const payload = {
         ...formData,
@@ -334,9 +523,21 @@ export default function ProjectsTabContent() {
         duration: String(formData.duration),
         application_deadline: formData.application_deadline,
         name: projectToEdit?.name || "",
-        course: Array.isArray(formData.course) ? formData.course : (formData.course ? [formData.course] : []),
-        department: Array.isArray(formData.department) ? formData.department : (formData.department ? [formData.department] : []),
-        academic_year: Array.isArray(formData.academic_year) ? formData.academic_year : (formData.academic_year ? [formData.academic_year] : [])
+        course: Array.isArray(formData.course)
+          ? formData.course
+          : formData.course
+            ? [formData.course]
+            : [],
+        department: Array.isArray(formData.department)
+          ? formData.department
+          : formData.department
+            ? [formData.department]
+            : [],
+        academic_year: Array.isArray(formData.academic_year)
+          ? formData.academic_year
+          : formData.academic_year
+            ? [formData.academic_year]
+            : [],
       };
 
       if (projectToEdit) {
@@ -346,11 +547,16 @@ export default function ProjectsTabContent() {
       }
 
       await fetchProjects(companyName);
-      showToast(`Project ${projectToEdit ? 'updated' : 'created'} successfully`, "success");
+      showToast(
+        `Project ${projectToEdit ? "updated" : "created"} successfully`,
+        "success",
+      );
       setIsModalOpen(false);
     } catch (err: any) {
       console.error("Error saving project:", err);
-      const msg = err?.message || `Failed to ${projectToEdit ? 'update' : 'create'} project`;
+      const msg =
+        err?.message ||
+        `Failed to ${projectToEdit ? "update" : "create"} project`;
       setModalError(msg);
       showToast(msg, "error");
     } finally {
@@ -359,7 +565,8 @@ export default function ProjectsTabContent() {
   };
 
   const handleDeleteProject = async (projectName: string) => {
-    if (!window.confirm("Are you sure you want to delete this project?")) return;
+    if (!window.confirm("Are you sure you want to delete this project?"))
+      return;
 
     try {
       setIsDeleting(projectName);
@@ -379,16 +586,21 @@ export default function ProjectsTabContent() {
     } else if (fieldName === "course" && courseOptions.length === 0) {
       fetchOptions("Courses", setCourseOptions);
     } else if (fieldName === "department" && departmentOptions.length === 0) {
-        const courses = Array.isArray(modalValues.course) ? modalValues.course.join(',') : modalValues.course;
+      const courses = Array.isArray(modalValues.course)
+        ? modalValues.course.join(",")
+        : modalValues.course;
       if (courses) {
-        fetchOptions("College Department", setDepartmentOptions, { 
-          customUrl: `method/stridenex_app.stridenex_app.doctype.college_department.college_department.get_departments_by_course?courses=${courses}`
+        fetchOptions("College Department", setDepartmentOptions, {
+          customUrl: `method/stridenex_app.stridenex_app.doctype.college_department.college_department.get_departments_by_course?courses=${courses}`,
         });
       }
     }
   };
 
-  const handleValuesChange = (values: Record<string, any>, changedFieldName: string) => {
+  const handleValuesChange = (
+    values: Record<string, any>,
+    changedFieldName: string,
+  ) => {
     setModalValues(values);
     if (changedFieldName === "course") {
       setDepartmentOptions([]);
@@ -425,14 +637,14 @@ export default function ProjectsTabContent() {
           : [],
         department: Array.isArray(projectToEdit.department)
           ? projectToEdit.department.map((d: any) => d.department || d)
-          : []
+          : [],
       };
     }
     return {
       industry: companyName || "Razorpay Technologies",
       status: "Active",
       required_skills: [],
-      application_deadline: ""
+      application_deadline: "",
     };
   }, [projectToEdit, companyName]);
 
@@ -459,12 +671,25 @@ export default function ProjectsTabContent() {
   }
 
   return (
-    <motion.div variants={container} initial="hidden" animate="show" className="space-y-6">
+    <motion.div
+      variants={container}
+      initial="hidden"
+      animate="show"
+      className="space-y-6"
+    >
       {/* 1. Header Section */}
-      <motion.div variants={item} className="flex flex-col md:flex-row items-center justify-between gap-6 px-1">
+      <motion.div
+        variants={item}
+        className="flex flex-col md:flex-row items-center justify-between gap-6 px-1"
+      >
         <div>
-          <h1 className="text-xl md:text-2xl font-bold text-slate-800">Live Projects & R&D Offerings</h1>
-          <p className="text-sm text-slate-500 font-medium mt-1">Post real projects for students — best submissions get awarded, top performers get internship offers</p>
+          <h1 className="text-xl md:text-2xl font-bold text-slate-800">
+            Live Projects & R&D Offerings
+          </h1>
+          <p className="text-sm text-slate-500 font-medium mt-1">
+            Post real projects for students — best submissions get awarded, top
+            performers get internship offers
+          </p>
         </div>
         <button
           onClick={handlePostNewProject}
@@ -479,22 +704,57 @@ export default function ProjectsTabContent() {
       {/* 2. Stats Grid */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         {[
-          { label: "ACTIVE PROJECTS", value: projects.filter(p => p.status === "Active").length.toString(), icon: Briefcase, border: "border-t-purple-400", bg: "bg-purple-50/50", iconBg: "bg-purple-50" },
-          { label: "TOTAL APPLICATIONS", value: applicationCount.toString(), icon: Users, border: "border-t-blue-400", bg: "bg-blue-50/50", iconBg: "bg-blue-50", onClick: handleTotalApplicationsClick },
-          { label: "STUDENTS AWARDED", value: awardedCount.toString(), icon: Trophy, border: "border-t-emerald-400", bg: "bg-emerald-50/50", iconBg: "bg-emerald-50" },
-          { label: "CONVERTED TO PPO", value: ppoCount.toString(), icon: Target, border: "border-t-orange-400", bg: "bg-orange-50/50", iconBg: "bg-orange-50" },
+          {
+            label: "ACTIVE PROJECTS",
+            value: projects
+              .filter((p) => p.status === "Active")
+              .length.toString(),
+            icon: Briefcase,
+            border: "border-t-purple-400",
+            bg: "bg-purple-50/50",
+            iconBg: "bg-purple-50",
+          },
+          {
+            label: "TOTAL APPLICATIONS",
+            value: applicationCount.toString(),
+            icon: Users,
+            border: "border-t-blue-400",
+            bg: "bg-blue-50/50",
+            iconBg: "bg-blue-50",
+            onClick: handleTotalApplicationsClick,
+          },
+          {
+            label: "STUDENTS AWARDED",
+            value: awardedCount.toString(),
+            icon: Trophy,
+            border: "border-t-emerald-400",
+            bg: "bg-emerald-50/50",
+            iconBg: "bg-emerald-50",
+          },
+          {
+            label: "CONVERTED TO PPO",
+            value: ppoCount.toString(),
+            icon: Target,
+            border: "border-t-orange-400",
+            bg: "bg-orange-50/50",
+            iconBg: "bg-orange-50",
+          },
         ].map((stat, idx) => (
           <motion.div
             key={idx}
             variants={item}
             onClick={stat.onClick}
-            className={`bg-white rounded-xl border border-slate-200 ${stat.border} border-t-2 p-5 shadow-sm flex items-start justify-between group ${stat.onClick ? 'cursor-pointer hover:shadow-md hover:border-slate-300' : ''}`}
+            className={`bg-white rounded-xl border border-slate-200 ${stat.border} border-t-2 p-5 shadow-sm flex items-start justify-between group ${stat.onClick ? "cursor-pointer hover:shadow-md hover:border-slate-300" : ""}`}
           >
             <div className="space-y-2">
-              <p className="text-[10px] text-slate-400 font-bold uppercase tracking-widest">{stat.label}</p>
+              <p className="text-[10px] text-slate-400 font-bold uppercase tracking-widest">
+                {stat.label}
+              </p>
               <p className="text-2xl font-bold text-slate-800">{stat.value}</p>
             </div>
-            <div className={`p-3 ${stat.iconBg} rounded-xl group-hover:bg-white transition-colors border border-transparent group-hover:border-slate-100`}>
+            <div
+              className={`p-3 ${stat.iconBg} rounded-xl group-hover:bg-white transition-colors border border-transparent group-hover:border-slate-100`}
+            >
               <stat.icon className="w-5 h-5 text-slate-400" />
             </div>
           </motion.div>
@@ -524,12 +784,18 @@ export default function ProjectsTabContent() {
                         <Briefcase className="w-6 h-6 text-slate-400" />
                       </div>
                       <div>
-                        <h3 className="text-lg font-bold text-slate-800">{project.project_name}</h3>
-                        <p className="text-xs text-slate-400 font-bold uppercase tracking-wider">{project.industry} • {project.project_code}</p>
+                        <h3 className="text-lg font-bold text-slate-800">
+                          {project.project_name}
+                        </h3>
+                        <p className="text-xs text-slate-400 font-bold uppercase tracking-wider">
+                          {project.industry} • {project.project_code}
+                        </p>
                       </div>
                     </div>
                     <div className="flex gap-2">
-                      <span className={`px-2.5 py-1 text-[10px] font-bold rounded-lg uppercase tracking-wider ${project.status === "Active" ? "bg-emerald-50 text-emerald-600 border border-emerald-100" : "bg-slate-50 text-slate-400 border border-slate-100"}`}>
+                      <span
+                        className={`px-2.5 py-1 text-[10px] font-bold rounded-lg uppercase tracking-wider ${project.status === "Active" ? "bg-emerald-50 text-emerald-600 border border-emerald-100" : "bg-slate-50 text-slate-400 border border-slate-100"}`}
+                      >
                         {project.status}
                       </span>
                     </div>
@@ -541,11 +807,16 @@ export default function ProjectsTabContent() {
                       {project.description}
                     </p>
                     <div className="flex flex-wrap gap-2">
-                      {project.required_skills?.map((skillObj: any, sIdx: number) => (
-                        <span key={sIdx} className="px-3 py-1 bg-indigo-50 text-indigo-500 text-[10px] font-bold rounded-lg border border-indigo-100">
-                          {skillObj.skill}
-                        </span>
-                      ))}
+                      {project.required_skills?.map(
+                        (skillObj: any, sIdx: number) => (
+                          <span
+                            key={sIdx}
+                            className="px-3 py-1 bg-indigo-50 text-indigo-500 text-[10px] font-bold rounded-lg border border-indigo-100"
+                          >
+                            {skillObj.skill}
+                          </span>
+                        ),
+                      )}
                     </div>
                   </div>
 
@@ -553,24 +824,46 @@ export default function ProjectsTabContent() {
                   <div className="pt-6 border-t border-slate-50 flex flex-col md:flex-row items-center justify-between gap-6">
                     <div className="flex flex-wrap items-center gap-8">
                       <div className="flex flex-col">
-                        <span className="text-lg font-bold text-orange-500 leading-none">{project.applied_count || 0}</span>
-                        <p className="text-[9px] text-slate-300 font-bold uppercase tracking-widest mt-1">Applied</p>
+                        <span className="text-lg font-bold text-orange-500 leading-none">
+                          {project.applied_count || 0}
+                        </span>
+                        <p className="text-[9px] text-slate-300 font-bold uppercase tracking-widest mt-1">
+                          Applied
+                        </p>
                       </div>
                       <div className="flex flex-col">
-                        <span className="text-lg font-bold text-blue-500 leading-none">{project.shortlisted_count || 0}</span>
-                        <p className="text-[9px] text-slate-300 font-bold uppercase tracking-widest mt-1">Shortlisted</p>
+                        <span className="text-lg font-bold text-blue-500 leading-none">
+                          {project.shortlisted_count || 0}
+                        </span>
+                        <p className="text-[9px] text-slate-300 font-bold uppercase tracking-widest mt-1">
+                          Shortlisted
+                        </p>
                       </div>
                       <div className="flex flex-col">
-                        <span className="text-sm font-bold text-slate-600 leading-none">{project.duration} Days</span>
-                        <p className="text-[9px] text-slate-300 font-bold uppercase tracking-widest mt-1">Duration</p>
+                        <span className="text-sm font-bold text-slate-600 leading-none">
+                          {project.duration
+                            ? `${project.duration} Days`
+                            : "Not specified"}
+                        </span>
+                        <p className="text-[9px] text-slate-300 font-bold uppercase tracking-widest mt-1">
+                          Duration
+                        </p>
                       </div>
                       <div className="flex flex-col">
-                        <span className="text-sm font-bold text-slate-600 leading-none">{formatDate(project.start_date)}</span>
-                        <p className="text-[9px] text-slate-300 font-bold uppercase tracking-widest mt-1">Starts</p>
+                        <span className="text-sm font-bold text-slate-600 leading-none">
+                          {formatDate(project.start_date)}
+                        </span>
+                        <p className="text-[9px] text-slate-300 font-bold uppercase tracking-widest mt-1">
+                          Starts
+                        </p>
                       </div>
                       <div className="flex flex-col">
-                        <span className="text-sm font-bold text-slate-600 leading-none">{formatDate(project.end_date)}</span>
-                        <p className="text-[9px] text-slate-300 font-bold uppercase tracking-widest mt-1">Ends</p>
+                        <span className="text-sm font-bold text-slate-600 leading-none">
+                          {formatDate(project.end_date)}
+                        </span>
+                        <p className="text-[9px] text-slate-300 font-bold uppercase tracking-widest mt-1">
+                          Ends
+                        </p>
                       </div>
                     </div>
                     <div className="flex items-center gap-3 w-full md:w-auto">
@@ -579,9 +872,16 @@ export default function ProjectsTabContent() {
                           e.stopPropagation();
                           handleDeleteProject(project?.name);
                         }}
-                        disabled={isDeleting === project?.name || project?.status === "Disable"}
-                        className={`p-2.5 rounded-xl border border-slate-200 text-slate-400 transition-all flex items-center justify-center active:scale-95 disabled:opacity-30 disabled:cursor-not-allowed ${project?.status === 'Disable' ? '' : 'hover:text-red-500 hover:border-red-100 hover:bg-red-50'}`}
-                        title={project.status === "Disable" ? "Project is disabled" : "Delete Project"}
+                        disabled={
+                          isDeleting === project?.name ||
+                          project?.status === "Disable"
+                        }
+                        className={`p-2.5 rounded-xl border border-slate-200 text-slate-400 transition-all flex items-center justify-center active:scale-95 disabled:opacity-30 disabled:cursor-not-allowed ${project?.status === "Disable" ? "" : "hover:text-red-500 hover:border-red-100 hover:bg-red-50"}`}
+                        title={
+                          project.status === "Disable"
+                            ? "Project is disabled"
+                            : "Delete Project"
+                        }
                       >
                         {isDeleting === project.project_name ? (
                           <Loader2 className="w-4 h-4 animate-spin" />
@@ -595,7 +895,7 @@ export default function ProjectsTabContent() {
                           handleManageProject(project);
                         }}
                         disabled={project.status === "Disable"}
-                        className={`flex-1 md:flex-none px-6 py-2 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-2 shadow-lg active:scale-95 disabled:opacity-30 disabled:cursor-not-allowed ${project.status === 'Disable' ? 'bg-slate-200 text-slate-400 shadow-none' : 'bg-orange-500 hover:bg-orange-600 text-white shadow-orange-500/10'}`}
+                        className={`flex-1 md:flex-none px-6 py-2 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-2 shadow-lg active:scale-95 disabled:opacity-30 disabled:cursor-not-allowed ${project.status === "Disable" ? "bg-slate-200 text-slate-400 shadow-none" : "bg-orange-500 hover:bg-orange-600 text-white shadow-orange-500/10"}`}
                       >
                         Manage <ArrowRight className="w-3.5 h-3.5" />
                       </button>
@@ -607,8 +907,12 @@ export default function ProjectsTabContent() {
           ) : (
             <div className="py-20 flex flex-col items-center justify-center bg-white border border-dashed border-slate-200 rounded-3xl mx-6 mb-6">
               <Briefcase className="w-12 h-12 text-slate-200 mb-4" />
-              <h3 className="text-lg font-bold text-slate-800">No Projects Found</h3>
-              <p className="text-sm text-slate-500 mb-6">Start by posting your first industry project.</p>
+              <h3 className="text-lg font-bold text-slate-800">
+                No Projects Found
+              </h3>
+              <p className="text-sm text-slate-500 mb-6">
+                Start by posting your first industry project.
+              </p>
               <button
                 onClick={handlePostNewProject}
                 className="bg-slate-900 text-white px-6 py-2 rounded-xl text-sm font-bold hover:bg-slate-800 transition-all"
@@ -633,7 +937,11 @@ export default function ProjectsTabContent() {
         isOpen={isModalOpen}
         onClose={() => setIsModalOpen(false)}
         title={projectToEdit ? "Manage Project" : "Post New Project"}
-        subtitle={projectToEdit ? `Updating: ${projectToEdit.project_name}` : "Shared with all registered colleges"}
+        subtitle={
+          projectToEdit
+            ? `Updating: ${projectToEdit.project_name}`
+            : "Shared with all registered colleges"
+        }
         headerIcon={Briefcase}
         iconBgColor="bg-orange-500"
         fields={projectFields}

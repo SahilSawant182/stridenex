@@ -13,13 +13,22 @@ import SkillsWidget from "@/components/dashboards/widgets/SkillsWidget";
 import AlertsWidget from "@/components/dashboards/widgets/AlertsWidget";
 import InternshipsWidget from "@/components/dashboards/widgets/InternshipsWidget";
 import { useAuth } from "@/context/AuthContext";
-import { getDashboardStats, getStudentByEmail, getStudentInternshipList, getLearningActivity, getTodaysOpportunityAlerts } from "@/services/student.services";
+import {
+  getDashboardStats,
+  getStudentByEmail,
+  getStudentInternshipList,
+  getLearningActivity,
+  getTodaysOpportunityAlerts,
+} from "@/services/student.services";
 import SuccessStoriesFooter from "@/components/dashboards/student/SuccessStoriesFooter";
 import StudentGuidelineTour from "@/components/dashboards/student/StudentGuidelineTour";
 import PsychometricTestModal from "@/components/PsychometricTestModal";
 import PsychometricHistoryModal from "@/components/PsychometricHistoryModal";
 import { psychometricApi } from "@/services/psychometricApi";
-import { fetchAndCacheStudentPlanStatus, useStudentPlan } from "@/utils/studentPlan";
+import {
+  fetchAndCacheStudentPlanStatus,
+  useStudentPlan,
+} from "@/utils/studentPlan";
 import { Sparkles, History } from "lucide-react";
 
 const container: Variants = {
@@ -40,8 +49,8 @@ const item: Variants = {
     transition: {
       type: "spring",
       stiffness: 100,
-      damping: 15
-    }
+      damping: 15,
+    },
   },
 };
 
@@ -57,7 +66,7 @@ export default function StudentDashboardPage() {
       if (stored) {
         try {
           return JSON.parse(stored);
-        } catch (_) { }
+        } catch (_) {}
       }
     }
     return null;
@@ -90,7 +99,11 @@ export default function StudentDashboardPage() {
 
   useEffect(() => {
     if (!isInitialized) return;
-    const emailToCheck = currentUser || (typeof window !== "undefined" ? localStorage.getItem("currentUser") : null);
+    const emailToCheck =
+      currentUser ||
+      (typeof window !== "undefined"
+        ? localStorage.getItem("currentUser")
+        : null);
     if (!emailToCheck) {
       setShowTestModal(false);
       return;
@@ -99,19 +112,26 @@ export default function StudentDashboardPage() {
     const checkOnboarding = async () => {
       try {
         const res = await psychometricApi.checkOnboardingStatus(emailToCheck);
-        const isCompleted = !!(res.has_completed_test || res.test_completed || res.is_onboarded || res.submission);
+        const isCompleted = !!(
+          res.has_completed_test ||
+          res.test_completed ||
+          res.is_onboarded ||
+          res.submission
+        );
         setHasCompletedTest(isCompleted);
 
-        const hasSeenTour = typeof window !== "undefined" && (
-          localStorage.getItem(`has_seen_student_tour_${emailToCheck}`) === "true" ||
-          sessionStorage.getItem(`completed_student_tour_${emailToCheck}`) === "true"
-        );
+        const hasSeenTour =
+          typeof window !== "undefined" &&
+          (localStorage.getItem(`has_seen_student_tour_${emailToCheck}`) ===
+            "true" ||
+            sessionStorage.getItem(`completed_student_tour_${emailToCheck}`) ===
+              "true");
 
         // Strictly differentiate: Only true first-time login users who haven't seen the tour
-        const isExplicitFirstLogin = !hasSeenTour && (
-          localStorage.getItem(`is_first_login_${emailToCheck}`) === "true" ||
-          sessionStorage.getItem("just_signed_up") === "true"
-        );
+        const isExplicitFirstLogin =
+          !hasSeenTour &&
+          (localStorage.getItem(`is_first_login_${emailToCheck}`) === "true" ||
+            sessionStorage.getItem("just_signed_up") === "true");
 
         setIsFirstLoginUser(!!isExplicitFirstLogin);
 
@@ -177,7 +197,7 @@ export default function StudentDashboardPage() {
         if (data) {
           setOpportunityAlerts({
             newPostings: data.new_postings || [],
-            deadlineAlerts: data.deadline_alerts || []
+            deadlineAlerts: data.deadline_alerts || [],
           });
         } else {
           setOpportunityAlerts({ newPostings: [], deadlineAlerts: [] });
@@ -196,15 +216,14 @@ export default function StudentDashboardPage() {
         if (stored) {
           try {
             setStatsData(JSON.parse(stored));
-          } catch (_) { }
+          } catch (_) {}
         }
       }
     };
     window.addEventListener("student-stats-updated", handleStatsUpdate);
-    return () => window.removeEventListener("student-stats-updated", handleStatsUpdate);
+    return () =>
+      window.removeEventListener("student-stats-updated", handleStatsUpdate);
   }, []);
-
-
 
   useEffect(() => {
     if (!currentUser) return;
@@ -230,22 +249,38 @@ export default function StudentDashboardPage() {
           department = profile.department || null;
           academicYear = profile.current_year || profile.academic_year || null;
         } catch (err) {
-          console.error("Error fetching student profile for dashboard internships:", err);
+          console.error(
+            "Error fetching student profile for dashboard internships:",
+            err,
+          );
         }
 
-        const res = await getStudentInternshipList(currentUser, course, department, academicYear);
-        const dataContainer = (res?.data && typeof res.data === 'object' && !Array.isArray(res.data)) ? res : (res?.message && typeof res.message === 'object' ? res.message : res);
-        const internshipData = dataContainer?.data?.internships || dataContainer?.internships || [];
+        const res = await getStudentInternshipList(
+          currentUser,
+          course,
+          department,
+          academicYear,
+        );
+        const dataContainer =
+          res?.data && typeof res.data === "object" && !Array.isArray(res.data)
+            ? res
+            : res?.message && typeof res.message === "object"
+              ? res.message
+              : res;
+        const internshipData =
+          dataContainer?.data?.internships || dataContainer?.internships || [];
 
         // Sort by match score descending and map real match score
         const sortedInternships = [...internshipData].sort(
           (a: any, b: any) =>
             Number(b.match_score ?? b.match_percentage ?? 0) -
-            Number(a.match_score ?? a.match_percentage ?? 0)
+            Number(a.match_score ?? a.match_percentage ?? 0),
         );
 
         const mapped = sortedInternships.slice(0, 3).map((item: any) => {
-          const match = Math.round(Number(item.match_score ?? item.match_percentage ?? 0));
+          const match = Math.round(
+            Number(item.match_score ?? item.match_percentage ?? 0),
+          );
 
           let ringColor = "border-emerald-500";
           let matchColor = "text-emerald-600";
@@ -271,26 +306,16 @@ export default function StudentDashboardPage() {
             }
           }
 
-          let durationStr = "N/A";
-          if (item.duration) {
-            const days = Number(item.duration);
-            if (days >= 30) {
-              durationStr = `${Math.round(days / 30)} mo`;
-            } else {
-              durationStr = `${days} days`;
-            }
-          }
-
           return {
             role: item.title || "Internship Role",
             company: item.industry || "Company Name",
             match,
             location: item.location || "Remote",
-            duration: durationStr,
+            duration: item.duration,
             stipend: stipendStr,
             matchColor,
             ringColor,
-            bgColor
+            bgColor,
           };
         });
 
@@ -302,11 +327,12 @@ export default function StudentDashboardPage() {
     fetchInternships();
     return () => {
       profileUpdated = true;
-      window.removeEventListener("student-profile-updated", handleProfileUpdate);
+      window.removeEventListener(
+        "student-profile-updated",
+        handleProfileUpdate,
+      );
     };
   }, [currentUser]);
-
-
 
   return (
     <>
@@ -317,24 +343,36 @@ export default function StudentDashboardPage() {
         className="space-y-6"
       >
         {/* Stats Grid */}
-        <motion.div variants={item} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 md:gap-6">
+        <motion.div
+          variants={item}
+          className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 md:gap-6"
+        >
           <StatsWidget
             title="Employability Score"
             data={{
-              value: statsData?.employability_score !== undefined ? statsData.employability_score : 0,
-              max: 100
+              value:
+                statsData?.employability_score !== undefined
+                  ? statsData.employability_score
+                  : 0,
+              max: 100,
             }}
           />
           <StatsWidget
             title="Profile Completeness"
             data={{
-              value: statsData?.profile_completeness !== undefined ? `${statsData.profile_completeness}%` : "0%"
+              value:
+                statsData?.profile_completeness !== undefined
+                  ? `${statsData.profile_completeness}%`
+                  : "0%",
             }}
           />
           <StatsWidget
             title="Total Skills"
             data={{
-              value: statsData?.total_skills !== undefined ? statsData.total_skills : 0
+              value:
+                statsData?.total_skills !== undefined
+                  ? statsData.total_skills
+                  : 0,
             }}
           />
           <StatsWidget
@@ -343,13 +381,16 @@ export default function StudentDashboardPage() {
               value: formatCgpa(profileCgpa ?? statsData?.cgpa),
               change: statsData?.backlog !== undefined ? statsData.backlog : 0,
               changeLabel: "Backlogs",
-              trend: statsData?.backlog > 0 ? "down" : "up"
+              trend: statsData?.backlog > 0 ? "down" : "up",
             }}
           />
         </motion.div>
 
         {/* Main Content Grid */}
-        <motion.div variants={item} className="grid grid-cols-1 lg:grid-cols-3 gap-4 md:gap-6">
+        <motion.div
+          variants={item}
+          className="grid grid-cols-1 lg:grid-cols-3 gap-4 md:gap-6"
+        >
           {/* Left Column (Full width) */}
           <div className="lg:col-span-3">
             {/* Learning Activity Heatmap */}
@@ -360,14 +401,22 @@ export default function StudentDashboardPage() {
         </motion.div>
 
         {/* Psychometric Assessment CTA Banner */}
-        <motion.div variants={item} className="bg-gradient-to-r from-indigo-50 via-white to-white border border-indigo-100 rounded-2xl p-4 md:p-5 flex flex-col md:flex-row items-center justify-between gap-4 shadow-sm">
+        <motion.div
+          variants={item}
+          className="bg-gradient-to-r from-indigo-50 via-white to-white border border-indigo-100 rounded-2xl p-4 md:p-5 flex flex-col md:flex-row items-center justify-between gap-4 shadow-sm"
+        >
           <div className="flex items-center gap-4 w-full md:w-auto">
             <div className="w-12 h-12 bg-indigo-100 text-indigo-600 rounded-xl flex items-center justify-center shrink-0 shadow-inner">
-               <Sparkles className="w-6 h-6" />
+              <Sparkles className="w-6 h-6" />
             </div>
             <div>
-              <h3 className="text-base font-bold text-slate-800 tracking-tight">Discover Your Ideal Career Path</h3>
-              <p className="text-sm text-slate-500 mt-0.5">Take the psychometric assessment to get personalized career and skill recommendations.</p>
+              <h3 className="text-base font-bold text-slate-800 tracking-tight">
+                Discover Your Ideal Career Path
+              </h3>
+              <p className="text-sm text-slate-500 mt-0.5">
+                Take the psychometric assessment to get personalized career and
+                skill recommendations.
+              </p>
             </div>
           </div>
           <div className="flex items-center gap-2 w-full md:w-auto">
@@ -390,7 +439,10 @@ export default function StudentDashboardPage() {
         </motion.div>
 
         {/* Bottom Row */}
-        <motion.div variants={item} className="grid grid-cols-1 lg:grid-cols-2 gap-4 md:gap-6">
+        <motion.div
+          variants={item}
+          className="grid grid-cols-1 lg:grid-cols-2 gap-4 md:gap-6"
+        >
           <SkillsWidget />
 
           <AlertsWidget data={opportunityAlerts} />
@@ -398,7 +450,9 @@ export default function StudentDashboardPage() {
 
         {/* Internships Row */}
         <motion.div variants={item}>
-          <InternshipsWidget data={internshipsData.length > 0 ? internshipsData : undefined} />
+          <InternshipsWidget
+            data={internshipsData.length > 0 ? internshipsData : undefined}
+          />
         </motion.div>
 
         {/* Success Stories Footer */}
