@@ -29,6 +29,9 @@ import {
   getApplications,
   getApplicationsCount,
 } from "@/services/industry.services";
+import { ProjectCapacity } from "../shared/ProjectCapacity";
+import { PostingStatus } from "../shared/PostingStatus";
+import { checkApplicationResponse } from "@/utils/opportunity";
 import { useIndustry } from "@/context/IndustryContext";
 import DashboardDynamicModal, {
   DynamicField,
@@ -181,6 +184,15 @@ export default function ProjectsTabContent() {
         options: ["Active", "Completed", "Disable"],
         required: true,
         placeholder: "Select Status",
+      },
+      {
+        name: "positions",
+        label: "Positions / Openings",
+        type: "number",
+        icon: Users,
+        required: true,
+        min: 1,
+        placeholder: "e.g. 3",
       },
       {
         name: "duration",
@@ -511,6 +523,10 @@ export default function ProjectsTabContent() {
     setModalLoading(true);
     setModalError(null);
     try {
+      const positions = Number(formData.positions);
+      if (!Number.isSafeInteger(positions) || positions < 1) {
+        throw new Error("Enter a whole number of positions greater than zero.");
+      }
       const skillsArray = Array.isArray(formData.required_skills)
         ? formData.required_skills.map((s: string) => ({ skill: s }))
         : typeof formData.required_skills === "string"
@@ -519,6 +535,7 @@ export default function ProjectsTabContent() {
 
       const payload = {
         ...formData,
+        positions,
         required_skills: skillsArray,
         duration: String(formData.duration),
         application_deadline: formData.application_deadline,
@@ -540,11 +557,10 @@ export default function ProjectsTabContent() {
             : [],
       };
 
-      if (projectToEdit) {
-        await updateProject(projectToEdit.name, payload);
-      } else {
-        await createProject(payload);
-      }
+      const response = projectToEdit
+        ? await updateProject(projectToEdit.name, payload)
+        : await createProject(payload);
+      checkApplicationResponse(response, "Failed to save project.");
 
       await fetchProjects(companyName);
       showToast(
@@ -627,6 +643,7 @@ export default function ProjectsTabContent() {
     if (projectToEdit) {
       return {
         ...projectToEdit,
+        positions: projectToEdit.positions ?? "",
         required_skills: Array.isArray(projectToEdit.skills)
           ? projectToEdit.skills.map((s: any) => s.skill || s.skills)
           : Array.isArray(projectToEdit.required_skills)
@@ -643,6 +660,7 @@ export default function ProjectsTabContent() {
     return {
       industry: companyName || "Razorpay Technologies",
       status: "Active",
+      positions: "",
       required_skills: [],
       application_deadline: "",
     };
@@ -793,13 +811,11 @@ export default function ProjectsTabContent() {
                       </div>
                     </div>
                     <div className="flex gap-2">
-                      <span
-                        className={`px-2.5 py-1 text-[10px] font-bold rounded-lg uppercase tracking-wider ${project.status === "Active" ? "bg-emerald-50 text-emerald-600 border border-emerald-100" : "bg-slate-50 text-slate-400 border border-slate-100"}`}
-                      >
-                        {project.status}
-                      </span>
+                      <PostingStatus post={project} />
                     </div>
                   </div>
+
+                  <ProjectCapacity project={project} />
 
                   {/* Body Text & Tags */}
                   <div className="space-y-4">
