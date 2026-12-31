@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { Loader2, Plus, X } from "lucide-react";
 import {
+  BUSINESS_LEVER_NAMES,
   TASK_PRIORITIES,
   TASK_STATUSES,
   type NewTaskPayload,
@@ -17,6 +18,7 @@ import type { AssignableMember } from "@/services/team.services";
 import { PRIORITY_TONE } from "./TaskKanbanBoard";
 import Prerequisites from "./prerequisites";
 import { RANGE_ERROR, isBadRange } from "./dates";
+import { milestoneLabel } from "./labels";
 
 export type TaskFormValues = Omit<NewTaskPayload, "venture">;
 
@@ -26,6 +28,7 @@ export default function TaskFormModal({
   milestones,
   defaultMilestone,
   defaultStatus,
+  defaultLever,
   assignable = [],
   allTasks = [],
   onClose,
@@ -39,6 +42,8 @@ export default function TaskFormModal({
   assignable?: AssignableMember[];
   defaultMilestone?: string | null;
   defaultStatus?: TaskStatus;
+  /** Pre-picked when the lever filter is on. */
+  defaultLever?: string | null;
   onClose: () => void;
   onSubmit: (v: TaskFormValues) => Promise<void>;
 }) {
@@ -46,6 +51,7 @@ export default function TaskFormModal({
   const [milestone, setMilestone] = useState(defaultMilestone ?? milestones.find((m) => m.status === "In Progress")?.name ?? milestones[0]?.name ?? "");
   const [status, setStatus] = useState<TaskStatus>(defaultStatus ?? "To Do");
   const [priority, setPriority] = useState<TaskPriority>("Medium");
+  const [lever, setLever] = useState(defaultLever ?? "");
   const [due, setDue] = useState("");
   const [startDate, setStartDate] = useState("");
   const [endDate, setEndDate] = useState("");
@@ -79,6 +85,7 @@ export default function TaskFormModal({
         milestone,
         status,
         priority,
+        business_lever: lever || undefined,
         due_date: due || null,
         start_date: startDate || undefined,
         end_date: endDate || undefined,
@@ -121,7 +128,7 @@ export default function TaskFormModal({
           <select id="vl-task-milestone" value={milestone} onChange={(e) => setMilestone(e.target.value)} className={inputClass}>
             {milestones.map((m) => (
               <option key={m.name} value={m.name}>
-                M{m.sequence} · {m.title}
+                {milestoneLabel(m)}
               </option>
             ))}
           </select>
@@ -200,6 +207,18 @@ export default function TaskFormModal({
             ))}
           </div>
         </fieldset>
+
+        <div>
+          <label htmlFor="vl-task-lever" className="mb-1.5 block text-sm font-semibold text-slate-800">
+            Business lever <span className="font-medium text-slate-400">(optional)</span>
+          </label>
+          <select id="vl-task-lever" value={lever} onChange={(e) => setLever(e.target.value)} className={inputClass}>
+            <option value="">No lever</option>
+            {BUSINESS_LEVER_NAMES.map((l) => (
+              <option key={l}>{l}</option>
+            ))}
+          </select>
+        </div>
 
         {allTasks.length > 0 && (
           <Prerequisites

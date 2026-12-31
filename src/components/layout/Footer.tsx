@@ -532,6 +532,13 @@ export default function Footer({ appName = "StrideNex" }: FooterProps) {
             >
               Terms
             </Link>
+            <span className="text-slate-700">•</span>
+            <Link
+              href="/delete-account"
+              className="text-xs text-slate-500 hover:text-red-400 transition-colors"
+            >
+              Delete Account
+            </Link>
             {/* <span className="text-slate-700">•</span>
             <Link href="/cookies" className="text-xs text-slate-500 hover:text-slate-300 transition-colors">
               Cookies
@@ -552,7 +559,6 @@ export default function Footer({ appName = "StrideNex" }: FooterProps) {
               height="97px"
               frameBorder="0"
               scrolling="no"
-              allowTransparency={true}
               className="border-0 overflow-hidden bg-transparent"
             />
           </div>

@@ -69,7 +69,7 @@ export const studentConfig: RoleConfig = {
   ],
   bottomLinks: [
     { name: "Settings", href: "/student/settings", icon: Settings },
-    { name: "Support", href: "/student/dashboard/support", icon: HelpCircle },
+    { name: "Support & Suggestions", href: "/student/dashboard/support", icon: HelpCircle },
   ],
 };
 
@@ -93,7 +93,7 @@ export const collegeConfig: RoleConfig = {
   ],
   bottomLinks: [
     { name: "Settings", href: "/college/dashboard/settings", icon: Settings },
-    { name: "Support", href: "/college/dashboard/support", icon: HelpCircle },
+    { name: "Support & Suggestions", href: "/college/dashboard/support", icon: HelpCircle },
   ],
 };
 
@@ -109,6 +109,7 @@ export const mentorConfig: RoleConfig = {
     { name: "Offerings", href: "/mentor/dashboard/offerings", icon: Video },
     { name: "Community", href: "/mentor/dashboard/community", icon: Users },
     { name: "Requests", href: "/mentor/dashboard/requests", icon: HelpCircle },
+    { name: "Venture Reviews", href: "/mentor/dashboard/venture-reviews", icon: Briefcase },
     { name: "Session History", href: "/mentor/dashboard/session-history", icon: BookOpen },
     { name: "Payouts & Commission", href: "/mentor/dashboard/payouts", icon: MessageSquare },
     { name: "Team Members", href: "/mentor/dashboard/members", icon: Users },
@@ -117,7 +118,7 @@ export const mentorConfig: RoleConfig = {
   ],
   bottomLinks: [
     { name: "Settings", href: "/mentor/settings", icon: Settings },
-    { name: "Support", href: "/mentor/dashboard/support", icon: HelpCircle },
+    { name: "Support & Suggestions", href: "/mentor/dashboard/support", icon: HelpCircle },
   ],
 };
 
@@ -142,7 +143,7 @@ export const industryConfig: RoleConfig = {
   ],
   bottomLinks: [
     { name: "Settings", href: "/industry/dashboard/settings", icon: Settings },
-    { name: "Support", href: "/industry/dashboard/support", icon: HelpCircle },
+    { name: "Support & Suggestions", href: "/industry/dashboard/support", icon: HelpCircle },
   ],
 };
 

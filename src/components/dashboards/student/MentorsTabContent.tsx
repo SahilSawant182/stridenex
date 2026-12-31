@@ -34,7 +34,9 @@ import { Badge } from "@/components/ui/badge";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Input } from "@/components/ui/input";
 import { Pagination } from "@/components/ui/Pagination";
-import { getMentorList, getMentorSlotCalendar, bookMentorSlot, getMentorNextAvailableSlot, getBookedSessions, getMentorOfferings, initiateSessionBooking, verifySessionPayment, getNewGroupWorkshopOfferings, getSessionNote } from "@/services/student.services";
+import { getMentorList, getMentorSlotCalendar, bookMentorSlot, getMentorNextAvailableSlot, getBookedSessions, getMentorOfferings, initiateSessionBooking, verifySessionPayment, getNewGroupWorkshopOfferings, getSessionNote, type StudentBookedSession } from "@/services/student.services";
+import { MeetLink } from "@/components/venturelab/review/JoinMeetLink";
+import { scheduledMeetPath } from "@/components/dashboards/shared/SessionJoinButton";
 import { submitSessionReview, getSessionReviewStatus } from "@/services/api.services";
 
 // Types
@@ -59,19 +61,7 @@ interface Mentor {
   batch_name?: string;
 }
 
-interface BookedSession {
-  name: string;
-  mentor: string;
-  offering_type: string;
-  session_date: string;
-  session_type: string;
-  status: string;
-  priority: string;
-  topic: string;
-  from_time: string;
-  to_time: string;
-  duration: string;
-  offering?: string;
+interface BookedSession extends StudentBookedSession {
   // review tracking (resolved client-side)
   already_reviewed?: boolean;
 }
@@ -262,9 +252,12 @@ export default function MentorsTabContent() {
     setSlotCalendarData({});
     setIsLoadingOfferings(true);
     try {
-      const response = await getMentorOfferings(mentor.email);
+      const response = await getMentorOfferings(mentor.email, "Live");
       const data = response?.message?.data || response?.message || response?.data || [];
-      setMentorOfferings(Array.isArray(data) ? data : []);
+      const list = Array.isArray(data) ? data : [];
+      setMentorOfferings(
+        list.filter((o: any) => !o?.status || String(o.status).trim().toLowerCase() === "live")
+      );
     } catch (err) {
       console.error("Error loading mentor offerings:", err);
       setMentorOfferings([]);
@@ -565,9 +558,49 @@ export default function MentorsTabContent() {
       const response = await getNewGroupWorkshopOfferings({
         offering_type: offeringTypeFilter,
         search: offeringSearchQuery,
+        status: "Live",
       });
       const dataObj = response?.message?.data || [];
-      setOfferings(Array.isArray(dataObj) ? dataObj : []);
+      const list: any[] = Array.isArray(dataObj) ? dataObj : [];
+
+      const mentorsMissingStatus = Array.from(
+        new Set(
+          list
+            .filter((o: any) => o && !o.status && o.mentor)
+            .map((o: any) => String(o.mentor).trim())
+        )
+      );
+
+      let liveIdsByMentor: Record<string, Set<string>> = {};
+      if (mentorsMissingStatus.length > 0) {
+        const results = await Promise.allSettled(
+          mentorsMissingStatus.map(async (mentorEmail) => {
+            const mRes = await getMentorOfferings(mentorEmail, "Live");
+            const mList = mRes?.message?.data || mRes?.message || mRes?.data || [];
+            const liveSet = new Set<string>(
+              (Array.isArray(mList) ? mList : [])
+                .filter((mo: any) => !mo?.status || String(mo.status).trim().toLowerCase() === "live")
+                .map((mo: any) => String(mo.name || mo.title))
+            );
+            return { mentorEmail, liveSet };
+          })
+        );
+        results.forEach((r) => {
+          if (r.status === "fulfilled") {
+            liveIdsByMentor[r.value.mentorEmail] = r.value.liveSet;
+          }
+        });
+      }
+
+      setOfferings(
+        list.filter((o: any) => {
+          if (o?.status && String(o.status).trim().toLowerCase() !== "live") return false;
+          if (!o?.status && o?.mentor && liveIdsByMentor[String(o.mentor).trim()]) {
+            return liveIdsByMentor[String(o.mentor).trim()].has(String(o.name || o.title));
+          }
+          return true;
+        })
+      );
     } catch (err) {
       console.error("Error loading offerings:", err);
       setOfferings([]);
@@ -685,17 +718,40 @@ export default function MentorsTabContent() {
 
   const isOfferingExpired = (offering: any) => {
     if (!offering.start_date && !offering.end_date) return false;
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
+    const parseLocalYmd = (val: string): Date | null => {
+      const match = String(val).trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
+      if (match) {
+        return new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+      }
+      const d = new Date(val);
+      if (isNaN(d.getTime())) return null;
+      d.setHours(0, 0, 0, 0);
+      return d;
+    };
 
-    if (offering.end_date) {
-      const endDate = new Date(offering.end_date);
-      endDate.setHours(0, 0, 0, 0);
-      if (endDate < today) return true;
-    } else if (offering.start_date) {
-      const startDate = new Date(offering.start_date);
-      startDate.setHours(0, 0, 0, 0);
-      if (startDate < today) return true;
+    const now = new Date();
+    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const targetDateStr = offering.end_date || offering.start_date;
+    const targetDate = targetDateStr ? parseLocalYmd(targetDateStr) : null;
+    if (!targetDate) return false;
+
+    if (targetDate < today) return true;
+    if (targetDate.getTime() === today.getTime()) {
+      const timeStr = offering.end_time || offering.start_time;
+      if (timeStr) {
+        const parts = String(timeStr).trim().split(":").map(Number);
+        if (!isNaN(parts[0])) {
+          const endDt = new Date(
+            today.getFullYear(),
+            today.getMonth(),
+            today.getDate(),
+            parts[0],
+            parts[1] || 0,
+            parts[2] || 0
+          );
+          if (endDt < now) return true;
+        }
+      }
     }
     return false;
   };
@@ -842,7 +898,9 @@ export default function MentorsTabContent() {
               </div>
             </div>
           ) : (() => {
-            const activeOfferings = offerings.filter(o => !isOfferingExpired(o));
+            const activeOfferings = offerings.filter(
+              (o) => !isOfferingExpired(o) && (!o?.status || String(o.status).trim().toLowerCase() === "live")
+            );
             if (activeOfferings.length === 0) {
               return (
                 <div className="text-center py-20 text-slate-500 bg-white rounded-xl border border-slate-200 border-dashed">
@@ -854,6 +912,8 @@ export default function MentorsTabContent() {
               <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-5">
                 {activeOfferings.map((offering) => {
                   const isBooked = bookedSessions.some(session => session.offering === offering.name);
+                  const joinable = bookedSessions.find(session => session.offering === offering.name && scheduledMeetPath(session));
+                  const joinPath = joinable && scheduledMeetPath(joinable);
                   const isFull = offering.remaining_seats <= 0 || offering.seat_status === 'full';
                   return (
                     <BaseCard key={offering.name} className="overflow-hidden hover:shadow-lg transition-all flex flex-col h-full border-slate-200 group">
@@ -905,11 +965,13 @@ export default function MentorsTabContent() {
                         </div>
                       </div>
 
-                      <div className="p-3 border-t border-slate-100 bg-slate-50/50 flex justify-between items-center mt-auto">
+                      <div className="p-3 border-t border-slate-100 bg-slate-50/50 flex flex-wrap justify-between items-center gap-2 mt-auto">
                         <div className="font-semibold text-slate-900 text-sm">
                           {offering.price_per_session > 0 ? `₹${offering.price_per_session}` : ""}
                         </div>
-                        {isBooked ? (
+                        {joinable && joinPath ? (
+                          <MeetLink href={joinPath} id={joinable.name} label="Join Meet" className="min-h-9 w-full px-3 text-xs sm:w-auto" />
+                        ) : isBooked ? (
                           <Button
                             size="sm"
                             disabled
@@ -984,7 +1046,9 @@ export default function MentorsTabContent() {
               </div>
             ) : (
               <div className="divide-y divide-slate-100 max-h-[600px] overflow-y-auto">
-                {bookedSessions.map((session, idx) => (
+                {bookedSessions.map((session, idx) => {
+                  const meetPath = scheduledMeetPath(session);
+                  return (
                   <div key={idx} className="p-4 hover:bg-slate-50 transition-colors border-b border-slate-100 last:border-0 relative overflow-hidden">
                     <div className="flex justify-between items-start mb-2">
                       <div className="flex items-center gap-2">
@@ -1009,13 +1073,13 @@ export default function MentorsTabContent() {
                     </div>
 
                     <div>
-                      <h4 className="font-medium text-slate-900 text-sm mb-1">{session.topic}</h4>
+                      <h4 className="break-words font-medium text-slate-900 text-sm mb-1">{session.topic}</h4>
                       <p className="text-xs text-slate-500 mb-2 flex items-center gap-1.5">
-                        <UserSquare2 className="w-3.5 h-3.5" />
-                        {session.mentor}
+                        <UserSquare2 className="w-3.5 h-3.5 shrink-0" />
+                        <span className="min-w-0 break-all">{session.mentor}</span>
                       </p>
 
-                      <div className="flex items-center gap-4 text-xs text-slate-600 bg-white rounded-lg border border-slate-100 p-2 mb-2">
+                      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-600 bg-white rounded-lg border border-slate-100 p-2 mb-2">
                         <div className="flex items-center gap-1.5">
                           <Calendar className="w-3.5 h-3.5 text-orange-500" />
                           <span>{session.session_date}</span>
@@ -1027,7 +1091,10 @@ export default function MentorsTabContent() {
                       </div>
 
                       {/* Actions for sessions */}
-                      <div className="flex items-center gap-2 mt-2">
+                      <div className="flex flex-wrap items-center gap-2 mt-2">
+                        {meetPath && (
+                          <MeetLink href={meetPath} id={session.name} label="Join Meet" className="min-h-10 w-full px-3 text-xs sm:min-h-9 sm:w-auto" />
+                        )}
                         {session.status === 'Completed' && (
                           session.already_reviewed ? (
                             <span className="flex items-center gap-1 text-[10px] font-semibold text-emerald-600 bg-emerald-50 px-2.5 py-1 rounded-md border border-emerald-100">
@@ -1055,7 +1122,8 @@ export default function MentorsTabContent() {
                       </div>
                     </div>
                   </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>
@@ -1463,7 +1531,9 @@ export default function MentorsTabContent() {
                     <span>Loading mentor offerings...</span>
                   </div>
                 ) : (() => {
-                  const activeMentorOfferings = mentorOfferings.filter(o => !isOfferingExpired(o));
+                  const activeMentorOfferings = mentorOfferings.filter(
+                    (o) => !isOfferingExpired(o) && (!o?.status || String(o.status).trim().toLowerCase() === "live")
+                  );
                   if (activeMentorOfferings.length === 0) {
                     return (
                       <div className="text-center py-12 text-slate-500 bg-white rounded-xl border border-slate-200 border-dashed">

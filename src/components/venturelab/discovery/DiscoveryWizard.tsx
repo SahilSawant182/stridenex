@@ -5,11 +5,13 @@ import * as Dialog from "@radix-ui/react-dialog";
 import { ArrowLeft, ArrowRight, Grid3x3, Lightbulb, Loader2, Plus, Save, X } from "lucide-react";
 import type { StoryChapter } from "@/services/discoveryStory.services";
 import { parseChips } from "@/services/discoveryStory.services";
+import type { VentureOffering } from "@/services/offering.services";
 import type { BmcBlockId } from "@/types/venturelab";
 import { BMC_ACCENTS, BMC_ICONS, bmcBlockIdByName } from "@/lib/venturelab/constants";
 import { cn } from "@/lib/utils";
 import { useToast } from "@/context/ToastContext";
 import { IconButton, VLButton, inputClass } from "../shared/primitives";
+import { OfferingBadges } from "../shared/offerings";
 import ChoiceChipSelector from "./ChoiceChipSelector";
 import { errMsg, isAnswered, type DiscoveryStory } from "./useDiscoveryStory";
 
@@ -90,6 +92,7 @@ function StorySummary({ story, ventureName, onJump }: { story: DiscoveryStory; v
 export default function DiscoveryWizard({
   story,
   ventureName,
+  offering,
   open,
   step,
   onStepChange,
@@ -99,7 +102,9 @@ export default function DiscoveryWizard({
   readOnly = false,
 }: {
   story: DiscoveryStory;
+  /** What the story is about: the offering's name, or the venture's. */
   ventureName: string;
+  offering: VentureOffering | null;
   open: boolean;
   step: number;
   onStepChange: (s: number) => void;
@@ -224,6 +229,7 @@ export default function DiscoveryWizard({
                   </span>
                 )}
               </div>
+              {offering && <OfferingBadges badges={[offering]} />}
 
               <h2 className="mt-3 text-xl font-bold leading-snug text-slate-900 sm:text-2xl">{chapter ? chapter.title : `${ventureName}: the story so far`}</h2>
               <p className="mt-1.5 text-sm leading-relaxed text-slate-600">

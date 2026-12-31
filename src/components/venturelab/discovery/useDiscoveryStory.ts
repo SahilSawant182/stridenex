@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { useVentureLab } from "../VentureLabProvider";
 import { discoveryStoryService, parseChips, type StoryAnswer, type StoryChapter } from "@/services/discoveryStory.services";
+import { offeringService, type OfferingInput, type VentureOffering } from "@/services/offering.services";
 
 export interface ChapterDraft {
   /** The student's answer points, in the order added. */
@@ -43,31 +44,39 @@ function draftsFrom(chapters: StoryChapter[], rows: StoryAnswer[]): Drafts {
   return out;
 }
 
-const sameDraft = (a: ChapterDraft | undefined, b: ChapterDraft | undefined) => JSON.stringify(a?.points ?? []) === JSON.stringify(b?.points ?? []);
+const samePoints = (a: string[], b: string[]) => JSON.stringify(a) === JSON.stringify(b);
+
+/** URL value for the venture's general story (answers not tied to any offering). */
+export const GENERAL = "none";
 
 type State = {
   chapters: StoryChapter[];
-  drafts: Drafts; // what the student is editing
-  saved: Drafts; // what the backend last confirmed
+  offerings: VentureOffering[];
+  /** Every saved answer of the venture, all offerings together. */
+  rows: StoryAnswer[];
+  /** Edits per story ("" = general, else VOFF id) and chapter. Kept apart so offerings never mix. */
+  edits: Record<string, Record<string, string[]>>;
   loading: boolean;
   error: string | null;
 };
 
 /**
- * Chapters + this venture's saved story answers, with edit and save. Everything
- * is persisted on the backend (no local storage). Render the consumer with
+ * Chapters + this venture's saved story answers for one offering, with edit and save.
+ * Everything is persisted on the backend (no local storage). Render the consumer with
  * `key={ventureId}` so switching ventures reloads.
+ *
+ * `requested` is the offering id from the URL: an unknown or missing one opens the first
+ * offering, and GENERAL (or a venture without offerings) the general story.
  */
-export function useDiscoveryStory(ventureId: string) {
-  const [state, setState] = useState<State>({ chapters: [], drafts: {}, saved: {}, loading: true, error: null });
+export function useDiscoveryStory(ventureId: string, requested: string | null) {
+  const [state, setState] = useState<State>({ chapters: [], offerings: [], rows: [], edits: {}, loading: true, error: null });
   const [saving, setSaving] = useState(false);
   const { syncVenture } = useVentureLab();
 
   const fetchAll = () =>
-    Promise.all([discoveryStoryService.getChapters(), discoveryStoryService.getAnswers(ventureId)]).then(([chapters, rows]) => {
-      const drafts = draftsFrom(chapters, rows);
-      return { chapters, drafts, saved: drafts, loading: false, error: null } satisfies State;
-    });
+    Promise.all([discoveryStoryService.getChapters(), discoveryStoryService.getAnswers(ventureId), offeringService.list(ventureId)]).then(
+      ([chapters, rows, offerings]) => ({ chapters, rows, offerings, edits: {}, loading: false, error: null }) satisfies State,
+    );
 
   useEffect(() => {
     let cancelled = false;
@@ -87,21 +96,35 @@ export function useDiscoveryStory(ventureId: string) {
     fetchAll().then(setState, (e) => setState((p) => ({ ...p, loading: false, error: errMsg(e) })));
   };
 
-  const draftOf = (ch: StoryChapter) => state.drafts[ch.name] ?? EMPTY;
+  const offering = requested === GENERAL ? null : (state.offerings.find((o) => o.name === requested) ?? state.offerings[0] ?? null);
+  const storyKey = offering?.name ?? "";
+  const rowsOf = (key: string) => state.rows.filter((r) => (r.offering || "") === key);
+  const saved = draftsFrom(state.chapters, rowsOf(storyKey));
+  const edits = state.edits[storyKey] ?? {};
 
-  const patch = (ch: StoryChapter, fn: (d: ChapterDraft) => ChapterDraft) =>
-    setState((p) => ({ ...p, drafts: { ...p.drafts, [ch.name]: fn(p.drafts[ch.name] ?? EMPTY) } }));
+  const draftOf = (ch: StoryChapter): ChapterDraft => {
+    const base = saved[ch.name] ?? EMPTY;
+    return edits[ch.name] ? { ...base, points: edits[ch.name] } : base;
+  };
+
+  const setPoints = (ch: StoryChapter, fn: (points: string[]) => string[]) => {
+    const base = saved[ch.name]?.points ?? [];
+    setState((p) => {
+      const own = p.edits[storyKey] ?? {};
+      return { ...p, edits: { ...p.edits, [storyKey]: { ...own, [ch.name]: fn(own[ch.name] ?? base) } } };
+    });
+  };
 
   /** Add one answer point (ignores blanks and case-insensitive duplicates). */
   const addPoint = (ch: StoryChapter, text: string) => {
     const clean = text.trim();
     if (!clean) return;
-    patch(ch, (d) => (d.points.some((p) => p.toLowerCase() === clean.toLowerCase()) ? d : { ...d, points: [...d.points, clean] }));
+    setPoints(ch, (pts) => (pts.some((p) => p.toLowerCase() === clean.toLowerCase()) ? pts : [...pts, clean]));
   };
 
-  const removePoint = (ch: StoryChapter, index: number) => patch(ch, (d) => ({ ...d, points: d.points.filter((_, i) => i !== index) }));
+  const removePoint = (ch: StoryChapter, index: number) => setPoints(ch, (pts) => pts.filter((_, i) => i !== index));
 
-  const dirty = state.chapters.some((ch) => !sameDraft(state.drafts[ch.name], state.saved[ch.name]));
+  const dirty = state.chapters.some((ch) => edits[ch.name] && !samePoints(edits[ch.name], saved[ch.name]?.points ?? []));
 
   /**
    * Save every answered chapter (plus any previously saved row, so clearing an
@@ -111,33 +134,33 @@ export function useDiscoveryStory(ventureId: string) {
     if (saving) return false;
     if (!dirty && !opts.force) return true;
     const answers: StoryAnswer[] = state.chapters
-      .filter((ch) => isAnswered(state.drafts[ch.name]) || state.drafts[ch.name]?.rowName)
-      .map((ch) => {
-        const d = state.drafts[ch.name] ?? EMPTY;
-        return {
-          ...(d.rowName ? { name: d.rowName } : {}),
-          chapter_number: ch.chapter_number,
-          chapter_ref: ch.name,
-          question_key: keyOf(ch.mapped_bmc_block),
-          mapped_bmc_block: ch.mapped_bmc_block,
-          student_answer: d.points.join("; "),
-          selected_chips: JSON.stringify(d.points),
-          synced_to_canvas: 1,
-        };
-      });
+      .map((ch) => ({ ch, d: draftOf(ch) }))
+      .filter(({ d }) => isAnswered(d) || d.rowName)
+      .map(({ ch, d }) => ({
+        ...(d.rowName ? { name: d.rowName } : {}),
+        chapter_number: ch.chapter_number,
+        chapter_ref: ch.name,
+        question_key: keyOf(ch.mapped_bmc_block),
+        mapped_bmc_block: ch.mapped_bmc_block,
+        student_answer: d.points.join("; "),
+        selected_chips: JSON.stringify(d.points),
+        synced_to_canvas: 1,
+        ...(offering ? { offering: offering.name } : {}),
+      }));
     if (answers.length === 0) return true;
     setSaving(true);
     try {
-      const rows = await discoveryStoryService.saveAnswers(ventureId, answers);
-      const confirmed = draftsFrom(state.chapters, rows);
-      // Keep any typing that happened during the request; adopt the new row ids.
-      setState((p) => ({
-        ...p,
-        saved: confirmed,
-        drafts: Object.fromEntries(
-          p.chapters.map((ch) => [ch.name, { ...(p.drafts[ch.name] ?? EMPTY), rowName: confirmed[ch.name]?.rowName ?? p.drafts[ch.name]?.rowName }]),
-        ),
-      }));
+      let rows = await discoveryStoryService.saveAnswers(ventureId, answers);
+      if (offering) {
+        // An answer that lost its offering would show up in the general story instead,
+        // so never report that as saved. Re-read once in case the response left the field out.
+        const linked = () =>
+          answers.every((a) => a.selected_chips === "[]" || rows.some((r) => r.chapter_ref === a.chapter_ref && r.offering === offering.name));
+        if (!linked()) rows = await discoveryStoryService.getAnswers(ventureId);
+        if (!linked()) throw new Error(`the server didn’t link your answers to “${offering.offering_name}”. Please try again in a moment.`);
+      }
+      // Edits made during the request stay on top of the saved rows.
+      setState((p) => ({ ...p, rows }));
       // Saving the story can move the venture to the Story stage.
       void syncVenture(ventureId);
       return true;
@@ -146,10 +169,35 @@ export function useDiscoveryStory(ventureId: string) {
     }
   };
 
-  const answeredCount = state.chapters.filter((ch) => isAnswered(state.drafts[ch.name])).length;
-  const clarity = state.chapters.length ? Math.round((answeredCount / state.chapters.length) * 100) : 0;
+  const createOffering = async (input: OfferingInput) => {
+    const created = await offeringService.create(ventureId, input);
+    setState((p) => ({ ...p, offerings: [...p.offerings, created] }));
+    return created;
+  };
 
-  return { ...state, saving, dirty, clarity, answeredCount, draftOf, addPoint, removePoint, save, retry };
+  const answeredCount = state.chapters.filter((ch) => isAnswered(draftOf(ch))).length;
+  const clarity = state.chapters.length ? Math.round((answeredCount / state.chapters.length) * 100) : 0;
+  /** True when the venture has answers from before it had offerings. */
+  const hasGeneral = rowsOf("").some((r) => pointsFrom(r).length > 0);
+
+  return {
+    chapters: state.chapters,
+    offerings: state.offerings,
+    loading: state.loading,
+    error: state.error,
+    offering,
+    hasGeneral,
+    saving,
+    dirty,
+    clarity,
+    answeredCount,
+    draftOf,
+    addPoint,
+    removePoint,
+    save,
+    retry,
+    createOffering,
+  };
 }
 
 export type DiscoveryStory = ReturnType<typeof useDiscoveryStory>;

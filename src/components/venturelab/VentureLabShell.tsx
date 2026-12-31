@@ -11,6 +11,7 @@ import VentureSidebar from "./navigation/VentureSidebar";
 import VentureHeader from "./navigation/VentureHeader";
 import { EmptyState, TooltipProvider, VLButton } from "./shared/primitives";
 import { CreateVentureModal } from "./shared/VentureFormModals";
+import LiveMeetingBanner from "./review/LiveMeetingBanner";
 import { useLocalFlag } from "./shared/useLocalFlag";
 
 const COLLAPSE_KEY = "stridenex:venturelab:sidebar-collapsed";
@@ -48,6 +49,7 @@ function ShellContent({ children }: { children: React.ReactNode }) {
       <div className="flex min-w-0 flex-1 flex-col">
         <VentureHeader onOpenMobileNav={() => setMobileOpen(true)} />
         <main id="vl-main" className="mx-auto w-full max-w-[1440px] flex-1 px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
+          <LiveMeetingBanner className="mb-5" />
           {showInviteBanner && (
             <div
               role="status"

@@ -45,7 +45,11 @@ export default function Sidebar({ role, collapsed = false, onToggle, isMobile, o
   const isStudentWithoutPlan = role === "student" && hasActivePlan === false;
 
   const handleLinkClick = async (e: React.MouseEvent, href: string) => {
-    if (isStudentWithoutPlan && href !== "/student/dashboard/plans") {
+    if (
+      isStudentWithoutPlan &&
+      href !== "/student/dashboard/plans" &&
+      href !== "/student/dashboard/support"
+    ) {
       e.preventDefault();
       router.push("/student/dashboard/plans");
       if (isMobile && onClose) onClose();
@@ -251,7 +255,10 @@ export default function Sidebar({ role, collapsed = false, onToggle, isMobile, o
             : (pathname === link.href || pathname.startsWith(`${link.href}/`));
 
           const Icon = link.icon;
-          const isLocked = isStudentWithoutPlan && link.href !== "/student/dashboard/plans";
+          const isLocked =
+            isStudentWithoutPlan &&
+            link.href !== "/student/dashboard/plans" &&
+            link.href !== "/student/dashboard/support";
 
           return (
             <Link
@@ -356,7 +363,7 @@ export default function Sidebar({ role, collapsed = false, onToggle, isMobile, o
 
                 {!collapsed && (
                   <span className={`flex-1 text-[14px] tracking-wide ${isSupportActive ? "font-bold" : "font-medium"}`}>
-                    Support
+                    Support & Suggestions
                   </span>
                 )}
 
@@ -367,7 +374,7 @@ export default function Sidebar({ role, collapsed = false, onToggle, isMobile, o
                     animate={{ opacity: 1, x: 0 }}
                     className="absolute left-full ml-3 px-3 py-1.5 bg-slate-800 text-white text-xs font-medium rounded-md shadow-lg whitespace-nowrap z-50 pointer-events-none"
                   >
-                    Support
+                    Support & Suggestions
                   </motion.div>
                 )}
               </Link>

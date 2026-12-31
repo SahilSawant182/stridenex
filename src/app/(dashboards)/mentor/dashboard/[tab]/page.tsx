@@ -9,7 +9,8 @@ import MentorMembersTabContent from "@/components/dashboards/mentor/MentorMember
 import PlansTabContent from "@/components/dashboards/student/PlanTabContent";
 import SupportTabContent from "@/components/dashboards/shared/SupportTabContent";
 import CommonTabContent from "@/components/dashboards/shared/CommonTabContent";
-import { use } from "react";
+import VentureReviewsTabContent from "@/components/dashboards/mentor/VentureReviewsTabContent";
+import { Suspense, use } from "react";
 
 
 export default function DynamicMentorTabPage({ params }: { params: Promise<{ tab: string }> }) {
@@ -25,6 +26,13 @@ export default function DynamicMentorTabPage({ params }: { params: Promise<{ tab
       return <OfferingsTabContent />;
     case "requests":
       return <RequestsTabContent />;
+    case "venture-reviews":
+      // Suspense: the tab reads ?booking= from the URL.
+      return (
+        <Suspense>
+          <VentureReviewsTabContent />
+        </Suspense>
+      );
     case "session-history":
       return <SessionHistoryTabContent />;
     case "payouts":

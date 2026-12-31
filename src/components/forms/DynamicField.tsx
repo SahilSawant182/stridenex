@@ -173,10 +173,12 @@ export default function DynamicField({ field, value, onChange, error }: Props) {
         responseData = response.data;
       }
       else if (field.apiEndpoint.includes('master.get_master_data')) {
+        const requestedPageSize = Number(field.apiParams?.page_size) || 50;
         const body = {
           ...(field.apiParams || {}),
           search: searchTxt,
-          page: pageNum
+          page: pageNum,
+          page_size: requestedPageSize
         };
         response = await axios.post(field.apiEndpoint, body, {
           headers: {
@@ -229,7 +231,7 @@ export default function DynamicField({ field, value, onChange, error }: Props) {
           nextFlag = pag.has_next === true;
           prevFlag = pag.has_prev === true;
           const totalCount = pag.total_count || 0;
-          const pageSize = pag.message.pagination.page_size || 20;
+          const pageSize = pag.page_size || 20;
           totalPgs = Math.ceil(totalCount / pageSize) || 1;
         } else {
           if (Array.isArray(responseData)) {
@@ -253,8 +255,8 @@ export default function DynamicField({ field, value, onChange, error }: Props) {
         mappedOptions = field.mapOptions(data.length > 0 ? data : responseData);
       } else if (data.length > 0) {
         mappedOptions = data.map((item: any) => ({
-          value: item.name || item.value || item,
-          label: item.label || item.name || item.value || item
+          value: item.name || item.department_name || item.branch_name || item.value || item,
+          label: item.label || item.department_name || item.branch_name || item.name || item.value || item
         }));
       }
 

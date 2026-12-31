@@ -24,8 +24,12 @@ export const applyOpportunity = async (data: {
 };
 
 export const getStudentApplications = async (params: {
-  student: string;
-  opportunity_type?: string;
+  student?: string;
+  opportunity_type?: "Job" | "Internship" | "Project" | "All";
+  status?: string;
+  search?: string;
+  limit_start?: number;
+  limit_page_length?: number;
 }) => {
   try {
     const response = await apiService.get(
@@ -103,11 +107,13 @@ export const getStudentInternshipList = async (
   matchMyProfile?: boolean,
   skill?: string,
   limit_start: number = 0,
-  limit_page_length: number = 20
+  limit_page_length: number = 20,
+  status?: string
 ) => {
   try {
     let url = "method/stridenex_app.stridenex_app.doctype.internship.internship.get_internship_list";
     const params = new URLSearchParams();
+    if (status) params.set("status", status);
 
     if (studentEmail) params.append("student", studentEmail);
     
@@ -157,11 +163,15 @@ export const getStudentProjectList = async (
   course?: string | null,
   department?: string | null,
   academicYear?: string | null,
-  search?: string
+  search?: string,
+  offset = 0,
+  pageSize = 20,
+  status?: string
 ) => {
   try {
     let url = "method/stridenex_app.stridenex_app.doctype.industry_project.industry_project.get_project_list";
     const params = new URLSearchParams();
+    if (status) params.set("status", status);
 
     if (studentEmail) params.append("student", studentEmail);
     params.append("course", course || "null");
@@ -174,6 +184,8 @@ export const getStudentProjectList = async (
       params.append("search", search);
     }
 
+    params.set("limit_start", String(offset));
+    params.set("limit_page_length", String(pageSize));
     const queryString = params.toString();
     if (queryString) {
       url += `?${queryString}`;
@@ -434,6 +446,18 @@ export const getCollegeEventList = async (college: string, studentEmail: string)
     return response;
   } catch (error) {
     console.error("Error fetching college event list:", error);
+    throw error;
+  }
+};
+
+export const getCollegeNotices = async (college: string, page: number = 1, pageSize: number = 10) => {
+  try {
+    const response = await apiService.get(
+      `method/stridenex_app.stridenex_app.doctype.college_notice.college_notice.get_college_notice_list?college=${encodeURIComponent(college)}&page=${page}&page_size=${pageSize}`
+    );
+    return response;
+  } catch (error) {
+    console.error(`Error fetching notices for college ${college}:`, error);
     throw error;
   }
 };
@@ -705,6 +729,24 @@ export const getHabitCompletionHeatmap = async (studentEmail: string, year?: num
 };
 
 
+/** One row of get_booked_sessions. */
+export interface StudentBookedSession {
+  name: string;
+  mentor: string;
+  offering_type: string;
+  session_date: string;
+  session_type: string;
+  status: string;
+  priority: string;
+  topic: string;
+  from_time: string;
+  to_time: string;
+  duration: string;
+  offering?: string;
+  /** "/meet/<room>" once the booking is Scheduled. Open it with MeetLink, never as a plain link. */
+  meeting_link?: string | null;
+}
+
 export const getBookedSessions = async (studentEmail: string) => {
   try {
     const response = await apiService.get(
@@ -739,6 +781,7 @@ export const getSessionNote = async (sessionName: string, studentEmail: string) 
 export const getNewGroupWorkshopOfferings = async (params: {
   offering_type?: string;
   search?: string;
+  status?: string;
 }) => {
   try {
     const response = await apiService.get(
@@ -769,11 +812,13 @@ export const getUserPackages = async (email: string) => {
 /**
  * Fetch mentor offerings list.
  */
-export const getMentorOfferings = async (mentorEmail: string) => {
+export const getMentorOfferings = async (mentorEmail: string, status?: string) => {
   try {
-    const response = await apiService.get(
-      `method/stridenex_app.stridenex_app.doctype.mentor_offering.mentor_offering.get_mentor_offerings?mentor=${encodeURIComponent(mentorEmail)}`
-    );
+    let url = `method/stridenex_app.stridenex_app.doctype.mentor_offering.mentor_offering.get_mentor_offerings?mentor=${encodeURIComponent(mentorEmail)}`;
+    if (status) {
+      url += `&status=${encodeURIComponent(status)}`;
+    }
+    const response = await apiService.get(url);
     return response;
   } catch (error) {
     console.error("Error fetching mentor offerings:", error);
@@ -1755,11 +1800,13 @@ export const getTodaysOpportunityAlerts = async (studentEmail: string): Promise<
   }
 };
 
-export const getJobProfiles = async (studentEmail?: string, employmentType?: string) => {
+export const getJobProfiles = async (studentEmail?: string, employmentType?: string, search = "", offset = 0, pageSize = 20, status?: string) => {
   try {
     let url = `method/stridenex_app.stridenex_app.doctype.student_job_applications.student_job_applications.get_job_profile_list`;
-    const queryParams = [];
+    const queryParams = [`limit_start=${offset}`, `limit_page_length=${pageSize}`];
+    if (search.trim()) queryParams.push(`search=${encodeURIComponent(search.trim())}`);
     if (studentEmail) queryParams.push(`student=${encodeURIComponent(studentEmail)}`);
+    if (status) queryParams.push("status=" + encodeURIComponent(status));
     if (employmentType && employmentType !== "All") queryParams.push(`employment_type=${encodeURIComponent(employmentType)}`);
     
     if (queryParams.length > 0) {
@@ -1876,26 +1923,27 @@ export const getStudentPlaylists = async (studentEmail: string): Promise<any> =>
   }
 };
 
-export const getCampusDriveList = async (params?: { college?: string, student?: string, required_skill?: string }) => {
-  try {
-    const queryParams = new URLSearchParams();
-    if (params?.college) queryParams.append('college', params.college);
-    if (params?.student) queryParams.append('student', params.student);
-    if (params?.required_skill) queryParams.append('required_skill', params.required_skill);
-
-    const queryString = queryParams.toString() ? `?${queryParams.toString()}` : "";
-
-    const response = await apiService.get(
-      `method/stridenex_app.stridenex_app.doctype.college_campus_drives.college_campus_drives.get_campus_drive_list${queryString}`
-    );
-    return response;
-  } catch (error) {
-    console.error("Error fetching campus drives:", error);
-    throw error;
-  }
+type CampusDriveQuery = {
+  status?: string;
+  search?: string;
+  limit_start?: number;
+  limit_page_length?: number;
 };
 
-export const applyCampusDrive = async (data: { student: string, drive: string, remarks?: string }) => {
+export const getMyCampusDriveApplications = (params: CampusDriveQuery) =>
+  apiService.get(
+    "method/stridenex_app.stridenex_app.doctype.campus_drive_application.campus_drive_application.get_my_campus_drive_applications",
+    { params }
+  );
+
+export const getCampusDriveList = (params?: CampusDriveQuery & {
+  required_skill?: string;
+}) => apiService.get(
+  "method/stridenex_app.stridenex_app.doctype.college_campus_drives.college_campus_drives.get_campus_drive_list",
+  { params }
+);
+
+export const applyCampusDrive = async (data: { drive: string, remarks?: string }) => {
   try {
     const response = await apiService.post(
       "method/stridenex_app.stridenex_app.doctype.college_campus_drives.college_campus_drives.apply_campus_drive",

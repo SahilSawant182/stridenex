@@ -12,6 +12,7 @@ import {
   X,
 } from "lucide-react";
 import { getPartnerReferenceCard } from "@/services/partnerBilling.services";
+import { downloadRemoteFile } from "@/utils/mobileDownload";
 
 interface ReferralShareWidgetProps {
   referralCode: string | null | undefined;
@@ -91,20 +92,7 @@ export default function ReferralShareWidget({
     const filename = `stridenex-referral-card-${referralCode || "partner"}.png`;
     try {
       setDownloading(true);
-      const proxyUrl = `/api/proxy-download?url=${encodeURIComponent(cardUrl)}&filename=${encodeURIComponent(filename)}`;
-      const response = await fetch(proxyUrl);
-      if (!response.ok) {
-        throw new Error(`Download failed (${response.status})`);
-      }
-      const blob = await response.blob();
-      const objectUrl = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = objectUrl;
-      a.download = filename;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(objectUrl);
+      await downloadRemoteFile(cardUrl, filename, "image/png");
     } catch (err) {
       console.error("Failed to download referral card", err);
     } finally {

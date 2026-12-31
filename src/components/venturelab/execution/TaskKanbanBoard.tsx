@@ -8,6 +8,8 @@ import { Dropdown, DropdownContent, DropdownItem, DropdownLabel, DropdownTrigger
 import { dueInfo, rangeLabel } from "./dates";
 import { AssigneeChip, Unassigned } from "./assignee";
 import type { TaskGate } from "./useExecution";
+import { milestoneLabel } from "./labels";
+import { LeverTag } from "./levers";
 
 export const PRIORITY_TONE: Record<TaskPriority, string> = {
   Low: "bg-slate-100 text-slate-700 ring-slate-200",
@@ -176,11 +178,16 @@ function TaskCard({
         <span className={cn("line-clamp-2 text-[13px] font-semibold leading-snug text-slate-900", done && "text-slate-500 line-through decoration-slate-300")}>{t.title}</span>
       </button>
       <GateBadge t={t} gate={gate} className="mt-2" />
+      {t.business_lever && (
+        <div className="mt-2 flex">
+          <LeverTag lever={t.business_lever} />
+        </div>
+      )}
       {milestone && (
         <p className="mt-2 inline-flex max-w-full items-center gap-1 rounded-md bg-slate-50 px-1.5 py-0.5 text-[11px] font-semibold text-slate-600 ring-1 ring-inset ring-slate-100">
           <Flag className="h-3 w-3 shrink-0" aria-hidden />
           <span className="truncate">
-            M{milestone.sequence} · {milestone.title}
+            {milestoneLabel(milestone)}
           </span>
         </p>
       )}
@@ -284,6 +291,7 @@ function ListRow({
             {t.title}
           </span>
           {!t.is_custom && <TemplateTag className="hidden md:inline" />}
+          <LeverTag lever={t.business_lever} className="hidden md:inline-flex" />
           <GateBadge t={t} gate={gate} className="hidden shrink-0 md:inline-flex" />
         </button>
         {/* Phone: all details under the title. Tablet: the ones without a column. */}
@@ -292,13 +300,14 @@ function ListRow({
             <StatusPill status={t.status} />
             <PriorityBadge priority={t.priority} />
             {!t.is_custom && <TemplateTag />}
+            <LeverTag lever={t.business_lever} />
             <GateBadge t={t} gate={gate} />
           </span>
           {milestone && (
             <span className="inline-flex min-w-0 max-w-full items-center gap-1">
               <Flag className="h-3 w-3 shrink-0" aria-hidden />
               <span className="truncate">
-                M{milestone.sequence} · {milestone.title}
+                {milestoneLabel(milestone)}
               </span>
             </span>
           )}
@@ -319,7 +328,7 @@ function ListRow({
             <span className="inline-flex max-w-full items-center gap-1 rounded-md bg-slate-50 px-1.5 py-0.5 text-[11px] font-semibold text-slate-600 ring-1 ring-inset ring-slate-100">
               <Flag className="h-3 w-3 shrink-0" aria-hidden />
               <span className="truncate">
-                M{milestone.sequence} · {milestone.title}
+                {milestoneLabel(milestone)}
               </span>
             </span>
           )}
@@ -437,7 +446,7 @@ function TaskList({
             <option value="">All milestones</option>
             {milestones.map((m) => (
               <option key={m.name} value={m.name}>
-                M{m.sequence} · {m.title}
+                {milestoneLabel(m)}
               </option>
             ))}
           </FilterSelect>

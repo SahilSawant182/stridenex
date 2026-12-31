@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { format } from "date-fns";
 
+import SessionJoinButton from "@/components/dashboards/shared/SessionJoinButton";
 import { useAuth } from "@/context/AuthContext";
 import { getUpcomingSessions, getPendingRequests, rescheduleSession, getMentorDashboardStats, getMentorPendingVerifications, getMentorDashboardData } from "@/services/mentor.services";
 import { useToast } from "@/context/ToastContext";
@@ -251,9 +252,11 @@ export default function OverviewTabContent() {
       topic: s.topic || "Session",
       date: `${dateStr} ${timeStr}`,
       duration: `${s.duration} min`,
-      type: "Mentorship",
+      type: s.offering_type || "Mentorship",
       color,
-      meeting_link: s.meeting_link
+      meeting_link: s.meeting_link,
+      status: s.status,
+      offeringType: s.offering_type
     };
   });
 
@@ -317,8 +320,8 @@ export default function OverviewTabContent() {
     },
     {
       label: "AVERAGE RATING",
-      value: dashboardStats?.this_month?.five_star_reviews ? "5/5" : "0/5",
-      trend: `from ${dashboardStats?.this_month?.five_star_reviews || 0} reviews`,
+      value: Number(dashboardStats?.avg_rating ?? 0) > 0 ? `${Number(dashboardStats.avg_rating).toFixed(1)}/5` : "0/5",
+      trend: `from ${dashboardStats?.total_reviews ?? 0} ${dashboardStats?.total_reviews === 1 ? "review" : "reviews"}`,
       trendUp: true,
       icon: Star,
       iconBg: "bg-yellow-50",
@@ -403,12 +406,12 @@ export default function OverviewTabContent() {
               ) : dynamicUpcomingSessions.length === 0 ? (
                 <div className="p-8 text-center text-slate-500">No upcoming sessions.</div>
               ) : dynamicUpcomingSessions.map((session, i) => (
-                <div key={i} className="flex flex-col sm:flex-row sm:items-center justify-between p-4 px-6 hover:bg-slate-50 transition-colors">
-                  <div className="flex items-start gap-4 mb-4 sm:mb-0">
+                <div key={i} className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 sm:px-6 hover:bg-slate-50 transition-colors">
+                  <div className="flex min-w-0 items-start gap-4">
                     <div className={`w-10 h-10 rounded-full ${session.color} flex items-center justify-center text-white font-bold text-sm shrink-0 mt-1`}>
                       {session.initials}
                     </div>
-                    <div>
+                    <div className="min-w-0 break-words">
                       <h4 className="font-bold text-slate-800">{session.name}</h4>
                       <p className="text-sm text-slate-600 mb-2">{session.topic}</p>
                       <div className="flex flex-wrap items-center gap-3">
@@ -424,20 +427,11 @@ export default function OverviewTabContent() {
                       </div>
                     </div>
                   </div>
-                  <div className="flex items-center gap-2 self-start sm:self-center ml-14 sm:ml-0">
-                    {session.meeting_link && (
-                      <a
-                        href={session.meeting_link}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold rounded-lg transition-colors flex items-center gap-1"
-                      >
-                        <Video className="w-4 h-4" /> Join
-                      </a>
-                    )}
+                  <div className="flex flex-wrap items-center gap-2 pl-14 sm:shrink-0 sm:justify-end sm:pl-0">
+                    <SessionJoinButton id={session.id} meetingLink={session.meeting_link} status={session.status} offeringType={session.offeringType} />
                     <button
                       onClick={() => handleRescheduleClick(session.id, session.mentor, session.student)}
-                      className="px-3 py-1.5 border border-slate-200 hover:bg-slate-50 text-slate-700 text-sm font-semibold rounded-lg transition-colors">
+                      className="min-h-9 px-3 py-1.5 border border-slate-200 hover:bg-slate-50 text-slate-700 text-sm font-semibold rounded-lg transition-colors">
                       Reschedule
                     </button>
                   </div>

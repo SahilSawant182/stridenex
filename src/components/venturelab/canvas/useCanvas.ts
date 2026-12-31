@@ -13,6 +13,7 @@ import {
   type CanvasNoteBlocks,
   type CanvasVersionSummary,
 } from "@/services/canvas.services";
+import { offeringService, type OfferingInput, type VentureOffering } from "@/services/offering.services";
 
 export type NotesByBlock = Record<BmcBlockId, CanvasNote[]>;
 
@@ -40,6 +41,24 @@ function group(blocks: CanvasNoteBlocks) {
   }
   return { notes, names };
 }
+
+/** Only the notes tagged with one offering. */
+export function notesForOffering(notes: NotesByBlock, offering: string | null): NotesByBlock {
+  if (!offering) return notes;
+  return mapNotes(notes, (list) => list.filter((n) => n.offering_tags.includes(offering)));
+}
+
+const mapNotes = (notes: NotesByBlock, fn: (list: CanvasNote[]) => CanvasNote[]) =>
+  Object.fromEntries(BLOCK_IDS.map((id) => [id, fn(notes[id])])) as NotesByBlock;
+
+/** How many notes each offering has (a shared note counts for every one of its offerings). */
+export function countByOffering(notes: NotesByBlock): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const id of BLOCK_IDS) for (const n of notes[id]) for (const tag of n.offering_tags) out[tag] = (out[tag] ?? 0) + 1;
+  return out;
+}
+
+export type NotePatch = { item_text?: string; is_assumption?: number; offering_tags?: string[] };
 
 export type ProgressByBlock = Partial<Record<BmcBlockId, BMCBlockProgress>>;
 
@@ -69,7 +88,7 @@ type State = {
   error: string | null;
 };
 
-type Viewing = { version: CanvasVersionSummary; notes: NotesByBlock } | null;
+type Viewing = { version: CanvasVersionSummary; notes: NotesByBlock; offerings: VentureOffering[] } | null;
 
 /**
  * The venture's active canvas + version history, with note CRUD. Render the
@@ -135,7 +154,7 @@ export function useCanvas(ventureId: string) {
 
   /* ---------------- Notes (active canvas) ---------------- */
 
-  const addNote = async (block: BmcBlockId, text: string, isAssumption: boolean) => {
+  const addNote = async (block: BmcBlockId, text: string, isAssumption: boolean, tags: string[] = []) => {
     const clean = text.trim();
     if (!clean) return;
     const note = await canvasService.addCanvasItem({
@@ -143,6 +162,7 @@ export function useCanvas(ventureId: string) {
       block_name: state.names[block] ?? DEFAULT_BLOCK_NAME[block],
       item_text: clean,
       is_assumption: isAssumption ? 1 : 0,
+      ...(tags.length ? { offering_tags: tags } : {}),
     });
     if (note) setNotes((n) => ({ ...n, [block]: [...n[block], note] }));
     else await reload(); // the backend didn't echo the row, so read it back to get its id
@@ -150,14 +170,22 @@ export function useCanvas(ventureId: string) {
   };
 
   /** Optimistic edit; rolls back and rethrows if the server refuses. */
-  const updateNote = async (block: BmcBlockId, note: CanvasNote, patch: { item_text?: string; is_assumption?: number }) => {
+  const updateNote = async (block: BmcBlockId, note: CanvasNote, patch: NotePatch) => {
     const apply = (to: Partial<CanvasNote>) =>
       setNotes((n) => ({ ...n, [block]: n[block].map((x) => (x.row_id === note.row_id ? { ...x, ...to } : x)) }));
-    apply(patch);
+    // Undo only what this edit changed, so a failed edit can't revert another one.
+    const before: Partial<CanvasNote> = {};
+    if (patch.item_text !== undefined) before.item_text = note.item_text;
+    if (patch.is_assumption !== undefined) before.is_assumption = note.is_assumption;
+    if (patch.offering_tags) {
+      before.offering_tags = note.offering_tags;
+      before.offering_badges = note.offering_badges;
+    }
+    apply(patch.offering_tags ? { ...patch, offering_badges: (state.canvas?.offerings ?? []).filter((o) => patch.offering_tags!.includes(o.name)) } : patch);
     try {
       await canvasService.updateCanvasItem({ venture: ventureId, row_id: note.row_id, ...patch });
     } catch (e) {
-      apply({ item_text: note.item_text, is_assumption: note.is_assumption });
+      apply(before);
       throw e;
     }
   };
@@ -188,6 +216,7 @@ export function useCanvas(ventureId: string) {
       block_name: state.names[block] ?? DEFAULT_BLOCK_NAME[block],
       item_text: note.item_text,
       is_assumption: note.is_assumption ? 1 : 0,
+      ...(note.offering_tags.length ? { offering_tags: note.offering_tags } : {}),
     });
     if (!back) return reload();
     setNotes((n) => {
@@ -195,6 +224,48 @@ export function useCanvas(ventureId: string) {
       list.splice(Math.min(Math.max(index, 0), list.length), 0, back);
       return { ...n, [block]: list };
     });
+  };
+
+  /* ---------------- Offerings ---------------- */
+
+  const createOffering = async (input: OfferingInput) => {
+    const created = await offeringService.create(ventureId, input);
+    setState((p) => (p.canvas ? { ...p, canvas: { ...p.canvas, offerings: [...p.canvas.offerings, created] } } : p));
+    return created;
+  };
+
+  const updateOffering = async (name: string, input: OfferingInput) => {
+    await offeringService.update(name, input);
+    const patch = <T extends { name: string }>(o: T) => (o.name === name ? { ...o, ...input } : o);
+    setState((p) =>
+      p.canvas
+        ? {
+            ...p,
+            canvas: { ...p.canvas, offerings: p.canvas.offerings.map(patch) },
+            notes: mapNotes(p.notes, (list) => list.map((n) => ({ ...n, offering_badges: n.offering_badges.map(patch) }))),
+          }
+        : p,
+    );
+  };
+
+  /** Notes only this offering had go with it; shared ones just lose its tag (as the backend does). */
+  const deleteOffering = async (name: string) => {
+    await offeringService.remove(name);
+    setState((p) =>
+      p.canvas
+        ? {
+            ...p,
+            canvas: { ...p.canvas, offerings: p.canvas.offerings.filter((o) => o.name !== name) },
+            notes: mapNotes(p.notes, (list) =>
+              list
+                .filter((n) => !(n.offering_tags.length === 1 && n.offering_tags[0] === name))
+                .map((n) => ({ ...n, offering_tags: n.offering_tags.filter((t) => t !== name), offering_badges: n.offering_badges.filter((b) => b.name !== name) })),
+            ),
+          }
+        : p,
+    );
+    // Pick up the server's version counts; what's on screen is already right if this fails.
+    void reload().catch(() => undefined);
   };
 
   /* ---------------- Versions ---------------- */
@@ -213,7 +284,7 @@ export function useCanvas(ventureId: string) {
     setViewLoading(true);
     try {
       const data = await canvasService.getCanvasVersion(version.name);
-      setViewing({ version, notes: group(data.blocks).notes });
+      setViewing({ version, notes: group(data.blocks).notes, offerings: data.offerings });
     } finally {
       setViewLoading(false);
     }
@@ -244,6 +315,9 @@ export function useCanvas(ventureId: string) {
     updateNote,
     deleteNote,
     restoreNote,
+    createOffering,
+    updateOffering,
+    deleteOffering,
     saveSnapshot,
     viewVersion,
     restore,

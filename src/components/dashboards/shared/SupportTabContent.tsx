@@ -397,8 +397,12 @@ export const SupportTabContent: React.FC<SupportTabContentProps> = ({ role = "st
   const [expandedFaq, setExpandedFaq] = useState<string | null>(null);
 
   // Tickets List State
+  const TICKET_PAGE_SIZE = 20;
   const [tickets, setTickets] = useState<TicketSummary[]>([]);
   const [loadingTickets, setLoadingTickets] = useState(false);
+  const [loadingMoreTickets, setLoadingMoreTickets] = useState(false);
+  const [ticketPage, setTicketPage] = useState(1);
+  const [ticketTotalCount, setTicketTotalCount] = useState(0);
   const [ticketListError, setTicketListError] = useState<string | null>(null);
 
   // Selected Ticket Conversation State
@@ -486,18 +490,46 @@ export const SupportTabContent: React.FC<SupportTabContentProps> = ({ role = "st
   };
 
   // Fetch Tickets
-  const fetchMyTickets = useCallback(async () => {
-    setLoadingTickets(true);
+  const fetchMyTickets = useCallback(async (pageNum = 1, append = false) => {
+    if (append) {
+      setLoadingMoreTickets(true);
+    } else {
+      setLoadingTickets(true);
+    }
     setTicketListError(null);
     try {
-      const res: any = await ticketService.getMyTickets();
-      const list = res?.data?.tickets || res?.message?.data?.tickets || res?.message?.tickets || res?.tickets || [];
-      setTickets(Array.isArray(list) ? list : []);
+      const res: any = await ticketService.getMyTickets({
+        page: pageNum,
+        page_size: TICKET_PAGE_SIZE,
+      });
+      const payload = res?.data || res?.message?.data || res?.message || res || {};
+      const list = payload?.tickets || res?.tickets || [];
+      const parsedList: TicketSummary[] = Array.isArray(list) ? list : [];
+      const rawTotal =
+        payload?.total_count ??
+        payload?.pagination?.total_count ??
+        res?.total_count;
+      const resolvedTotal = typeof rawTotal === "number" ? rawTotal : Number(rawTotal);
+
+      setTickets((prev) => {
+        if (!append) return parsedList;
+        const seen = new Set(prev.map((t) => t.ticket_id));
+        return [...prev, ...parsedList.filter((t) => !seen.has(t.ticket_id))];
+      });
+      setTicketPage(pageNum);
+      setTicketTotalCount(
+        Number.isFinite(resolvedTotal) && resolvedTotal >= 0
+          ? resolvedTotal
+          : append
+            ? parsedList.length
+            : parsedList.length
+      );
     } catch (err: any) {
       console.error("Error fetching tickets:", err);
       setTicketListError(err?.message || "Failed to load support tickets. Please try again.");
     } finally {
       setLoadingTickets(false);
+      setLoadingMoreTickets(false);
     }
   }, []);
 
@@ -523,7 +555,7 @@ export const SupportTabContent: React.FC<SupportTabContentProps> = ({ role = "st
 
   useEffect(() => {
     if (activeTab === "my-tickets") {
-      fetchMyTickets();
+      fetchMyTickets(1, false);
     }
   }, [activeTab, fetchMyTickets]);
 
@@ -864,9 +896,9 @@ export const SupportTabContent: React.FC<SupportTabContentProps> = ({ role = "st
           >
             <Ticket className="w-4 h-4" />
             <span>My Tickets</span>
-            {tickets.length > 0 && (
+            {(ticketTotalCount > 0 || tickets.length > 0) && (
               <span className="ml-1 px-1.5 py-0.2 rounded-full text-[10px] font-bold bg-orange-500 text-white">
-                {tickets.length}
+                {ticketTotalCount || tickets.length}
               </span>
             )}
           </button>
@@ -1340,11 +1372,13 @@ export const SupportTabContent: React.FC<SupportTabContentProps> = ({ role = "st
                     My Raised Tickets
                   </h3>
                   <p className="text-xs text-slate-500">
-                    Track status and conversation history with our support team.
+                    {ticketTotalCount > 0
+                      ? `Showing ${tickets.length} of ${ticketTotalCount} tickets.`
+                      : "Track status and conversation history with our support team."}
                   </p>
                 </div>
                 <button
-                  onClick={fetchMyTickets}
+                  onClick={() => fetchMyTickets(1, false)}
                   disabled={loadingTickets}
                   className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-1.5"
                 >
@@ -1415,6 +1449,27 @@ export const SupportTabContent: React.FC<SupportTabContentProps> = ({ role = "st
                       </div>
                     </div>
                   ))}
+                  {tickets.length < ticketTotalCount && (
+                    <div className="pt-2 flex justify-center">
+                      <button
+                        type="button"
+                        onClick={() => fetchMyTickets(ticketPage + 1, true)}
+                        disabled={loadingMoreTickets || loadingTickets}
+                        className="px-5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-2 disabled:opacity-60 disabled:cursor-not-allowed transition-colors"
+                      >
+                        {loadingMoreTickets ? (
+                          <>
+                            <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                            <span>Loading more...</span>
+                          </>
+                        ) : (
+                          <span>
+                            Load More ({ticketTotalCount - tickets.length} remaining)
+                          </span>
+                        )}
+                      </button>
+                    </div>
+                  )}
                 </div>
               )}
             </div>

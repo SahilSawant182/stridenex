@@ -430,6 +430,7 @@ export const getNonEligibleStudents = async (params: {
   branch?: string;
   cgpa?: number | string;
   backlog?: number | string;
+  drive?: string;
   college?: string;
   academic_year?: string;
 }) => {
@@ -438,6 +439,7 @@ export const getNonEligibleStudents = async (params: {
     if (params.branch) queryParts.push(`branch=${encodeURIComponent(params.branch)}`);
     if (params.cgpa !== undefined && params.cgpa !== "") queryParts.push(`cgpa=${encodeURIComponent(params.cgpa)}`);
     if (params.backlog !== undefined && params.backlog !== "") queryParts.push(`backlog=${encodeURIComponent(params.backlog)}`);
+    if (params.drive) queryParts.push(`drive=${encodeURIComponent(params.drive)}`);
     if (params.college) queryParts.push(`college=${encodeURIComponent(params.college)}`);
     if (params.academic_year) queryParts.push(`academic_year=${encodeURIComponent(params.academic_year)}`);
 
@@ -458,6 +460,7 @@ export const exportEligibleStudents = async (params: {
   branch?: string;
   cgpa?: number | string;
   backlog?: number | string;
+  drive?: string;
   college?: string;
   academic_year?: string;
 }) => {
@@ -466,6 +469,7 @@ export const exportEligibleStudents = async (params: {
     if (params.branch) queryParts.push(`branch=${encodeURIComponent(params.branch)}`);
     if (params.cgpa !== undefined && params.cgpa !== "") queryParts.push(`cgpa=${encodeURIComponent(params.cgpa)}`);
     if (params.backlog !== undefined && params.backlog !== "") queryParts.push(`backlog=${encodeURIComponent(params.backlog)}`);
+    if (params.drive) queryParts.push(`drive=${encodeURIComponent(params.drive)}`);
     if (params.college) queryParts.push(`college=${encodeURIComponent(params.college)}`);
     if (params.academic_year) queryParts.push(`academic_year=${encodeURIComponent(params.academic_year)}`);
 
@@ -486,6 +490,7 @@ export const exportNotEligibleStudents = async (params: {
   branch?: string;
   cgpa?: number | string;
   backlog?: number | string;
+  drive?: string;
   college?: string;
   academic_year?: string;
 }) => {
@@ -494,6 +499,7 @@ export const exportNotEligibleStudents = async (params: {
     if (params.branch) queryParts.push(`branch=${encodeURIComponent(params.branch)}`);
     if (params.cgpa !== undefined && params.cgpa !== "") queryParts.push(`cgpa=${encodeURIComponent(params.cgpa)}`);
     if (params.backlog !== undefined && params.backlog !== "") queryParts.push(`backlog=${encodeURIComponent(params.backlog)}`);
+    if (params.drive) queryParts.push(`drive=${encodeURIComponent(params.drive)}`);
     if (params.college) queryParts.push(`college=${encodeURIComponent(params.college)}`);
     if (params.academic_year) queryParts.push(`academic_year=${encodeURIComponent(params.academic_year)}`);
 

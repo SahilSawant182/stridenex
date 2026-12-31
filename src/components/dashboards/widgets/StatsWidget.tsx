@@ -59,7 +59,7 @@ export default function StatsWidget({ title, data, delay = 0 }: StatsWidgetProps
         labelColor: "text-rose-600/80"
       };
     }
-    if (t.includes("new this semester") || t.includes("recruiter") || t.includes("partners") || t.includes("package")) {
+    if (t.includes("new this semester") || t.includes("new this month") || t.includes("recruiter") || t.includes("partners") || t.includes("package")) {
       return {
         cardBg: "bg-purple-50/50 border-purple-100",
         iconBg: "bg-purple-100/60",

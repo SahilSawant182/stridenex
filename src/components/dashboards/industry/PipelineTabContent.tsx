@@ -1,4 +1,5 @@
 "use client";
+import { applicationError, checkApplicationResponse } from "@/utils/opportunity";
 
 import { useEffect, useState, useMemo, useCallback } from "react";
 import { createPortal } from "react-dom";
@@ -14,6 +15,7 @@ import {
 import { useIndustry } from "@/context/IndustryContext";
 import { useToast } from "@/context/ToastContext";
 import { Loader2, Zap, Target, FileText } from "lucide-react";
+import { StudentSkillEndorseSection } from "@/components/dashboards/industry/StudentSkillEndorseSection";
 
 const container: Variants = {
   hidden: { opacity: 0 },
@@ -307,13 +309,14 @@ export default function PipelineTabContent() {
 
     try {
       setUpdateStatusLoading(true);
-      await updateApplicationStatus(selectedCandidate.id, selectedStatus);
+      const response = await updateApplicationStatus(selectedCandidate.id, selectedStatus);
+      checkApplicationResponse(response, "Failed to update status");
       await fetchApplications(companyName, opportunityType, selectedSubFilter);
       setSelectedCandidate(prev => prev ? { ...prev, status: selectedStatus } : null);
       showToast(`Status updated to ${selectedStatus}`, "success");
       setIsModalOpen(false);
     } catch (err: any) {
-      showToast(err?.message || "Failed to update status", "error");
+      showToast(applicationError(err, "Failed to update status"), "error");
       console.error(err);
     } finally {
       setUpdateStatusLoading(false);
@@ -634,7 +637,12 @@ export default function PipelineTabContent() {
                       </div>
                     </div>
                   )}
-                  
+
+                  <StudentSkillEndorseSection
+                    studentEmail={studentDetails?.name || studentDetails?.email_id || selectedCandidate?.studentEmail}
+                    companyName={industryData?.company_name || ""}
+                  />
+
                   <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm mt-4">
                      <h3 className="text-[11px] font-bold text-slate-800 uppercase tracking-widest text-left flex items-center gap-2 mb-4">
                        <Target className="w-4 h-4 text-purple-500" /> Update Pipeline Status

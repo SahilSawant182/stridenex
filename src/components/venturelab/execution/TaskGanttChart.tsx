@@ -253,7 +253,7 @@ export default function TaskGanttChart({
             {rows.map((r) => {
               if (r.kind === "ms") {
                 const pct = Math.round(r.m?.completion_percent ?? 0);
-                const label = r.m ? r.m.title : "Other tasks";
+                const label = r.m ? r.m.title : r.tasks.every((t) => t.task_scope === "Gate") ? "Gate tasks" : "Other tasks";
                 const s = r.tasks.map((t) => spans.get(t.name)!);
                 const start = Math.min(...s.map((x) => x.start));
                 const end = Math.max(...s.map((x) => x.end));

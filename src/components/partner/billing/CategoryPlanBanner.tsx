@@ -105,9 +105,9 @@ export default function CategoryPlanBanner({
 
   const activePlanPrice = Number(
     categoryInfo?.active_commission_plan_price ??
-      summary?.active_commission_plan_price ??
-      categoryInfo?.flat_reward_amount ??
-      15
+    summary?.active_commission_plan_price ??
+    categoryInfo?.flat_reward_amount ??
+    15
   );
 
   const currentTier = categoryInfo?.current_tier || summary?.current_tier;
@@ -142,8 +142,8 @@ export default function CategoryPlanBanner({
   // Tier progress math
   const totalReferrals = Number(
     categoryInfo?.total_referrals ??
-      summary?.total_referrals_lifetime ??
-      0
+    summary?.total_referrals_lifetime ??
+    0
   );
   const isTopTier = isTiered && (nextTier === null || nextTier === undefined);
 
@@ -173,12 +173,12 @@ export default function CategoryPlanBanner({
                   Current Active Billing Plan &amp; Rate
                 </span>
                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                  <CheckCircle2 className="w-3 h-3 text-emerald-600" />
+                  <CheckCircle2 className="w-3 h-3 text-emerald-600" /> 
                   Active
                 </span>
               </div>
               <h2 className="text-xl sm:text-2xl font-extrabold text-slate-900 tracking-tight mt-0.5">
-                {categoryName}
+                {categoryName}  
               </h2>
             </div>
           </div>

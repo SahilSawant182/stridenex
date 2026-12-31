@@ -1,556 +1,297 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
-import { createPortal } from "react-dom";
-import { motion } from "framer-motion";
-import {
-  Loader2,
-  Search,
-  Building2,
-  Calendar,
-  DollarSign,
-  Award,
-  Briefcase,
-  GraduationCap,
-  Clock,
-  Check,
-  X
-} from "lucide-react";
-import { BaseCard } from "@/components/dashboards/shared/BaseCard";
-import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
-import { Input } from "@/components/ui/input";
-import Dropdown from "@/components/ui/Dropdown";
-import { BASE_URL } from "@/services/api.services";
-import { getCampusDriveList, applyCampusDrive, getStudentByEmail } from "@/services/student.services";
+import { useState } from "react";
+import { CalendarDays, CheckCircle2, Clock, Loader2, Search, X } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
-import StatsWidget from "@/components/dashboards/widgets/StatsWidget";
+import { useToast } from "@/context/ToastContext";
+import { useOpportunityPage } from "@/hooks/useOpportunityPage";
+import { applyCampusDrive, getCampusDriveList } from "@/services/student.services";
+import { BASE_URL } from "@/services/api.services";
+import { applicationError, applicationStage, checkApplicationResponse } from "@/utils/opportunity";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogClose, DialogContent, DialogDescription, DialogOverlay, DialogPortal, DialogTitle, DialogTrigger } from "@radix-ui/react-dialog";
+import { BaseCard } from "../shared/BaseCard";
+import { Badge } from "@/components/ui/badge";
+import Dropdown from "@/components/ui/Dropdown";
+import { Pagination } from "@/components/ui/Pagination";
+import { ApplicationHistory, OpportunityViews } from "./ApplicationHistory";
+import { driveDate, driveSkills } from "./CampusDriveDetails";
 
-const container = {
-  hidden: { opacity: 0 },
-  show: {
-    opacity: 1,
-    transition: {
-      staggerChildren: 0.1
-    }
-  }
+type Drive = {
+  name: string;
+  company_name?: string;
+  company?: string;
+  industry_name?: string;
+  industry?: string;
+  job_title?: string;
+  role?: string;
+  college?: string;
+  college_name?: string;
+  status: string;
+  applied_status?: string;
+  application_id?: string;
+  drive_date?: string;
+  registration_deadline?: string;
+  registeration_deadline?: string;
+  can_apply?: boolean | number | string;
+  is_eligible?: boolean | number | string;
+  ineligibility_reasons?: string[] | string;
+  criteria?: string;
+  backlog?: number;
+  package_offered?: string;
+  required_skills?: unknown;
+  required_skill?: unknown;
+  description?: string;
+  branches?: string[];
 };
 
-const item = {
-  hidden: { opacity: 0, y: 20 },
-  show: { opacity: 1, y: 0 }
-};
+function registration(drive: Drive) {
+  const applied = applicationStage(drive.applied_status) || (drive.application_id ? "Applied" : null);
+  const eligible = !["false", "0"].includes(String(drive.is_eligible));
+  const open = drive.status === "Registrations Open";
+  const allowed = open && !applied && eligible && ["true", "1"].includes(String(drive.can_apply));
+  const reasons = drive.ineligibility_reasons;
+  const reason = Array.isArray(reasons) ? reasons.join(" · ") : reasons;
+  const label = applied || (!open ? drive.status : !eligible ? "Not eligible" : allowed ? "Apply Now" : "Unavailable");
+  return { allowed, label, reason: !applied && !allowed ? reason : null };
+}
+
+function DriveCard({ drive, busy, apply }: {
+  drive: Drive; busy: string | null; apply: (drive: Drive) => void;
+}) {
+  const title = drive.job_title || drive.role || "Campus placement drive";
+  const company = drive.company_name || drive.company || drive.industry_name || drive.industry;
+  const deadline = driveDate(drive.registration_deadline || drive.registeration_deadline);
+  const { allowed, label, reason } = registration(drive);
+  const open = drive.status === "Registrations Open";
+  const skills = driveSkills(drive.required_skills ?? drive.required_skill).split(",").map(skill => skill.trim()).filter(Boolean);
+  const description = drive.description?.replace(/<[^>]*>/g, " ").trim();
+  const college = drive.college_name || drive.college;
+  const date = driveDate(drive.drive_date);
+  const facts = [
+    ["Drive date", date], ["Registration deadline", deadline],
+    ["Package offered", drive.package_offered], ["Criteria", drive.criteria],
+    ["Backlogs allowed", drive.backlog], ["College", college],
+    ["Branches", String(drive.branches ?? "")],
+  ].filter(([, value]) => value != null && value !== "");
+  const avatar = (
+    <span aria-hidden className="grid size-12 shrink-0 place-items-center rounded-xl border border-orange-100 bg-orange-50 text-lg font-bold text-orange-600 shadow-sm">
+      {title[0].toUpperCase()}
+    </span>
+  );
+  const statusBadge = (
+    <Badge variant="outline" className={`text-[10px] font-bold ${open
+      ? "border-emerald-100 bg-emerald-50 text-emerald-700"
+      : drive.status === "Closed" ? "border-red-100 bg-red-50 text-red-700" : "border-slate-200 bg-slate-50 text-slate-600"}`}>
+      {drive.status}
+    </Badge>
+  );
+  const skillTags = (limit = skills.length) => (
+    <div className="flex flex-wrap gap-1.5">
+      {skills.slice(0, limit).map((skill, index) => (
+        <span key={index} className="max-w-full break-words rounded-md border border-sky-200 bg-sky-50 px-2 py-0.5 text-[11px] font-semibold text-sky-700">{skill}</span>
+      ))}
+      {skills.length > limit && <span className="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-semibold text-slate-500">+{skills.length - limit} more</span>}
+    </div>
+  );
+  const warning = reason && <p className="rounded-xl bg-amber-50 p-3 text-xs font-medium text-amber-900">{reason}</p>;
+  const applyButton = (
+    <Button type="button" disabled={!allowed || !!busy} onClick={() => apply(drive)}
+      className="h-10 rounded-xl bg-orange-500 px-5 text-xs font-bold text-white shadow-sm hover:bg-orange-600 disabled:bg-slate-100 disabled:text-slate-600 disabled:opacity-100">
+      {busy === drive.name ? <Loader2 className="size-4 animate-spin" aria-label="Applying" /> : label}
+    </Button>
+  );
+  return (
+    <BaseCard className="flex h-full min-w-0 flex-col gap-4 border-slate-200 hover:shadow-lg">
+      <div className="flex items-start gap-3">
+        {avatar}
+        <div className="min-w-0 flex-1 break-words">
+          <h2 className="line-clamp-2 font-bold leading-snug text-slate-800">{title}</h2>
+          {company && <p className="mt-1 text-xs font-medium text-slate-500">{company}</p>}
+        </div>
+      </div>
+      <div className="flex flex-wrap gap-2">
+        {statusBadge}
+        {drive.package_offered && <Badge variant="outline" className="border-emerald-200 bg-emerald-50 text-[10px] font-bold text-emerald-700">Package · {drive.package_offered}</Badge>}
+        {drive.criteria && <Badge variant="outline" className="border-purple-200 bg-purple-50 text-[10px] font-bold text-purple-700">{drive.criteria}</Badge>}
+      </div>
+      <div className="space-y-2 text-xs font-medium text-slate-600">
+        {date && <p className="flex items-center gap-2"><CalendarDays size={14} className="shrink-0 text-slate-400" /> Drive · {date}</p>}
+        {deadline && <p className="flex items-center gap-2 text-orange-700"><Clock size={14} className="shrink-0" /> Apply by {deadline}</p>}
+      </div>
+      {description && <p className="line-clamp-2 break-words text-xs font-medium leading-relaxed text-slate-600">{description}</p>}
+      {!!skills.length && skillTags(3)}
+      {warning}
+      <div className="mt-auto flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-4">
+        <Dialog>
+          <DialogTrigger className="min-h-10 text-xs font-bold uppercase tracking-wider text-slate-500 hover:text-slate-800">
+            View Details
+          </DialogTrigger>
+          <DialogPortal>
+            <DialogOverlay className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-sm" />
+            <DialogContent className="fixed left-1/2 top-1/2 z-50 flex max-h-[90dvh] w-[calc(100%-2rem)] max-w-lg -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-3xl border border-slate-100 bg-white shadow-2xl focus:outline-none">
+              <header className="flex items-start gap-3 border-b border-slate-100 bg-slate-50/50 p-4 sm:p-6">
+                {avatar}
+                <div className="min-w-0 flex-1 break-words">
+                  <DialogTitle className="font-extrabold leading-tight text-slate-800">{title}</DialogTitle>
+                  <DialogDescription className="mb-2 mt-1 text-xs font-semibold text-slate-500">{company || college || "Campus drive"}</DialogDescription>
+                  {statusBadge}
+                </div>
+                <DialogClose aria-label="Close details" className="grid size-8 shrink-0 place-items-center rounded-full border border-slate-200 bg-white text-slate-500 hover:bg-slate-100">
+                  <X size={16} />
+                </DialogClose>
+              </header>
+              <div className="min-h-0 space-y-5 overflow-y-auto p-4 sm:p-6">
+                <dl className="grid grid-cols-2 gap-3">
+                  {facts.map(([key, value]) => (
+                    <div key={key} className="rounded-xl border border-slate-100 bg-slate-50/50 p-3">
+                      <dt className="text-[10px] font-bold uppercase tracking-wider text-slate-500">{key}</dt>
+                      <dd className="mt-1 break-words text-sm font-bold text-slate-700">{value}</dd>
+                    </div>
+                  ))}
+                </dl>
+                {!!skills.length && <section>
+                  <h3 className="mb-2 text-xs font-bold uppercase tracking-wider text-slate-500">Required Skills</h3>
+                  {skillTags()}
+                </section>}
+                {description && <section>
+                  <h3 className="mb-2 text-xs font-bold uppercase tracking-wider text-slate-500">Drive Description</h3>
+                  <p className="whitespace-pre-line break-words text-sm leading-relaxed text-slate-700">{description}</p>
+                </section>}
+                {warning}
+              </div>
+              <footer className="flex flex-wrap items-center justify-end gap-3 border-t border-slate-100 bg-slate-50/50 px-5 py-4">
+                <DialogClose asChild><Button variant="outline" className="h-10 rounded-xl">Close</Button></DialogClose>
+                {applyButton}
+              </footer>
+            </DialogContent>
+          </DialogPortal>
+        </Dialog>
+        {applyButton}
+      </div>
+    </BaseCard>
+  );
+}
 
 export default function CampusDrivesTabContent() {
   const { currentUser } = useAuth();
-  const [drives, setDrives] = useState<any[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [applying, setApplying] = useState<string | null>(null);
-  const [successfullyApplied, setSuccessfullyApplied] = useState<string[]>([]);
-  const [feedback, setFeedback] = useState<{ type: "success" | "error"; message: string } | null>(null);
-  const [selectedDrive, setSelectedDrive] = useState<any>(null);
-  const [showDetails, setShowDetails] = useState(false);
+  return currentUser ? <StudentDrives key={currentUser} user={currentUser} /> : <p>Sign in to view campus drives.</p>;
+}
+
+function StudentDrives({ user }: { user: string }) {
+  const { showToast } = useToast();
   const [search, setSearch] = useState("");
-  const [studentCollege, setStudentCollege] = useState("");
-  const [filterSkill, setFilterSkill] = useState<string[]>([]);
+  const [skills, setSkills] = useState<string[]>([]);
+  const [status, setStatus] = useState("All");
+  const [applying, setApplying] = useState<string | null>(null);
 
-  useEffect(() => {
-    // Load successfully applied drive IDs from localStorage
-    if (typeof window !== "undefined") {
-      try {
-        const saved = localStorage.getItem(`applied_campus_drives_${currentUser}`);
-        if (saved) {
-          setSuccessfullyApplied(JSON.parse(saved));
-        }
-      } catch (err) {
-        console.error("Error loading applied drives from localStorage:", err);
-      }
-    }
-  }, [currentUser]);
+  const page = useOpportunityPage("Campus Drive", user, [search, skills, status], (offset, size) =>
+    getCampusDriveList({
+      required_skill: skills.join(",") || undefined, search: search.trim(), status,
+      limit_start: offset, limit_page_length: size,
+    })
+  );
 
-  useEffect(() => {
-    if (currentUser) {
-      getStudentByEmail(currentUser).then(res => {
-        const studentData = res?.data?.data || res?.message?.data || res?.data || res;
-        if (studentData?.college) {
-          setStudentCollege(studentData.college);
-        }
-      }).catch(err => console.error("Error fetching student profile:", err));
-    }
-  }, [currentUser]);
-
-  useEffect(() => {
-    const delayDebounceFn = setTimeout(() => {
-      if (currentUser) {
-        fetchDrives();
-      }
-    }, 500);
-    return () => clearTimeout(delayDebounceFn);
-  }, [currentUser, studentCollege, filterSkill]);
-
-  const fetchDrives = async () => {
+  async function apply(drive: Drive) {
+    if (!registration(drive).allowed || applying) return;
+    setApplying(drive.name);
     try {
-      setLoading(true);
-      const response = await getCampusDriveList({ 
-        student: currentUser || undefined,
-        college: studentCollege || undefined,
-        required_skill: filterSkill.length > 0 ? filterSkill.join(",") : undefined
+      const response = await applyCampusDrive({
+        drive: drive.name, remarks: "Applying to campus drive.",
       });
-      let drivesArray = response?.data?.drives || response?.message?.data?.drives || response?.message?.drives || response?.drives;
-      
-      if (!drivesArray) {
-        if (Array.isArray(response?.data)) drivesArray = response.data;
-        else if (Array.isArray(response?.message?.data)) drivesArray = response.message.data;
-        else if (Array.isArray(response?.message)) drivesArray = response.message;
-        else if (Array.isArray(response)) drivesArray = response;
+      const fallback = "Could not submit your campus drive application.";
+      checkApplicationResponse(response, fallback);
+      const result = typeof response.message === "object" ? response.message : response;
+      if (!result?.success && Number(result?.status ?? response.status) !== 200 &&
+          !/^success$/i.test(result?.status) && !/\bsuccessfully\b/i.test(result?.message)) {
+        throw new Error(applicationError(response, fallback));
       }
-      
-      const driveList = Array.isArray(drivesArray) ? drivesArray.map((d: any) => ({
-        ...d,
-        company: d.industry_name || d.industry || d.company,
-        role: d.job_title || d.role,
-        branch: d.college || d.branch
-      })) : [];
-      
-      setDrives(driveList);
-    } catch (err) {
-      console.error("Error fetching campus drives:", err);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleApply = async (drive: any) => {
-    if (!currentUser) {
-      alert("Authentication Required: Please log in to apply for campus drives.");
-      return;
-    }
-
-    try {
-      setApplying(drive.name);
-      const payload = {
-        student: currentUser,
-        drive: drive.name,
-        remarks: "Applying to campus drive."
-      };
-
-      const response = await applyCampusDrive(payload);
-
-      // Check if successful (or duplicate warning 409)
-      const isSuccess = response && (response.status === 200 || response.status === "200" || response.message?.status === 200 || response.message?.message?.includes("success"));
-      const errMsg = response && typeof response.message === "object"
-        ? response.message.message
-        : response?.message;
-
-      if (isSuccess || (errMsg && errMsg.toLowerCase().includes("already applied"))) {
-        setDrives(prev => prev.map(d => d.name === drive.name ? { ...d, applied_status: "Applied" } : d));
-        setFeedback({
-          type: "success",
-          message: isSuccess 
-            ? `Successfully applied for Campus Drive with ${drive.company || drive.name}!`
-            : "You have already applied for this campus drive."
-        });
-      } else {
-        setFeedback({
-          type: "error",
-          message: errMsg || "Failed to apply. Please try again."
-        });
-      }
-      setTimeout(() => setFeedback(null), 5000);
-    } catch (err: any) {
-      console.error("Application error:", err);
-      setFeedback({
-        type: "error",
-        message: err?.message || "Something went wrong. Please try again."
-      });
-      setTimeout(() => setFeedback(null), 5000);
+      showToast("Campus drive application submitted.", "success");
+    } catch (error) {
+      showToast(applicationError(error, "Could not apply. Please try again."), "error");
     } finally {
       setApplying(null);
+      page.refresh();
     }
-  };
-
-  // Filter drives based on search
-  const filteredDrives = drives.filter(drive => {
-    const query = search.toLowerCase();
-    const company = (drive.company || "").toLowerCase();
-    const designation = (drive.job_title || drive.role || "").toLowerCase();
-    const branch = (drive.branch || "").toLowerCase();
-    return company.includes(query) || designation.includes(query) || branch.includes(query);
-  });
-
-  // Calculate statistics
-  const statsData = [
-    {
-      id: 1,
-      title: "ACTIVE DRIVES",
-      value: drives.filter(d => d.status !== "Closed").length.toString(),
-      icon: Briefcase,
-      iconBg: "bg-blue-50",
-      iconColor: "text-blue-600"
-    },
-    {
-      id: 2,
-      title: "APPLIED DRIVES",
-      value: drives.filter(d => d.applied_status && d.applied_status !== "Not Applied").length.toString(),
-      icon: Check,
-      iconBg: "bg-emerald-50",
-      iconColor: "text-emerald-600"
-    },
-    {
-      id: 3,
-      title: "UPCOMING DRIVES",
-      value: drives.filter(d => d.status === "Registrations Open").length.toString(),
-      icon: Calendar,
-      iconBg: "bg-purple-50",
-      iconColor: "text-purple-600"
-    },
-    {
-      id: 4,
-      title: "TOTAL DRIVES",
-      value: drives.length.toString(),
-      icon: Award,
-      iconBg: "bg-orange-50",
-      iconColor: "text-orange-600"
-    }
-  ];
-
-  if (loading && drives.length === 0) {
-    return (
-      <div className="flex flex-col items-center justify-center min-h-[400px] space-y-4">
-        <Loader2 className="w-10 h-10 text-orange-500 animate-spin" />
-        <p className="text-slate-500 font-medium">Fetching college campus drives...</p>
-      </div>
-    );
   }
 
+  const { history, loading, error, items, totalCount, statusCounts, pagination, refresh } = page;
+  const stats = [
+    { title: "Registrations Open", count: statusCounts["Registrations Open"], icon: CalendarDays, color: "bg-emerald-50 text-emerald-600" },
+    { title: "Closed", count: statusCounts.Closed, icon: Clock, color: "bg-orange-50 text-orange-600" },
+    { title: "Completed", count: statusCounts.Completed, icon: CheckCircle2, color: "bg-purple-50 text-purple-600" },
+  ].filter(stat => stat.count != null);
+  const filtered = search || skills.length || status !== "All";
   return (
-    <motion.div
-      variants={container}
-      initial="hidden"
-      animate="show"
-      className="space-y-6"
-    >
-      {feedback && (
-        <motion.div
-          initial={{ opacity: 0, y: -20 }}
-          animate={{ opacity: 1, y: 0 }}
-          className={`p-4 rounded-xl border ${
-            feedback.type === "success"
-              ? "bg-emerald-50 border-emerald-200 text-emerald-800"
-              : "bg-red-50 border-red-200 text-red-800"
-          } text-sm font-medium mb-4 flex items-center justify-between shadow-sm`}
-        >
-          <span>{feedback.message}</span>
-          <button onClick={() => setFeedback(null)} className="ml-4 opacity-50 hover:opacity-100">×</button>
-        </motion.div>
-      )}
-
-      {/* Header Section */}
-      <motion.div variants={item} className="flex flex-col md:flex-row items-center justify-between gap-4 px-1">
-        <div className="text-center md:text-left flex-1">
-          <h1 className="text-xl md:text-2xl font-bold text-slate-900 tracking-tight">College Campus Drives</h1>
-          <p className="text-xs md:text-sm text-slate-500 font-medium mt-1 opacity-90 font-outfit">
-            Participate and apply in active campus placement drives organized by your institution
-          </p>
-        </div>
-
-        {/* Filter Fields */}
-        <div className="flex flex-wrap items-center gap-3">
-
-          <div className="w-full md:w-48 z-10">
-            <Dropdown
-              id="skill-filter"
-              modalTitle="Skills"
-              placeholder="Filter by Skill"
+    <div className="space-y-6">
+      <OpportunityViews {...history} />
+      {history.showHistory ? (
+        <ApplicationHistory {...page} />
+      ) : (
+        <section className="space-y-5">
+          <header className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <div className="flex flex-wrap items-center gap-2.5">
+                <h1 className="text-xl font-bold tracking-tight text-slate-900 md:text-2xl">Campus Drives</h1>
+                {!loading && !error && (
+                  <button type="button" onClick={() => setStatus("All")} title="Show all drive statuses"
+                    className="inline-flex items-center gap-1.5 rounded-full border border-blue-100 bg-blue-50 px-3 py-1 text-xs font-medium text-blue-700 hover:bg-blue-100">
+                    Total Drives <strong className="tabular-nums">{totalCount}</strong>
+                  </button>
+                )}
+              </div>
+              <p className="mt-1 text-sm font-medium text-slate-500">Explore placement opportunities at your college and check your eligibility.</p>
+            </div>
+            {!!filtered && <button className="text-sm font-semibold text-orange-700"
+              onClick={() => { setSearch(""); setSkills([]); setStatus("All"); }}>Reset filters</button>}
+          </header>
+          <div className="grid gap-3 md:grid-cols-3">
+            <label className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 focus-within:border-orange-500">
+              <Search size={16} className="shrink-0 text-slate-500" />
+              <input type="search" aria-label="Search campus drives" placeholder="Search by title or company"
+                className="h-11 min-w-0 flex-1 text-sm outline-none" value={search} onChange={event => setSearch(event.target.value)} />
+            </label>
+            <Dropdown id="skill-filter" modalTitle="Skills" placeholder="Filter by skill"
               endpoint={`${BASE_URL}method/stridenex_app.api_stridenex_app.college.master.get_master_data`}
               params={{ doctype: "Skill" }}
-              mapOptions={(data: any) => data.map((item: any) => ({
-                value: item.name,
-                label: item.name
-              }))}
-              value={filterSkill}
-              onChange={setFilterSkill}
-              multiSelect={true}
-              searchable={true}
-            />
+              mapOptions={(data: { name: string }[]) => data.map(skill => ({ value: skill.name, label: skill.name }))}
+              value={skills} onChange={setSkills} multiSelect searchable />
+            <select aria-label="Drive status" className="h-11 rounded-xl border border-slate-200 bg-white px-3 text-sm"
+              value={status} onChange={event => setStatus(event.target.value)}>
+              <option value="All">All statuses</option>
+              {["Registrations Open", "Closed", "Completed"].map(stage => <option key={stage}>{stage}</option>)}
+            </select>
           </div>
-          <div className="relative w-full md:w-64">
-            <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
-            <Input
-              type="text"
-              placeholder="Search drives or roles..."
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              className="pl-10 h-11 bg-white border-slate-200 rounded-xl text-sm font-medium text-slate-800 placeholder:text-slate-400 focus-visible:ring-orange-500 focus-visible:border-orange-500 shadow-sm"
-            />
-          </div>
-        </div>
-      </motion.div>
-
-      {/* Stats Grid */}
-      <motion.div variants={item} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        {statsData.map((stat) => (
-          <StatsWidget
-            key={stat.id}
-            title={stat.title}
-            data={{
-              value: stat.value,
-              icon: stat.icon,
-              iconBg: stat.iconBg,
-              iconColor: stat.iconColor
-            }}
-          />
-        ))}
-      </motion.div>
-
-      {/* Drives Grid */}
-      {filteredDrives.length === 0 ? (
-        <div className="text-center py-16 bg-white border border-slate-100 rounded-2xl shadow-sm">
-          <Building2 className="w-12 h-12 text-slate-300 mx-auto mb-3" />
-          <p className="text-slate-500 font-medium text-sm">No campus drives found matching your search.</p>
-        </div>
-      ) : (
-        <motion.div variants={item} className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-          {filteredDrives.map((drive, idx) => {
-            const hasApplied = drive.applied_status && drive.applied_status !== "Not Applied";
-            const isClosed = drive.status?.toLowerCase() === "closed";
-            const roleTitle = drive.job_title || drive.role || "Special Placement Drive";
-            const rawPackage = drive.package_offered || drive.package || "As per industry";
-            const formattedPackage = !isNaN(Number(rawPackage)) ? `${rawPackage} LPA` : rawPackage;
-
-            return (
-              <BaseCard
-                key={drive.name || idx}
-                padding="none"
-                className="h-full flex flex-col justify-between overflow-hidden border-slate-200 hover:shadow-lg transition-all group bg-white shadow-sm"
-              >
-                <div className="p-5 flex-1 flex flex-col justify-between">
-                  <div>
-                    {/* Header */}
-                    <div className="flex items-start justify-between mb-3">
-                      <div className="flex items-center gap-3">
-                        <div className="w-12 h-12 rounded-xl bg-violet-50 border border-violet-100 flex items-center justify-center text-lg font-bold text-violet-600 group-hover:scale-105 transition-transform shadow-sm">
-                          {(drive.company || drive.name || "C")[0]}
-                        </div>
-                        <div>
-                          <h3 className="font-bold text-slate-800 line-clamp-1">{roleTitle}</h3>
-                          <p className="text-xs text-slate-500 font-medium">{drive.company || "Industry Partner"}</p>
-                          {drive.college && (
-                            <p className="text-[10px] text-slate-400 font-medium mt-0.5 flex items-center gap-1 line-clamp-1">
-                              <Building2 className="w-3 h-3 shrink-0" />
-                              {drive.college}
-                            </p>
-                          )}
-                        </div>
-                      </div>
-                      <Badge className={`${
-                        hasApplied 
-                          ? "bg-emerald-50 text-emerald-600 border-emerald-100"
-                          : isClosed
-                            ? "bg-red-50 text-red-600 border-red-100"
-                            : "bg-blue-50 text-blue-600 border-blue-100"
-                      } rounded-full text-[9px] px-2 py-0.5 font-bold border`}>
-                        {hasApplied ? drive.applied_status : isClosed ? "Closed" : "Active"}
-                      </Badge>
-                    </div>
-
-                    {drive.description && (
-                      <p className="text-xs text-slate-500 mt-2 mb-1 line-clamp-2">{drive.description.replace(/<[^>]*>/g, '')}</p>
-                    )}
-
-                    {/* Metadata Badges */}
-                    <div className="grid grid-cols-2 gap-3 my-4 p-3 bg-slate-50 rounded-xl text-xs font-medium text-slate-600 border border-slate-100">
-                      <div className="flex items-center gap-2">
-                        <DollarSign className="w-3.5 h-3.5 text-slate-400" />
-                        <span className="truncate">{formattedPackage}</span>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <Clock className="w-3.5 h-3.5 text-slate-400" />
-                        <span className="truncate">{drive.job_type || "Full-Time"}</span>
-                      </div>
-                      <div className="flex items-center gap-2 col-span-2">
-                        <GraduationCap className="w-3.5 h-3.5 text-slate-400" />
-                        <span className="truncate">Criteria: {drive.criteria || "All students eligible"}</span>
-                      </div>
-                    </div>
-
-                    {/* Branch and Date Info */}
-                    <div className="space-y-2 mt-3">
-                      <div className="flex items-center justify-between text-xs font-semibold text-slate-500">
-                        <span>Drive Date</span>
-                        <span className="text-slate-800">{drive.drive_date ? drive.drive_date.split(" ")[0] : "TBD"}</span>
-                      </div>
-                      <div className="flex items-center justify-between text-xs font-semibold text-slate-500">
-                        <span>Registration Deadline</span>
-                        <span className="text-red-500">{drive.registeration_deadline ? drive.registeration_deadline.split(" ")[0] : "TBD"}</span>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Actions */}
-                  <div className="mt-5 pt-4 border-t border-slate-100 flex items-center justify-between gap-3">
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => {
-                        setSelectedDrive(drive);
-                        setShowDetails(true);
-                      }}
-                      className="flex-1 rounded-xl h-10 text-xs font-bold border-slate-200 text-slate-600 hover:bg-slate-50 hover:text-slate-800"
-                    >
-                      View Details
-                    </Button>
-
-                    <Button
-                      size="sm"
-                      disabled={hasApplied || isClosed || applying === drive.name}
-                      onClick={() => handleApply(drive)}
-                      className={`flex-1 rounded-xl h-10 text-xs font-bold shadow-sm transition-all ${
-                        hasApplied
-                          ? "bg-emerald-100 text-emerald-700 hover:bg-emerald-100 cursor-not-allowed border border-emerald-200"
-                          : isClosed
-                          ? "bg-slate-100 text-slate-400 cursor-not-allowed border border-slate-200"
-                          : "bg-orange-500 text-white hover:bg-orange-600"
-                      }`}
-                    >
-                      {applying === drive.name ? (
-                        <Loader2 className="w-4 h-4 animate-spin" />
-                      ) : hasApplied ? (
-                        "Applied"
-                      ) : (
-                        "Apply Now"
-                      )}
-                    </Button>
-                  </div>
-                </div>
-              </BaseCard>
-            );
-          })}
-        </motion.div>
-      )}
-
-      {/* Details Dialog */}
-      {showDetails && selectedDrive && createPortal(
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm animate-in fade-in">
-          
-          <motion.div
-            initial={{ scale: 0.95, opacity: 0 }}
-            animate={{ scale: 1, opacity: 1 }}
-            className="w-full max-w-lg bg-white rounded-2xl shadow-xl overflow-hidden border border-slate-100 flex flex-col"
-          >
-            <div className="p-6 flex-1 overflow-y-auto space-y-4">
-              <div className="flex justify-between items-start">
-                <div className="flex gap-4">
-                  <div className="w-12 h-12 rounded-xl bg-violet-50 border border-violet-100 flex items-center justify-center text-lg font-bold text-violet-600">
-                    {(selectedDrive.company || selectedDrive.name || "C")[0]}
-                  </div>
-                  <div>
-                    <h2 className="text-lg font-bold text-slate-800">{selectedDrive.job_title || selectedDrive.role || "Placement Drive"}</h2>
-                    <p className="text-sm font-semibold text-slate-500">{selectedDrive.company || "Industry Partner"}</p>
-                  </div>
-                </div>
-                <button
-                  onClick={() => setShowDetails(false)}
-                  className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-50 transition-colors"
-                >
-                  <X className="w-5 h-5" />
-                </button>
-              </div>
-
-              <div className="grid grid-cols-2 gap-4 mt-4 p-4 bg-slate-50 rounded-xl border border-slate-100 text-sm font-medium text-slate-700">
-                <div>
-                  <p className="text-xs text-slate-400 font-semibold uppercase tracking-wider">Package Offered</p>
-                  <p className="mt-0.5 font-bold text-slate-800">{!isNaN(Number(selectedDrive.package_offered || selectedDrive.package)) ? `${selectedDrive.package_offered || selectedDrive.package} LPA` : (selectedDrive.package_offered || selectedDrive.package || "As per industry")}</p>
-                </div>
-                <div>
-                  <p className="text-xs text-slate-400 font-semibold uppercase tracking-wider">Job Type</p>
-                  <p className="mt-0.5 font-bold text-slate-800">{selectedDrive.job_type || "Full-Time"}</p>
-                </div>
-                <div>
-                  <p className="text-xs text-slate-400 font-semibold uppercase tracking-wider">Passing Year</p>
-                  <p className="mt-0.5 font-bold text-slate-800">{selectedDrive.passing_year || "2026 Batch"}</p>
-                </div>
-                <div>
-                  <p className="text-xs text-slate-400 font-semibold uppercase tracking-wider">Status</p>
-                  <p className="mt-0.5 font-bold text-slate-800">{(selectedDrive.applied_status && selectedDrive.applied_status !== "Not Applied") ? selectedDrive.applied_status : (selectedDrive.status || "Active")}</p>
-                </div>
-              </div>
-
-              <div className="space-y-2">
-                <h3 className="text-xs font-bold text-slate-400 uppercase tracking-wider">Academic Eligibility</h3>
-                <p className="text-sm text-slate-700 font-semibold p-3 bg-orange-50/50 border border-orange-100 rounded-xl">
-                  {selectedDrive.criteria || "All students are eligible to apply."}
-                </p>
-              </div>
-
-              {selectedDrive.description && (
-                <div className="space-y-2">
-                  <h3 className="text-xs font-bold text-slate-400 uppercase tracking-wider">Description</h3>
-                  <p className="text-sm text-slate-700 font-semibold p-3 bg-blue-50/50 border border-blue-100 rounded-xl whitespace-pre-wrap">
-                    {selectedDrive.description.replace(/<[^>]*>/g, '')}
-                  </p>
-                </div>
-              )}
-
-              {selectedDrive.required_skill && (
-                <div className="space-y-2">
-                  <h3 className="text-xs font-bold text-slate-400 uppercase tracking-wider">Required Skills</h3>
-                  <div className="flex flex-wrap gap-1.5">
-                    {(Array.isArray(selectedDrive.required_skill)
-                      ? selectedDrive.required_skill.map((s: any) => (typeof s === 'string' ? s : s.skill)).filter(Boolean)
-                      : String(selectedDrive.required_skill).split(",")
-                    ).map((s: string, i: number) => (
-                      <Badge key={i} className="bg-slate-100 text-slate-700 border-none rounded-lg text-xs font-medium px-2.5 py-1">
-                        {s.trim()}
-                      </Badge>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {selectedDrive.branches && (
-                <div className="space-y-2">
-                  <h3 className="text-xs font-bold text-slate-400 uppercase tracking-wider">Eligible Branches</h3>
-                  <div className="flex flex-wrap gap-1.5">
-                    {String(selectedDrive.branches).split(",").map((b: string, i: number) => (
-                      <Badge key={i} className="bg-blue-50 text-blue-700 border-blue-100 rounded-lg text-xs font-medium px-2.5 py-1">
-                        {b.trim()}
-                      </Badge>
-                    ))}
-                  </div>
-                </div>
-              )}
+          {!loading && !error && stats.length > 0 && <div className="flex flex-wrap gap-4">
+            {stats.map(({ title, count, icon: Icon, color }) => (
+              <button key={title} type="button" aria-pressed={status === title}
+                onClick={() => setStatus(status === title ? "All" : title)}
+                className="flex min-w-[150px] flex-1 max-w-xs items-center gap-3 rounded-2xl border border-slate-200 bg-white p-4 text-left shadow-sm transition-shadow hover:shadow-md aria-pressed:border-orange-300">
+                <span className={`rounded-xl p-3 ${color}`}><Icon size={20} /></span>
+                <span><span className="block text-[10px] font-bold uppercase tracking-wider text-slate-500">{title}</span>
+                  <span className="text-2xl font-black text-slate-800">{count}</span></span>
+              </button>
+            ))}
+          </div>}
+          {loading ? <p role="status">Loading campus drives…</p> : error ? (
+            <div role="alert" className="rounded-xl bg-red-50 p-4 text-sm text-red-800">
+              <p>{error}</p>
+              <button className="mt-2 font-semibold underline" onClick={refresh}>Retry</button>
             </div>
-
-            <div className="p-5 border-t border-slate-100 bg-slate-50 flex items-center justify-end gap-3">
-              <Button
-                variant="outline"
-                onClick={() => setShowDetails(false)}
-                className="rounded-xl h-10 border-slate-200 text-slate-600"
-              >
-                Close
-              </Button>
-              <Button
-                disabled={successfullyApplied.includes(selectedDrive.name) || selectedDrive.status?.toLowerCase() === "closed" || applying === selectedDrive.name}
-                onClick={() => {
-                  handleApply(selectedDrive);
-                  setShowDetails(false);
-                }}
-                className={`rounded-xl h-10 font-bold px-6 ${
-                  successfullyApplied.includes(selectedDrive.name)
-                    ? "bg-emerald-100 text-emerald-700 hover:bg-emerald-100 cursor-not-allowed border border-emerald-200"
-                    : selectedDrive.status?.toLowerCase() === "closed"
-                    ? "bg-slate-100 text-slate-400 cursor-not-allowed border border-slate-200"
-                    : "bg-orange-500 text-white hover:bg-orange-600"
-                }`}
-              >
-                {successfullyApplied.includes(selectedDrive.name) ? "Applied" : "Apply to Drive"}
-              </Button>
-            </div>
-          </motion.div>
-        </div>,
-        document.body
+          ) : !items.length ? (
+            <p className="rounded-2xl border border-dashed bg-white p-10 text-center text-slate-600">
+              {filtered ? "No campus drives match your filters." : "No campus drives are available right now."}
+            </p>
+          ) : (
+            <>
+              <div className="grid gap-5 md:grid-cols-2 lg:grid-cols-3">
+                {items.map(drive => <DriveCard key={drive.name} drive={drive} busy={applying} apply={apply} />)}
+              </div>
+              <Pagination {...pagination} />
+            </>
+          )}
+        </section>
       )}
-    </motion.div>
+    </div>
   );
 }

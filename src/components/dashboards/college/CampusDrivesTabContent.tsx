@@ -246,20 +246,22 @@ export default function CampusDrivesTabContent() {
   const [eligibilityCgpa, setEligibilityCgpa] = useState("");
   const [eligibilityBacklog, setEligibilityBacklog] = useState("");
   const [eligibilityAcademicYear, setEligibilityAcademicYear] = useState("All");
-  const [availableBranches, setAvailableBranches] = useState<string[]>(["CS", "CSE", "ECE", "IT", "ME", "MBA", "Civil", "EE"]);
+  const [availableBranches, setAvailableBranches] = useState<string[]>([]);
 
   // Fetch available branches from master API
   useEffect(() => {
     const fetchBranches = async () => {
       try {
-        const res = await getMasterData("College Department");
+        const res = await getMasterData("College Department", {
+          page_size: 200,
+          fields: ["name", "department_name"],
+        });
         const raw = res?.data ?? res?.message?.data ?? res?.message ?? res;
         const arr = Array.isArray(raw) ? raw : (Array.isArray(raw?.data) ? raw.data : []);
-        if (arr.length > 0) {
-          const names = arr.map((item: any) => item.branch_name || item.branch || item.name || String(item)).filter(Boolean);
-          const uniqueBranches = Array.from(new Set([...names, "CS", "CSE", "ECE", "IT", "ME", "MBA", "Civil", "EE"]));
-          setAvailableBranches(uniqueBranches);
-        }
+        const names = arr
+          .map((item: any) => item.name || item.department_name || item.branch_name || item.branch || String(item))
+          .filter(Boolean);
+        setAvailableBranches(Array.from(new Set(names)));
       } catch (err) {
         console.error("Failed to fetch branches from master:", err);
       }
@@ -367,11 +369,14 @@ export default function CampusDrivesTabContent() {
       regDeadline: dbDrive.registeration_deadline ? dbDrive.registeration_deadline.split(" ")[0] : "",
       package: dbDrive.package_offered || "",
       type: dbDrive.job_type || "Full-Time",
+      branches: branchesList,
+      rawCriteria: dbDrive.criteria ?? "",
+      backlog: dbDrive.backlog,
       criteria: {
         minCgpa,
         backlogs: maxBacklogs,
         branches,
-        passingYear: dbDrive.passing_year || 2026
+        passingYear: dbDrive.passing_year || new Date().getFullYear()
       },
       designations,
       required_skills,
@@ -535,16 +540,42 @@ export default function CampusDrivesTabContent() {
     }
   };
 
+  const buildDriveEligibilityParams = (drive: any) => {
+    const branch = Array.isArray(drive?.branches)
+      ? drive.branches
+          .map((b: any) => b?.branch_name || b?.branch || b?.department || (typeof b === "string" ? b : ""))
+          .filter(Boolean)
+          .join(",")
+      : (Array.isArray(drive?.criteria?.branches) ? drive.criteria.branches.filter(Boolean).join(",") : "");
+
+    const hasRawCriteria = drive?.rawCriteria !== undefined || typeof drive?.criteria === "string";
+    const cgpa = hasRawCriteria
+      ? String(drive?.rawCriteria ?? drive?.criteria ?? "").match(/[\d.]+/)?.[0] || ""
+      : (drive?.criteria?.minCgpa !== undefined ? drive.criteria.minCgpa : "");
+
+    const hasRawBacklog = "backlog" in (drive || {});
+    const backlog = hasRawBacklog
+      ? (drive?.backlog ?? "")
+      : (drive?.criteria?.backlogs !== undefined ? drive.criteria.backlogs : "");
+
+    return {
+      drive: drive?.name || "",
+      branch,
+      cgpa,
+      backlog,
+    };
+  };
+
   const fetchDriveEligibleStudents = async (driveName: string, drive: any, pageNum: number) => {
     const collegeName = collegeDetails?.name;
     if (!collegeName) return;
     setDriveEligibleLoading(true);
     try {
+      const eligibilityParams = buildDriveEligibilityParams(drive);
       const res = await getEligibleStudents({
+        ...eligibilityParams,
+        drive: eligibilityParams.drive || driveName,
         college: collegeName,
-        branch: drive.criteria?.branches?.[0] || "",
-        cgpa: drive.criteria?.minCgpa !== undefined ? drive.criteria.minCgpa : "",
-        backlog: drive.criteria?.backlogs !== undefined ? drive.criteria.backlogs : "",
         page: pageNum,
         page_size: eligiblePageSize
       });
@@ -576,10 +607,8 @@ export default function CampusDrivesTabContent() {
         getPlacementCounts(collegeName, drive.name),
         getPlacementList(collegeName, drive.name, "Applied"),
         getEligibleStudents({
+          ...buildDriveEligibilityParams(drive),
           college: collegeName,
-          branch: drive.criteria?.branches?.[0] || "",
-          cgpa: drive.criteria?.minCgpa !== undefined ? drive.criteria.minCgpa : "",
-          backlog: drive.criteria?.backlogs !== undefined ? drive.criteria.backlogs : "",
           page: 1,
           page_size: eligiblePageSize
         })
@@ -776,9 +805,11 @@ export default function CampusDrivesTabContent() {
       setTabEligibleLoading(true);
       const collegeName = collegeDetails?.name || collegeDetails?.email || currentUser || "guptateena960@gmail.com";
       const academicYearParam = eligibilityAcademicYear === "All" ? undefined : eligibilityAcademicYear;
+      const selectedDriveName = activeEligibilityDrive?.name || eligibilityDriveId || undefined;
       try {
         const [eligibleRes, nonEligibleRes] = await Promise.allSettled([
           getEligibleStudents({
+            drive: selectedDriveName,
             branch: eligibilityBranchesStr,
             cgpa: eligibilityCgpa,
             backlog: eligibilityBacklog,
@@ -786,6 +817,7 @@ export default function CampusDrivesTabContent() {
             academic_year: academicYearParam
           }),
           getNonEligibleStudents({
+            drive: selectedDriveName,
             branch: eligibilityBranchesStr,
             cgpa: eligibilityCgpa,
             backlog: eligibilityBacklog,
@@ -821,7 +853,7 @@ export default function CampusDrivesTabContent() {
     if (activeSubTab === "eligibility") {
       fetchTabEligibility();
     }
-  }, [eligibilityBranchesStr, eligibilityCgpa, eligibilityBacklog, eligibilityAcademicYear, activeSubTab, collegeDetails, currentUser]);
+  }, [eligibilityBranchesStr, eligibilityCgpa, eligibilityBacklog, eligibilityAcademicYear, eligibilityDriveId, activeSubTab, collegeDetails, currentUser]);
 
   // Filter drives list based on search query
   const filteredDrives = useMemo(() => {
@@ -995,9 +1027,7 @@ export default function CampusDrivesTabContent() {
       required: true,
       colSpan: 2,
       apiEndpoint: "method/stridenex_app.api_stridenex_app.college.master.get_master_data",
-      apiParams: { doctype: "College Department" },
-      allowCustom: true,
-      customPlaceholder: "Enter custom branch..."
+      apiParams: { doctype: "College Department", page_size: 100 }
     },
 
     {
@@ -1394,6 +1424,7 @@ export default function CampusDrivesTabContent() {
     showToast("Preparing eligible students CSV export...", "info");
     try {
       const res = await exportEligibleStudents({
+        drive: activeEligibilityDrive?.name || eligibilityDriveId || undefined,
         branch: eligibilityBranches.join(","),
         cgpa: eligibilityCgpa,
         backlog: eligibilityBacklog,
@@ -1480,13 +1511,6 @@ export default function CampusDrivesTabContent() {
             <p className="text-sm font-semibold text-slate-500">Manage campus drives, eligibility, shortlisting, and offer tracking — end to end</p>
           </div>
           <div className="flex items-center gap-3 shrink-0">
-            <button
-              onClick={() => showToast("Redirecting to Company import pipeline...", "info")}
-              className="bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 font-bold px-4 py-2 h-11 rounded-xl flex items-center gap-2 text-sm shadow-sm transition-all"
-            >
-              <Download className="w-4 h-4 text-slate-400" />
-              Import Companies
-            </button>
             <button
               onClick={() => setIsAddDriveModalOpen(true)}
               className="bg-orange-500 hover:bg-orange-600 text-white font-bold px-5 py-2 h-11 rounded-xl flex items-center gap-2 text-sm shadow-md transition-colors"
@@ -1607,7 +1631,9 @@ export default function CampusDrivesTabContent() {
                     {selectedDrive.company.charAt(0)}
                   </div>
                   <div className="space-y-2">
-                    <h2 className="text-xl font-bold tracking-tight">{selectedDrive.company} — Campus Drive 2025</h2>
+                    <h2 className="text-xl font-bold tracking-tight">
+                      {selectedDrive.company} — Campus Drive {selectedDrive.driveDate ? new Date(selectedDrive.driveDate).getFullYear() : new Date().getFullYear()}
+                    </h2>
                     <p className="text-slate-200 text-sm font-semibold">{selectedDrive.role}</p>
 
                     <div className="flex flex-wrap gap-3 pt-1 text-xs font-semibold text-slate-100">
@@ -2373,10 +2399,10 @@ export default function CampusDrivesTabContent() {
                         label="Branch"
                         placeholder="All Branches"
                         endpoint={`${BASE_URL}method/stridenex_app.api_stridenex_app.college.master.get_master_data`}
-                        params={{ doctype: "College Department" }}
+                        params={{ doctype: "College Department", page_size: 100 }}
                         mapOptions={(data) => data.map((item: any) => ({
-                          value: item.branch_name || item.branch || item.name,
-                          label: item.branch_name || item.branch || item.name
+                          value: item.name || item.department_name || item.branch_name || item.branch,
+                          label: item.department_name || item.branch_name || item.branch || item.name
                         }))}
                         value={eligibilityBranches}
                         onChange={setEligibilityBranches}
@@ -2777,7 +2803,12 @@ export default function CampusDrivesTabContent() {
                   <BaseCard className="border-slate-200 p-5">
                     <h3 className="text-xs font-bold text-slate-400 uppercase tracking-widest mb-6 flex items-center gap-2">
                       <BarChart className="w-4 h-4 text-green-600" />
-                      Placement Funnel 2024–25
+                      Placement Funnel {(() => {
+                        const now = new Date();
+                        const y = now.getFullYear();
+                        const startYr = now.getMonth() >= 3 ? y : y - 1;
+                        return `${startYr}–${String(startYr + 1).slice(-2)}`;
+                      })()}
                     </h3>
                     <div className="space-y-6">
                       {funnelToRender.map((stage, idx) => {
@@ -2907,7 +2938,14 @@ export default function CampusDrivesTabContent() {
                     </div>
                     <div className="mt-5 pt-3 border-t border-slate-100 pb-1">
                       <h2 className="text-2xl font-black text-slate-800">{averageCtcDisplay}</h2>
-                      <p className="text-[10px] text-slate-400 font-semibold uppercase tracking-wider mt-1">Average CTC 2024–25</p>
+                      <p className="text-[10px] text-slate-400 font-semibold uppercase tracking-wider mt-1">
+                        Average CTC {(() => {
+                          const now = new Date();
+                          const y = now.getFullYear();
+                          const startYr = now.getMonth() >= 3 ? y : y - 1;
+                          return `${startYr}–${String(startYr + 1).slice(-2)}`;
+                        })()}
+                      </p>
                     </div>
                   </BaseCard>
                 </div>

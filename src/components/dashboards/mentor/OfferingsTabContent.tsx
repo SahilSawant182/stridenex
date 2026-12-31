@@ -8,6 +8,8 @@ import { useAuth } from "@/context/AuthContext";
 import DashboardDynamicModal, { DynamicField } from "@/components/dashboards/shared/DashboardDynamicModal";
 import { useToast } from "@/context/ToastContext";
 import { Pagination } from "@/components/ui/Pagination";
+import { parseBackendError } from "@/utils/error.utils";
+import VentureReviewSettingsCard from "./VentureReviewSettingsCard";
 
 export default function OfferingsTabContent() {
   const { currentUser } = useAuth();
@@ -77,8 +79,7 @@ export default function OfferingsTabContent() {
       }
     } catch (err: any) {
       console.error("Error creating LMS batch:", err);
-      const errMsg = err?.message || "Failed to create LMS Batch";
-      alert(errMsg);
+      alert(parseBackendError(err, "Failed to create LMS Batch"));
     } finally {
       setBatchLoading(false);
     }
@@ -236,7 +237,7 @@ export default function OfferingsTabContent() {
         }
       }
     } catch (err: any) {
-      setModalError(err?.message || "Failed to save offering");
+      setModalError(parseBackendError(err, "Failed to save offering"));
     } finally {
       setModalLoading(false);
     }
@@ -261,7 +262,7 @@ export default function OfferingsTabContent() {
       await updateMentorOffering(offering.name, payload);
     } catch (err: any) {
       setOfferings(prev => prev.map(o => o.name === offering.name ? { ...o, status: currentStatus } : o));
-      showToast(err?.message || "Failed to update status", "error");
+      showToast(parseBackendError(err, "Failed to update status"), "error");
     }
   };
 
@@ -329,6 +330,8 @@ export default function OfferingsTabContent() {
           <Plus className="w-4 h-4" /> Add Offering
         </button>
       </div>
+
+      <VentureReviewSettingsCard />
 
       {offerings.length === 0 ? (
         <div className="bg-slate-50 rounded-2xl border-2 border-dashed border-slate-200 p-12 text-center">

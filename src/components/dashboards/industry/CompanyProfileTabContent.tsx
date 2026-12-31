@@ -625,7 +625,7 @@ export default function CompanyProfileTabContent() {
 
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
                   {[
-                    { label: "Industry", value: data?.industry_sector || "N/A", icon: Layers, color: "text-blue-500", bg: "bg-blue-50" },
+                    { label: "Industry", value: data?.industry_sector || data?.other_industry_sector || "N/A", icon: Layers, color: "text-blue-500", bg: "bg-blue-50" },
                     { label: "Size", value: data?.employee_head_count ? `${parseInt(data.employee_head_count).toLocaleString()}+` : "N/A", icon: Users, color: "text-orange-500", bg: "bg-orange-50" },
                     { label: "HQ", value: data?.headquarters || "N/A", icon: MapPin, color: "text-emerald-500", bg: "bg-emerald-50" },
                     { label: "Website", value: data?.company_website || "N/A", icon: Globe, color: "text-indigo-500", bg: "bg-indigo-50" },

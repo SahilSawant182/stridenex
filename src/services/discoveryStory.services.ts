@@ -28,6 +28,8 @@ export interface StoryAnswer {
   student_answer: string;
   selected_chips: string; // JSON string
   synced_to_canvas: number;
+  /** VOFF id this answer belongs to; null for the venture's general story. */
+  offering?: string | null;
 }
 
 export interface CanvasItemPayload {
@@ -97,8 +99,19 @@ export const discoveryStoryService = {
     return Array.isArray(rows) ? rows : discoveryStoryService.getAnswers(ventureId);
   },
 
-  /** POST create_bmc_canvas — builds the venture's active canvas from discovery. */
-  async createCanvas(ventureId: string, items: CanvasItemPayload[]): Promise<unknown> {
-    return unwrap(await apiService.post(CANVAS_CREATE_API, { venture: ventureId, is_active: 1, canvas_items: items }));
+  /**
+   * POST create_bmc_canvas — builds the venture's active canvas from discovery. With
+   * `offering` or `merge` the backend adds to an existing active canvas instead of replacing it.
+   */
+  async createCanvas(ventureId: string, items: CanvasItemPayload[], opts: { offering?: string; merge?: boolean } = {}): Promise<unknown> {
+    return unwrap(
+      await apiService.post(CANVAS_CREATE_API, {
+        venture: ventureId,
+        is_active: 1,
+        canvas_items: items,
+        ...(opts.offering ? { offering: opts.offering } : {}),
+        ...(opts.merge ? { merge_into_active: 1 } : {}),
+      }),
+    );
   },
 };

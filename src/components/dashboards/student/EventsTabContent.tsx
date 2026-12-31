@@ -22,7 +22,8 @@ import { BaseCard } from "@/components/dashboards/shared/BaseCard";
 import { CardHeader } from "@/components/dashboards/shared/CardHeader";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { getMasterData, getStudentByEmail, createStudentEventRegistration, getCollegeEventList } from "@/services/student.services";
+import { getStudentByEmail, createStudentEventRegistration, getCollegeEventList, getCollegeNotices } from "@/services/student.services";
+import { Pagination } from "@/components/ui/Pagination";
 import { useAuth } from "@/context/AuthContext";
 
 // Types
@@ -154,6 +155,9 @@ export default function EventsTabContent() {
   const [registeredEventIds, setRegisteredEventIds] = useState<string[]>([]);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error', message: string } | null>(null);
   const [studentCollege, setStudentCollege] = useState<string>("");
+  const [noticeCurrentPage, setNoticeCurrentPage] = useState<number>(1);
+  const [noticeTotalPages, setNoticeTotalPages] = useState<number>(1);
+  const [noticesLoading, setNoticesLoading] = useState<boolean>(false);
   const [selectedEventForDetails, setSelectedEventForDetails] = useState<Event | null>(null);
 
   useEffect(() => {
@@ -239,34 +243,44 @@ export default function EventsTabContent() {
     }
   };
 
-  const fetchNotices = async (college: string) => {
+  const fetchNotices = async (college: string, page: number = 1) => {
     try {
-      const response = await getMasterData("College Notice", {
-        filters: { college: college },
-        fields: ["college", "notice", "notice_type", "date", "description"]
-      });
+      setNoticesLoading(true);
+      const res: any = await getCollegeNotices(college, page, 10);
+      const data = res?.data || res?.message?.data || res?.message || res;
+      const rawList = Array.isArray(data?.notice)
+        ? data.notice
+        : (Array.isArray(data?.notices)
+          ? data.notices
+          : (Array.isArray(data) ? data : []));
 
-      const apiData = response?.data || response?.message || [];
-      if (Array.isArray(apiData)) {
-        const mappedNotices: Notice[] = apiData.map((item: any, index: number) => {
-          const styles = getNoticeStyles(item.notice_type);
-          return {
-            id: index + 1,
-            title: item.notice || "Untitled Notice",
-            category: item.notice_type || "General",
-            date: item.date || "",
-            icon: styles.icon,
-            color: styles.color,
-            description: item.description || ""
-          };
-        });
-        setNotices(mappedNotices);
+      const mappedNotices: Notice[] = rawList.map((item: any, index: number) => {
+        const styles = getNoticeStyles(item.notice_type);
+        return {
+          id: item.name || index + 1,
+          title: item.notice || "Untitled Notice",
+          category: item.notice_type || "General",
+          date: item.date || "",
+          icon: styles.icon,
+          color: styles.color,
+          description: item.description || ""
+        };
+      });
+      setNotices(mappedNotices);
+      if (data?.pagination) {
+        setNoticeCurrentPage(data.pagination.page || page);
+        setNoticeTotalPages(data.pagination.total_pages || 1);
       } else {
-        setNotices([]);
+        setNoticeCurrentPage(page);
+        setNoticeTotalPages(1);
       }
     } catch (error) {
       console.error("Error fetching notices:", error);
       setNotices([]);
+      setNoticeCurrentPage(1);
+      setNoticeTotalPages(1);
+    } finally {
+      setNoticesLoading(false);
     }
   };
 
@@ -438,38 +452,49 @@ export default function EventsTabContent() {
           icon={<Bell className="w-4 h-4 text-orange-500" />}
         />
 
-        {loading ? (
+        {loading || noticesLoading ? (
           <div className="flex flex-col items-center justify-center py-12 bg-white/50 rounded-2xl border border-dashed border-slate-200 mt-4">
             <Loader2 className="w-8 h-8 animate-spin text-orange-500 mb-2" />
             <p className="text-sm text-slate-500 font-medium">Fetching notices...</p>
           </div>
         ) : notices.length > 0 ? (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mt-4">
-            {notices.map((notice) => {
-              const Icon = notice.icon;
-              return (
-                <BaseCard key={notice.id} className="shadow-sm border-slate-100">
-                  <div className="p-4 flex items-start gap-3">
-                    <div className={`w-8 h-8 rounded-lg ${notice.color.replace('text', 'bg').replace('600', '50')} flex items-center justify-center flex-shrink-0`}>
-                      <Icon className={`w-4 h-4 ${notice.color}`} />
-                    </div>
-                    <div className="flex-1">
-                      <p className="text-sm font-medium text-slate-800 line-clamp-2">{notice.title}</p>
-                      {notice.description && (
-                        <p className="text-xs text-slate-500 mt-1 line-clamp-2">{notice.description.replace(/<[^>]*>/g, '')}</p>
-                      )}
-                      <div className="flex items-center gap-2 mt-2">
-                        <Badge variant="outline" className="bg-slate-50 text-slate-600 border-slate-200 text-[10px] px-1.5 py-0">
-                          {notice.category}
-                        </Badge>
-                        <span className="text-[10px] text-slate-400 font-medium">{notice.date}</span>
+          <>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mt-4">
+              {notices.map((notice) => {
+                const Icon = notice.icon;
+                return (
+                  <BaseCard key={notice.id} className="shadow-sm border-slate-100">
+                    <div className="p-4 flex items-start gap-3">
+                      <div className={`w-8 h-8 rounded-lg ${notice.color.replace('text', 'bg').replace('600', '50')} flex items-center justify-center flex-shrink-0`}>
+                        <Icon className={`w-4 h-4 ${notice.color}`} />
+                      </div>
+                      <div className="flex-1">
+                        <p className="text-sm font-medium text-slate-800 line-clamp-2">{notice.title}</p>
+                        {notice.description && (
+                          <p className="text-xs text-slate-500 mt-1 line-clamp-2">{notice.description.replace(/<[^>]*>/g, '')}</p>
+                        )}
+                        <div className="flex items-center gap-2 mt-2">
+                          <Badge variant="outline" className="bg-slate-50 text-slate-600 border-slate-200 text-[10px] px-1.5 py-0">
+                            {notice.category}
+                          </Badge>
+                          <span className="text-[10px] text-slate-400 font-medium">{notice.date}</span>
+                        </div>
                       </div>
                     </div>
-                  </div>
-                </BaseCard>
-              );
-            })}
-          </div>
+                  </BaseCard>
+                );
+              })}
+            </div>
+            {noticeTotalPages > 1 && studentCollege && (
+              <div className="mt-4 flex justify-center">
+                <Pagination
+                  currentPage={noticeCurrentPage}
+                  totalPages={noticeTotalPages}
+                  onPageChange={(page) => fetchNotices(studentCollege, page)}
+                />
+              </div>
+            )}
+          </>
         ) : (
           <div className="py-12 flex flex-col items-center justify-center bg-white/50 rounded-2xl border border-dashed border-slate-200 mt-4">
             <Bell className="w-10 h-10 text-slate-200 mb-3" />
