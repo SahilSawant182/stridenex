@@ -1,6 +1,6 @@
 "use client";
 import { ProjectCapacity } from "../shared/ProjectCapacity";
-import { browseStatus } from "@/utils/opportunity";
+import { applicationError, browseStatus, checkApplicationResponse } from "@/utils/opportunity";
 import { OpportunityBadge, OpportunityStatusFilter } from "./OpportunityStatus";
 import { ApplicationHistory, OpportunityViews } from "./ApplicationHistory";
 import { Pagination } from "@/components/ui/Pagination";
@@ -304,44 +304,36 @@ export default function ProjectsTabContent() {
 
       const response = await applyOpportunity(payload);
 
-      if (
-        response &&
-        (response.status === 200 ||
-          response.status === "200" ||
-          response.message?.status === 200)
-      ) {
-        setProjects((prev) =>
-          prev.map((p) =>
-            p.name === name ? { ...p, applied_status: "Applied" } : p,
-          ),
-        );
+      const fallback = "Could not confirm your application. Please try again.";
+      checkApplicationResponse(response, fallback);
+      const result = response.message ?? response;
+      const message = typeof result === "string" ? result : result.message;
+      const confirmed = [response, result].some(
+        value => value.success === true || /^(2\d\d|success)$/i.test(String(value.status)),
+      ) || (typeof message === "string" &&
+        /^(?:applied success(?:ful(?:ly)?)?|successfully applied|application submitted successfully|application successful)\b/i.test(message.trim()));
 
-        setFeedback({
-          type: "success",
-          message: `Successfully enrolled in ${project_name}!`,
-        });
-      } else {
-        const errMsg =
-          response && typeof response.message === "object"
-            ? response.message.message
-            : response?.message;
-        setFeedback({
-          type: "error",
-          message: errMsg || "Something went wrong. Please try again.",
-        });
+      if (!confirmed) {
+        refresh();
+        throw new Error(applicationError(response, fallback));
       }
 
-      setTimeout(() => setFeedback(null), 5000);
-    } catch (err: any) {
-      console.error("Enrollment error:", err);
-
+      setProjects((prev) =>
+        prev.map((p) =>
+          p.name === name ? { ...p, applied_status: "Applied" } : p,
+        ),
+      );
+      setFeedback({
+        type: "success",
+        message: `Successfully applied for ${project_name}!`,
+      });
+    } catch (err) {
       setFeedback({
         type: "error",
-        message: err?.message || "Something went wrong. Please try again.",
+        message: applicationError(err, "Failed to apply. Please try again."),
       });
-
-      setTimeout(() => setFeedback(null), 5000);
     } finally {
+      setTimeout(() => setFeedback(null), 5000);
       setEnrolling(null);
     }
   };
