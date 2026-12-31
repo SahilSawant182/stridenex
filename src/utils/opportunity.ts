@@ -74,3 +74,14 @@ export function applicationStage(...sources: unknown[]): string | null {
   }
   return null;
 }
+
+export const browseStatuses = ["Open", "Positions Filled", "Closed", "All"] as const;
+export type BrowseStatus = typeof browseStatuses[number];
+
+export function browseStatus(post: Posting): Exclude<BrowseStatus, "All"> {
+  const state = availability(post);
+  if (state.label === "Positions Filled" || /^(filled|fulfilled|positions filled)$/i.test(post.status?.trim() ?? "")) {
+    return "Positions Filled";
+  }
+  return state.blocked || /^(completed|disabled)$/i.test(post.status?.trim() ?? "") ? "Closed" : "Open";
+}

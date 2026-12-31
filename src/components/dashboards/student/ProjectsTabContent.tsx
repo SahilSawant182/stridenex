@@ -1,7 +1,12 @@
 "use client";
+import { browseStatus } from "@/utils/opportunity";
+import { OpportunityBadge, OpportunityStatusFilter } from "./OpportunityStatus";
+import { ApplicationHistory, OpportunityViews } from "./ApplicationHistory";
+import { Pagination } from "@/components/ui/Pagination";
+import { useOpportunityPage } from "@/hooks/useOpportunityPage";
 
-import { applicationStage } from "@/utils/opportunity";
-import { useEffect, useState } from "react";
+
+import { useState } from "react";
 import { motion, Variants } from "framer-motion";
 
 import {
@@ -21,7 +26,7 @@ import { OfferLetterModal } from "@/components/dashboards/shared/OfferLetterModa
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
-import { getStudentProjectList, applyOpportunity, getStudentByEmail, getStudentApplications, updateApplicationStatus } from "@/services/student.services";
+import { getStudentProjectList, applyOpportunity, getStudentByEmail, updateApplicationStatus } from "@/services/student.services";
 import { useAuth } from "@/context/AuthContext";
 // import { useToast } from "@/components/ui/use-toast"; // use-toast not available
 
@@ -43,11 +48,7 @@ const item: Variants = {
 export default function ProjectsTabContent() {
   const { currentUser } = useAuth();
   // const { toast } = useToast();
-  const [projects, setProjects] = useState<any[]>([]);
-  const [studentApplications, setStudentApplications] = useState<any[]>([]);
   const [acceptingOffer, setAcceptingOffer] = useState<string | null>(null);
-  const [statistics, setStatistics] = useState({ total_projects: 0, total_applied: 0, total_completed: 0, total_awarded: 0 });
-  const [loading, setLoading] = useState(true);
   const [enrolling, setEnrolling] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error', message: string } | null>(null);
   
@@ -95,7 +96,7 @@ export default function ProjectsTabContent() {
       setAcceptingOffer(item.name);
       await updateApplicationStatus(appName, "Accepted");
       alert("Congratulations! You have accepted the offer.");
-      fetchProjects();
+      refresh();
     } catch (err: any) {
       console.error("Error accepting offer:", err);
       alert(err.message || "Failed to accept the offer. Please try again.");
@@ -115,7 +116,7 @@ export default function ProjectsTabContent() {
       setRejectingOffer(item.name);
       await updateApplicationStatus(appName, "Rejected");
       alert("You have rejected the offer.");
-      fetchProjects();
+      refresh();
     } catch (err: any) {
       console.error("Error rejecting offer:", err);
       alert(err.message || "Failed to reject the offer. Please try again.");
@@ -187,75 +188,32 @@ export default function ProjectsTabContent() {
     }
   };
 
-  useEffect(() => {
-    const delayDebounceFn = setTimeout(() => {
-      fetchProjects();
-    }, 500);
+  const {
+    items: projects, setItems: setProjects, studentApplications, statistics, totalCount, loading, initialized, error, pagination, refresh, history,
+    browseFilter, setBrowseFilter,
+  } = useOpportunityPage("Project", currentUser, [search], async (offset, size, apiStatus) => {
+    const studentEmail = currentUser || "";
 
-    return () => clearTimeout(delayDebounceFn);
-  }, [search, currentUser]);
+    let course = null;
+    let department = null;
+    let academicYear = null;
 
-  const fetchProjects = async () => {
-    try {
-      setLoading(true);
-      const studentEmail = currentUser || "";
-      
-      let course = null;
-      let department = null;
-      let academicYear = null;
-
-      if (studentEmail) {
-        try {
-          const studentRes = await getStudentByEmail(studentEmail);
-          const profile = studentRes?.message?.data || studentRes?.data || {};
-          course = profile.course || null;
-          department = profile.department || null;
-          academicYear = profile.current_year || profile.academic_year || null;
-        } catch (err) {
-          console.error("Error fetching student profile:", err);
-        }
+    if (studentEmail) {
+      try {
+        const studentRes = await getStudentByEmail(studentEmail);
+        const profile = studentRes?.message?.data || studentRes?.data || {};
+        course = profile.course || null;
+        department = profile.department || null;
+        academicYear = profile.current_year || profile.academic_year || null;
+      } catch (err) {
+        console.error("Error fetching student profile:", err);
       }
-
-      let appsList: any[] = [];
-      if (studentEmail) {
-        try {
-          const resApps = await getStudentApplications({ student: studentEmail, opportunity_type: "Project" });
-          appsList = resApps?.data?.data || resApps?.message?.data || resApps?.data || resApps?.message || [];
-          setStudentApplications(Array.isArray(appsList) ? appsList : []);
-        } catch (err) {
-          console.error("Error fetching student applications list:", err);
-        }
-      }
-
-      const response = await getStudentProjectList(studentEmail, course, department, academicYear, search);
-      const dataContainer = (response?.data && typeof response.data === 'object' && !Array.isArray(response.data)) ? response : (response?.message && typeof response.message === 'object' ? response.message : response);
-      const projectsData = dataContainer?.data?.projects || dataContainer?.projects || [];
-      
-      const mappedProjects = (Array.isArray(projectsData) ? projectsData : []).map((item: any) => {
-        const match = Array.isArray(appsList) && appsList.find(app => app.project === item.name);
-        return { ...item, applied_status: applicationStage(match?.status, item.applied_status) };
-      });
-
-      const stats = dataContainer?.data?.statistics || dataContainer?.statistics || {};
-      const activeProjectsCount = mappedProjects.filter(
-        (p: any) => p.status === "Active" || p.status === "active" || !p.status
-      ).length;
-
-      setProjects(mappedProjects);
-      setStatistics({
-        total_projects: activeProjectsCount,
-        total_applied: stats.total_applied ?? 0,
-        total_completed: stats.total_completed ?? 0,
-        total_awarded: stats.total_awarded ?? 0,
-      });
-    } catch (err) {
-      console.error("Error fetching projects:", err);
-    } finally {
-      setLoading(false);
     }
-  };
+    return getStudentProjectList(studentEmail, course, department, academicYear, search, offset, size, apiStatus);
+  });
 
   const handleEnroll = async (project: any) => {
+    if (project.applied_status || browseStatus(project) !== "Open") return;
     const { name, project_name } = { ...project };
 
     if (!currentUser) {
@@ -312,7 +270,7 @@ export default function ProjectsTabContent() {
     }
   };
 
-  if (loading && projects.length === 0) {
+  if (!initialized) {
     return (
       <div className="flex flex-col items-center justify-center min-h-[400px] space-y-4">
         <Loader2 className="w-10 h-10 text-orange-500 animate-spin" />
@@ -321,7 +279,27 @@ export default function ProjectsTabContent() {
     );
   }
 
-  return (
+  const offerModal = (
+      <OfferLetterModal
+        isOpen={showOfferModal}
+        onClose={() => {
+          setShowOfferModal(false);
+          if (offerPdfUrl) URL.revokeObjectURL(offerPdfUrl);
+        }}
+        pdfUrl={offerPdfUrl}
+        isLoading={loadingOffer}
+        title="Project Offer Letter"
+        isAccepting={!!(selectedOfferApp && acceptingOffer === selectedOfferApp.item.name)}
+        isRejecting={!!(selectedOfferApp && rejectingOffer === selectedOfferApp.item.name)}
+        onAccept={() => selectedOfferApp && handleAcceptOffer(selectedOfferApp.item, selectedOfferApp.type)}
+        onReject={() => selectedOfferApp && handleRejectOffer(selectedOfferApp.item, selectedOfferApp.type)}
+      />
+  );
+
+  const content = history.showHistory ? (
+    <ApplicationHistory history={history} totalCount={totalCount} pagination={pagination}
+      loading={loading} error={error} refresh={refresh} onOffer={handleViewOfferLetter} />
+  ) : (
     <motion.div variants={container} initial="hidden" animate="show" className="space-y-8">
       {feedback && (
         <motion.div
@@ -359,13 +337,15 @@ export default function ProjectsTabContent() {
         </div>
       </motion.div>
 
+      <OpportunityStatusFilter value={browseFilter} onChange={setBrowseFilter} />
+
       {/* Stats Grid */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
       {[
-          { label: "AVAILABLE PROJECTS", value: statistics.total_projects.toString(), icon: Briefcase, color: "orange" },
-          { label: "APPLIED PROJECTS", value: statistics.total_applied.toString(), icon: Target, color: "blue" },
-          { label: "COMPLETED", value: statistics.total_completed.toString(), icon: CheckCircle2, color: "emerald" },
-          { label: "AWARDED", value: statistics.total_awarded.toString(), icon: Trophy, color: "purple" },
+          { label: "MATCHING PROJECTS", value: totalCount.toString(), icon: Briefcase, color: "orange" },
+          { label: "APPLIED PROJECTS", value: (statistics.total_applied ?? 0).toString(), icon: Target, color: "blue" },
+          { label: "COMPLETED", value: (statistics.total_completed ?? 0).toString(), icon: CheckCircle2, color: "emerald" },
+          { label: "AWARDED", value: (statistics.total_awarded ?? 0).toString(), icon: Trophy, color: "purple" },
         ].map((stat, idx) => (
           <motion.div
             key={idx}
@@ -397,7 +377,8 @@ export default function ProjectsTabContent() {
 
       {/* Projects Grid */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-        {projects.map((project, idx) => (
+        {loading && <p role="status" className="col-span-full py-8 text-center text-slate-500">Loading results…</p>}
+        {!loading && projects.map((project, idx) => (
           <motion.div key={project.name || idx} variants={item}>
             <BaseCard padding="none" className="h-full flex flex-col justify-between overflow-hidden group hover:border-orange-200 transition-all duration-300">
               <div className="p-5 flex-1 flex flex-col justify-between">
@@ -408,15 +389,7 @@ export default function ProjectsTabContent() {
                     </div>
 
                     <div className="flex items-center gap-2 flex-wrap justify-end">
-                      <Badge className={`${
-                        project.applied_status
-                          ? "hidden"
-                          : project.status?.toLowerCase() === "disabled" || project.status?.toLowerCase() === "disable"
-                            ? "bg-red-50 text-red-600 border-red-100"
-                            : "bg-emerald-50 text-emerald-600 border-emerald-100"
-                        } rounded-full text-[10px] px-3 py-1 font-bold`}>
-                        {project.status || "Active"}
-                      </Badge>
+                      <OpportunityBadge post={project} />
                        {project.applied_status && (
                         <Badge className={`rounded-full text-[10px] px-3 py-1 font-bold shadow-sm whitespace-nowrap border ${getStatusConfig(project.applied_status).bg}`}>
                           {getStatusConfig(project.applied_status).label}
@@ -493,11 +466,10 @@ export default function ProjectsTabContent() {
                     onClick={() => handleEnroll(project)}
                     disabled={
                       enrolling === project.name ||
-                      project.status?.toLowerCase() === "disabled" ||
-                      project.status?.toLowerCase() === "disable" ||
+                      browseStatus(project) !== "Open" ||
                       (project.applied_status)
                     }
-                    className={`flex-1 ${project.status?.toLowerCase() === "disabled" || project.status?.toLowerCase() === "disable"
+                    className={`flex-1 ${browseStatus(project) !== "Open"
                       ? "bg-slate-100 text-slate-400 border-slate-200 cursor-not-allowed"
                       : (project.applied_status)
                         ? "bg-emerald-500 hover:bg-emerald-600 text-white shadow-lg shadow-emerald-500/20 active:scale-95 translate-y-0 hover:-translate-y-0.5"
@@ -508,11 +480,11 @@ export default function ProjectsTabContent() {
                       <Loader2 className="w-4 h-4 animate-spin mr-2" />
                     ) : (project.applied_status) ? (
                       <CheckCircle2 className="w-4 h-4 mr-2" />
-                    ) : project.status?.toLowerCase() === "disabled" || project.status?.toLowerCase() === "disable" ? null : (
+                    ) : browseStatus(project) !== "Open" ? null : (
                       <ArrowRight className="w-4 h-4 mr-2" />
                     )}
-                    {project.status?.toLowerCase() === "disabled" || project.status?.toLowerCase() === "disable"
-                      ? "Disabled"
+                    {browseStatus(project) !== "Open"
+                      ? browseStatus(project)
                       : (project.applied_status)
                         ? String(project.applied_status)
                         : "Apply Now"}
@@ -533,33 +505,28 @@ export default function ProjectsTabContent() {
         ))}
       </div>
 
-      {projects.length === 0 && !loading && (
+      {projects.length === 0 && !loading && !error && (
         <div className="py-20 flex flex-col items-center justify-center bg-white border border-dashed border-slate-200 rounded-[2rem]">
           <div className="w-16 h-16 bg-slate-50 rounded-full flex items-center justify-center mb-4">
             <Briefcase className="w-8 h-8 text-slate-300" />
           </div>
           <h3 className="text-xl font-bold text-slate-800">No Projects Available</h3>
           <p className="text-slate-500 max-w-sm text-center mt-2 font-medium">
-            Check back soon for new industry projects and research opportunities.
+            Try another status or change your search filters.
           </p>
         </div>
       )}
-      {/* Offer Letter Modal */}
-      <OfferLetterModal 
-        isOpen={showOfferModal}
-        onClose={() => {
-          setShowOfferModal(false);
-          if (offerPdfUrl) URL.revokeObjectURL(offerPdfUrl);
-        }}
-        pdfUrl={offerPdfUrl}
-        isLoading={loadingOffer}
-        title="Project Offer Letter"
-        isAccepting={!!(selectedOfferApp && acceptingOffer === selectedOfferApp.item.name)}
-        isRejecting={!!(selectedOfferApp && rejectingOffer === selectedOfferApp.item.name)}
-        onAccept={() => selectedOfferApp && handleAcceptOffer(selectedOfferApp.item, selectedOfferApp.type)}
-        onReject={() => selectedOfferApp && handleRejectOffer(selectedOfferApp.item, selectedOfferApp.type)}
-      />
+      {error && <button className="text-sm text-red-700 underline" onClick={refresh}>Unable to load results. Retry</button>}
+      {!loading && <Pagination {...pagination} />}
 
     </motion.div>
+  );
+
+  return (
+    <div className="space-y-6">
+      <OpportunityViews {...history} />
+      {content}
+      {offerModal}
+    </div>
   );
 }
