@@ -612,7 +612,15 @@ export default function LoginPage() {
       appName={appName}
       bgImage={bgImage}
     >
-      <div className="space-y-5">
+      {/* A real form, so Enter in either field signs in */}
+      <form
+        noValidate
+        className="space-y-5"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (!loading) handleLogin();
+        }}
+      >
         {successBanner && (
           <div className="bg-emerald-50 border border-emerald-200 rounded-lg p-3.5 flex items-center gap-3">
             <div className="w-6 h-6 rounded-full bg-emerald-100 flex items-center justify-center flex-shrink-0 text-emerald-600">
@@ -670,16 +678,15 @@ export default function LoginPage() {
         </div>
 
         <Button
-          type="button"
+          type="submit"
           variant="accent"
           className="w-full"
           loading={loading}
           disabled={loading}
-          onClick={handleLogin}
         >
           Sign In
         </Button>
-      </div>
+      </form>
 
       {typeof document !== 'undefined' && createPortal(
         <AnimatePresence>
