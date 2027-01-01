@@ -126,11 +126,19 @@ const findFailure = (data: any): any | null => {
   return null;
 };
 
-const apiRequest = async (config: AxiosRequestConfig) => {
+export function getAuthorizationHeader(): string | null {
   const apiKey = getCleanToken("apiKey") || getCleanToken("api_key");
   const apiSecret = getCleanToken("apiSecret") || getCleanToken("api_secret");
   const rawToken = getCleanToken("token") || getCleanToken("authToken") || getCleanToken("access_token");
 
+  if (apiKey && apiSecret) return `token ${apiKey}:${apiSecret}`;
+  if (!rawToken) return null;
+  return rawToken.startsWith("token ") || rawToken.startsWith("Bearer ")
+    ? rawToken
+    : `token ${rawToken}`;
+}
+
+const apiRequest = async (config: AxiosRequestConfig) => {
   const isAuthRoute =
     typeof config.url === "string" &&
     (config.url.includes("login") ||
@@ -147,16 +155,7 @@ const apiRequest = async (config: AxiosRequestConfig) => {
       config.url.includes("verify_web_deletion_otp") ||
       (config.url.includes("confirm_account_deletion") && Boolean(config.data?.deletion_token)));
 
-  let resolvedAuthHeader: string | null = null;
-  if (!isAuthRoute) {
-    if (apiKey && apiSecret) {
-      resolvedAuthHeader = `token ${apiKey}:${apiSecret}`;
-    } else if (rawToken) {
-      resolvedAuthHeader = rawToken.startsWith("token ") || rawToken.startsWith("Bearer ")
-        ? rawToken
-        : `token ${rawToken}`;
-    }
-  }
+  const resolvedAuthHeader = isAuthRoute ? null : getAuthorizationHeader();
 
   // If request data is FormData, send via native fetch to guarantee multipart/form-data boundary.
   // Uploads carrying files are checked against the organization's storage quota first.

@@ -462,7 +462,7 @@ export default function ResumeTabContent() {
             <div className="w-full">
               <div className="p-6 border-b border-slate-100 bg-slate-50/50">
                 <h2 className="text-xl font-bold text-slate-800">Manage Resume</h2>
-                <p className="text-slate-500 text-sm mt-1">Manage and preview your academic and professional credentials.</p>
+                <p className="text-slate-500 text-sm mt-1">Your saved profile resume is attached automatically to new applications. To use a resume generated in Resume Preview, download it and upload it to your profile.</p>
               </div>
               <div className="p-6 space-y-8 bg-white">
             <div className="bg-white border border-slate-200/60 shadow-sm rounded-2xl overflow-hidden">

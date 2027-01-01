@@ -1,10 +1,10 @@
+import { ResumePreviewButton } from "./ResumePreviewModal";
 import { useState, useMemo, useEffect } from "react";
 import { createPortal } from "react-dom";
 import { motion, AnimatePresence } from "framer-motion";
 import { Users, Loader2, Target, Zap, FileText } from "lucide-react";
 import { updateProjectApplicationStatus } from "@/services/industry.services";
 import { useToast } from "@/context/ToastContext";
-import { BASE_URL, BASE_DOMAIN } from "@/services/api.services";
 
 interface ApplicationsPipelineModalProps {
   isOpen: boolean;
@@ -253,14 +253,14 @@ export default function ApplicationsPipelineModal({
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between pt-1">
                     <span className="text-[11px] font-bold text-slate-500 uppercase tracking-widest">Resume</span>
                     {selectedApplication.resume ? (
-                      <a 
-                        href={selectedApplication.resume.startsWith('http') ? selectedApplication.resume : `${BASE_DOMAIN}${selectedApplication.resume}`} 
-                        target="_blank" 
-                        rel="noreferrer"
+                      <ResumePreviewButton
+                        applicationId={selectedApplication.name}
+                        studentName={[selectedApplication.first_name, selectedApplication.last_name].filter(Boolean).join(" ") || selectedApplication.student_name}
+                        student={selectedApplication.student}
                         className="inline-flex items-center gap-1.5 text-xs font-bold text-blue-600 hover:text-blue-700 bg-blue-50 hover:bg-blue-100 px-3 py-1.5 rounded-md transition-colors"
                       >
                         <FileText className="w-3.5 h-3.5" /> View Resume
-                      </a>
+                      </ResumePreviewButton>
                     ) : (
                       <span className="text-xs font-medium text-slate-400">Not provided</span>
                     )}

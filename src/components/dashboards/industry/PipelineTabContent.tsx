@@ -1,4 +1,5 @@
 "use client";
+import { ResumePreviewButton } from "./ResumePreviewModal";
 import { applicationError, checkApplicationResponse } from "@/utils/opportunity";
 
 import { useEffect, useState, useMemo, useCallback } from "react";
@@ -32,6 +33,7 @@ const item: Variants = {
 
 interface Candidate {
   id: string;
+  applicationId?: string;
   initials: string;
   bgColor: string;
   name: string;
@@ -234,6 +236,7 @@ export default function PipelineTabContent() {
           const projectDisplay = subFilterOptions.find(o => o.name === app.project)?.title || app.project || app.internship || app.job_profile || "Unknown";
 
           const candidate: Candidate = {
+            applicationId: app.name,
             id: app.name || Math.random().toString(),
             name: nameVal,
             owner: app.owner || app.modified_by || "Unknown",
@@ -624,16 +627,14 @@ export default function PipelineTabContent() {
                         <span className="text-[11px] font-bold text-slate-500 uppercase tracking-widest flex items-center gap-1.5">
                           <FileText className="w-3.5 h-3.5 text-orange-500" /> Resume
                         </span>
-                        <a 
-                          href={(selectedCandidate?.resume || studentDetails?.resume || "").startsWith("http") 
-                            ? (selectedCandidate?.resume || studentDetails?.resume) 
-                            : `${process.env.NEXT_PUBLIC_API_BASE_URL?.replace(/\/api\/?$/, "") || ""}${selectedCandidate?.resume || studentDetails?.resume}`}
-                          target="_blank" 
-                          rel="noopener noreferrer"
+                        <ResumePreviewButton
+                          applicationId={selectedCandidate?.applicationId}
+                          studentName={[selectedCandidate?.firstName || studentDetails?.first_name, selectedCandidate?.lastName || studentDetails?.last_name].filter(Boolean).join(" ")}
+                          student={selectedCandidate?.studentEmail || studentDetails?.name}
                           className="text-xs font-bold text-orange-500 hover:text-orange-600 hover:underline transition-colors flex items-center gap-1"
                         >
                           View Resume
-                        </a>
+                        </ResumePreviewButton>
                       </div>
                     </div>
                   )}
