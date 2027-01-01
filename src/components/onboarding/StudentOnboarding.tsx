@@ -827,12 +827,12 @@ export default function StudentOnboarding({
   const scrollToField = (name: string) =>
     document.querySelector(`[data-field="${name}"]`)?.scrollIntoView({ behavior: "smooth", block: "center" });
 
-  /** The backend's selection limits are shown under their field, anything else above the form. */
+  /** The backend's selection limits and resume errors are shown under their field, anything else above the form. */
   const showSubmitError = (message: unknown) => {
     const text = typeof message === "string" ? message : "Registration failed. Please try again.";
     const limited = /maximum of \d+ (skills|career interests)/i.exec(text)?.[1].toLowerCase();
-    if (limited) {
-      const name = limited === "skills" ? "skills" : "careerInterest";
+    const name = limited === "skills" ? "skills" : limited ? "careerInterest" : /\b(resume|pdf)\b/i.test(text) ? "resume" : null;
+    if (name) {
       setFieldErrors({ [name]: text });
       scrollToField(name);
     } else {
@@ -1322,7 +1322,8 @@ export default function StudentOnboarding({
           careerInterest: newData.careerInterest ?? prev.careerInterest,
           gender: newData.gender ?? prev.gender,
           current_year: newData.current_year ?? prev.current_year,
-          resume: newData.resume ?? prev.resume,
+          // null means the file was removed or refused, so the earlier one must not stay
+          resume: newData.resume !== undefined ? newData.resume : prev.resume,
           linkedinUrl: newData.linkedinUrl ?? prev.linkedinUrl,
           githubUrl: newData.githubUrl ?? prev.githubUrl
         };

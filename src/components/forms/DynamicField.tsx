@@ -69,6 +69,8 @@ export default function DynamicField({ field, value, onChange, error }: Props) {
   const [showPassword, setShowPassword] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [fileName, setFileName] = useState<string>("");
+  const [fileError, setFileError] = useState<string>("");
+  const fileErrorId = useId();
 
   // Memoized lookup map to avoid O(N) arrays scans on every render
   const optionsMap = useMemo(() => {
@@ -1054,31 +1056,27 @@ export default function DynamicField({ field, value, onChange, error }: Props) {
 
       case "File":
 
+        const clearFile = (reason = "") => {
+          setFileError(reason);
+          setFileName("");
+          onChange(field.fieldname, null);
+          if (fileInputRef.current) {
+            fileInputRef.current.value = '';
+          }
+        };
+
         const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
           const file = e.target.files?.[0];
-          if (file) {
-            if (file.type !== 'application/pdf') {
-              alert('Please upload only PDF files');
-              if (fileInputRef.current) {
-                fileInputRef.current.value = '';
-              }
-              return;
-            }
+          if (!file) return clearFile();
 
-            if (file.size > 5 * 1024 * 1024) {
-              alert('File size should be less than 5MB');
-              if (fileInputRef.current) {
-                fileInputRef.current.value = '';
-              }
-              return;
-            }
+          // Some systems report no type, or another one, for a PDF
+          const isPdf = file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
+          if (!isPdf) return clearFile("Only PDF files are supported.");
+          if (file.size > 5 * 1024 * 1024) return clearFile("File size must be less than 5MB.");
 
-            setFileName(file.name);
-            onChange(field.fieldname, file);
-          } else {
-            setFileName("");
-            onChange(field.fieldname, null);
-          }
+          setFileError("");
+          setFileName(file.name);
+          onChange(field.fieldname, file);
         };
 
         return (
@@ -1092,8 +1090,11 @@ export default function DynamicField({ field, value, onChange, error }: Props) {
                   onChange={handleFileChange}
                   className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
                   disabled={field.read_only}
+                  aria-label={field.label}
+                  aria-invalid={!!(error || fileError)}
+                  aria-describedby={fileError ? fileErrorId : undefined}
                 />
-                <div className={`w-full px-3 py-2 bg-white border rounded-lg text-sm text-slate-900 flex items-center justify-between ${error ? "border-red-500" : "border-slate-200"} ${field.read_only ? "bg-slate-50 cursor-not-allowed" : "cursor-pointer hover:border-accent transition-colors"}`}>
+                <div className={`w-full px-3 py-2 bg-white border rounded-lg text-sm text-slate-900 flex items-center justify-between ${error || fileError ? "border-red-500" : "border-slate-200"} ${field.read_only ? "bg-slate-50 cursor-not-allowed" : "cursor-pointer hover:border-accent transition-colors"}`}>
                   <span className={`truncate ${fileName ? "text-slate-900" : "text-slate-400"}`}>
                     {fileName || field.placeholder || "Choose file..."}
                   </span>
@@ -1103,19 +1104,16 @@ export default function DynamicField({ field, value, onChange, error }: Props) {
                 </div>
               </div>
             </div>
+            {fileError && (
+              <p id={fileErrorId} role="alert" className="text-xs text-red-500">{fileError}</p>
+            )}
             {fileName && (
               <div className="flex items-center gap-2 text-xs text-emerald-600">
                 <span>✓</span>
                 <span className="truncate">{fileName}</span>
                 <button
                   type="button"
-                  onClick={() => {
-                    setFileName("");
-                    onChange(field.fieldname, null);
-                    if (fileInputRef.current) {
-                      fileInputRef.current.value = '';
-                    }
-                  }}
+                  onClick={() => clearFile()}
                   className="text-red-500 hover:text-red-700 ml-auto"
                 >
                   Remove
@@ -1152,7 +1150,8 @@ export default function DynamicField({ field, value, onChange, error }: Props) {
 
       {renderField()}
 
-      {error && (
+      {/* A file that was just refused explains itself */}
+      {error && !fileError && (
         <p className="text-xs text-red-500 mt-1">{error}</p>
       )}
     </div>
