@@ -25,7 +25,7 @@ import { Label } from "../ui/label";
 import { Input } from "../ui/input";
 import { Checkbox } from "../ui/checkbox";
 import axios from "axios";
-import { Loader2 } from "lucide-react";
+import { Busy, useOtpRequest } from "./otpRequest";
 
 interface OnboardingFormData {
   email: string;
@@ -64,15 +64,6 @@ interface StudentOnboardingProps {
 
 type Step = 1 | 2;
 
-/** The request Step 1 is waiting for. */
-type OtpRequest = "sendEmail" | "verifyEmail" | "sendSms" | "sendWhatsapp" | "verifyMobile";
-
-const Busy = ({ children }: { children: string }) => (
-  <>
-    <Loader2 className="mr-2 h-4 w-4 shrink-0 animate-spin" aria-hidden /> {children}
-  </>
-);
-
 // Using BASE_URL from api.services
 
 export default function StudentOnboarding({
@@ -94,16 +85,7 @@ export default function StudentOnboarding({
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
   const [emailTimer, setEmailTimer] = useState(0);
-  // One at a time, so a second click or another OTP button can't start a request meanwhile
-  const [otpRequest, setOtpRequest] = useState<OtpRequest | null>(null);
-  const otpBusy = otpRequest !== null;
-  const sendingEmailOtp = otpRequest === "sendEmail";
-  // The ref changes at once; state only after a render, too late for clicks in the same instant
-  const otpBusyRef = useRef(false);
-  const trackOtpRequest = (request: OtpRequest | null) => {
-    otpBusyRef.current = request !== null;
-    setOtpRequest(request);
-  };
+  const { otpRequest, otpBusy, otpBusyRef, trackOtpRequest } = useOtpRequest();
   const [mobileTimer, setMobileTimer] = useState(0);
   const fetchedFieldsRef = useRef<Set<string>>(new Set());
   const [departmentOptions, setDepartmentOptions] = useState<Array<{
@@ -1153,7 +1135,7 @@ export default function StudentOnboarding({
               variant="accent"
               className="w-full sm:w-auto sm:mt-[25px] whitespace-nowrap h-10 px-4 shrink-0"
             >
-              {sendingEmailOtp ? <Busy>Sending OTP...</Busy> : emailTimer > 0 ? `Resend in ${emailTimer}s` : "Send OTP"}
+              {otpRequest === "sendEmail" ? <Busy>Sending OTP...</Busy> : emailTimer > 0 ? `Resend in ${emailTimer}s` : "Send OTP"}
             </Button>
           )}
 
@@ -1165,7 +1147,7 @@ export default function StudentOnboarding({
               variant="accent"
               className="w-full sm:w-auto sm:mt-[25px] whitespace-nowrap h-10 px-4 shrink-0"
             >
-              {sendingEmailOtp ? <Busy>Sending OTP...</Busy> : emailTimer > 0 ? `Resend in ${emailTimer}s` : "Resend OTP"}
+              {otpRequest === "sendEmail" ? <Busy>Sending OTP...</Busy> : emailTimer > 0 ? `Resend in ${emailTimer}s` : "Resend OTP"}
             </Button>
           )}
         </div>
