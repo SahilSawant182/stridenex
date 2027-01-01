@@ -6,7 +6,7 @@ import { useAuth } from "@/context/AuthContext";
 import OnboardingLayout from "./OnboardingLayout";
 import { Button } from "@/components/ui/button";
 import { Alert, AlertDescription } from "@/components/ui/alert";
-import { validateEmail, validateRequired } from "@/lib/validators";
+import { INVALID_MOBILE_MESSAGE, isValidMobile, validateEmail, validateRequired, withMobileError } from "@/lib/validators";
 import {
   sendMobileOTP,
   verifyMobileOTP,
@@ -630,10 +630,10 @@ export default function StudentOnboarding({
     setError("");
     setSuccess("");
 
-    if (!formData.mobileNo || formData.mobileNo.length !== 10) {
+    if (!isValidMobile(formData.mobileNo)) {
       setFieldErrors(prev => ({
         ...prev,
-        mobileNo: "Please enter a valid 10-digit mobile number"
+        mobileNo: INVALID_MOBILE_MESSAGE
       }));
       return;
     }
@@ -663,10 +663,10 @@ export default function StudentOnboarding({
     setError("");
     setSuccess("");
 
-    if (!formData.mobileNo || formData.mobileNo.length !== 10) {
+    if (!isValidMobile(formData.mobileNo)) {
       setFieldErrors(prev => ({
         ...prev,
-        mobileNo: "Please enter a valid 10-digit mobile number"
+        mobileNo: INVALID_MOBILE_MESSAGE
       }));
       return;
     }
@@ -1210,7 +1210,7 @@ export default function StudentOnboarding({
                 onSubmit={() => { }}
                 buttonLabel=""
                 loading={loading}
-                errors={fieldErrors}
+                errors={withMobileError(fieldErrors, formData.mobileNo, formData.mobileVerified)}
                 initialValues={{ mobileNo: formData.mobileNo }}
                 onChange={(data) => {
                   setSuccess("");
@@ -1243,7 +1243,7 @@ export default function StudentOnboarding({
                 <Button
                   type="button"
                   onClick={handleSendMobileOTP}
-                  disabled={!formData.mobileNo || formData.mobileNo.length !== 10 || loading || otpBusy || mobileTimer > 0}
+                  disabled={!isValidMobile(formData.mobileNo) || loading || otpBusy || mobileTimer > 0}
                   variant="outline"
                   className="w-full justify-center text-xs sm:text-sm h-10 whitespace-nowrap"
                 >
@@ -1252,7 +1252,7 @@ export default function StudentOnboarding({
                 <Button
                   type="button"
                   onClick={handleSendWhatsappOTP}
-                  disabled={!formData.mobileNo || formData.mobileNo.length !== 10 || loading || otpBusy || mobileTimer > 0}
+                  disabled={!isValidMobile(formData.mobileNo) || loading || otpBusy || mobileTimer > 0}
                   variant="accent"
                   className="w-full justify-center text-xs sm:text-sm h-10 whitespace-nowrap"
                 >

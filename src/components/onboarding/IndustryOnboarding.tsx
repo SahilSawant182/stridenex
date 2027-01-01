@@ -19,7 +19,7 @@ import { ChevronDown } from "lucide-react";
 import { Busy, useOtpRequest } from "./otpRequest";
 import axios from "axios";
 import { ContactPersonsTable } from "@/components/ContactPersonsTable";
-import { validateEmail } from "@/lib/validators";
+import { INVALID_MOBILE_MESSAGE, isValidMobile, validateEmail, withMobileError } from "@/lib/validators";
 import {
     sendMobileOTP,
     verifyMobileOTP,
@@ -780,8 +780,8 @@ export default function IndustryOnboarding({
         if (otpBusyRef.current) return;
         setError("");
         setSuccess("");
-        if (!formData.mobileNo || formData.mobileNo.length !== 10) {
-            setFieldErrors(prev => ({ ...prev, mobileNo: "Please enter a valid 10-digit mobile number" }));
+        if (!isValidMobile(formData.mobileNo)) {
+            setFieldErrors(prev => ({ ...prev, mobileNo: INVALID_MOBILE_MESSAGE }));
             return;
         }
         trackOtpRequest("sendSms");
@@ -806,8 +806,8 @@ export default function IndustryOnboarding({
         if (otpBusyRef.current) return;
         setError("");
         setSuccess("");
-        if (!formData.mobileNo || formData.mobileNo.length !== 10) {
-            setFieldErrors(prev => ({ ...prev, mobileNo: "Please enter a valid 10-digit mobile number" }));
+        if (!isValidMobile(formData.mobileNo)) {
+            setFieldErrors(prev => ({ ...prev, mobileNo: INVALID_MOBILE_MESSAGE }));
             return;
         }
         trackOtpRequest("sendWhatsapp");
@@ -1048,7 +1048,7 @@ export default function IndustryOnboarding({
                                     onSubmit={() => { }}
                                     buttonLabel=""
                                     loading={loading}
-                                    errors={fieldErrors}
+                                    errors={withMobileError(fieldErrors, formData.mobileNo, formData.mobileVerified)}
                                     initialValues={{ mobileNo: formData.mobileNo }}
                                     onChange={(data) => {
                                         setSuccess("");
@@ -1073,7 +1073,7 @@ export default function IndustryOnboarding({
                                     <Button
                                         type="button"
                                         onClick={handleSendMobileOTP}
-                                        disabled={!formData.mobileNo || formData.mobileNo.length !== 10 || loading || mobileTimer > 0 || otpBusy}
+                                        disabled={!isValidMobile(formData.mobileNo) || loading || mobileTimer > 0 || otpBusy}
                                         variant="outline"
                                         className="w-full justify-center text-xs sm:text-sm h-10 whitespace-nowrap"
                                     >
@@ -1082,7 +1082,7 @@ export default function IndustryOnboarding({
                                     <Button
                                         type="button"
                                         onClick={handleSendWhatsappOTP}
-                                        disabled={!formData.mobileNo || formData.mobileNo.length !== 10 || loading || mobileTimer > 0 || otpBusy}
+                                        disabled={!isValidMobile(formData.mobileNo) || loading || mobileTimer > 0 || otpBusy}
                                         variant="accent"
                                         className="w-full justify-center text-xs sm:text-sm h-10 whitespace-nowrap"
                                     >
