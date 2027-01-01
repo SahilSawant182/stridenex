@@ -1,4 +1,5 @@
 "use client";
+import { ApplyResumeField, useApplyResume } from "./ApplyResumeField";
 import { OpportunityBadge, OpportunityStatusFilter } from "./OpportunityStatus";
 import { ApplicationHistory, OpportunityViews } from "./ApplicationHistory";
 import { Pagination } from "@/components/ui/Pagination";
@@ -193,6 +194,7 @@ export default function JobsTabContent() {
   };
 
   const [showApplyModal, setShowApplyModal] = useState(false);
+  const resume = useApplyResume(showApplyModal ? currentUser : null);
   const [expectedSalary, setExpectedSalary] = useState("");
   const [coverLetter, setCoverLetter] = useState("I am interested in this position.");
   const [applyModalError, setApplyModalError] = useState<string | null>(null);
@@ -585,7 +587,7 @@ export default function JobsTabContent() {
           <motion.div
             initial={{ opacity: 0, scale: 0.95 }}
             animate={{ opacity: 1, scale: 1 }}
-            className="bg-white rounded-3xl w-full max-w-xl overflow-hidden shadow-2xl flex flex-col border border-slate-100"
+            className="bg-white rounded-3xl w-full max-w-xl max-h-[90dvh] overflow-y-auto shadow-2xl flex flex-col border border-slate-100"
           >
             <div className="p-6 border-b border-slate-100 flex items-center justify-between bg-slate-50/50">
               <div className="flex items-center gap-3">
@@ -598,7 +600,7 @@ export default function JobsTabContent() {
                 </div>
               </div>
               <button
-                onClick={() => setShowApplyModal(false)}
+                disabled={!!applying} onClick={() => setShowApplyModal(false)}
                 className="w-8 h-8 rounded-full bg-white hover:bg-slate-100 flex items-center justify-center border border-slate-200 text-slate-400 hover:text-slate-600 transition-all active:scale-95"
               >
                 ✕
@@ -608,7 +610,7 @@ export default function JobsTabContent() {
             <form
               onSubmit={async (e) => {
                 e.preventDefault();
-                if (selectedJob.applied_status || browseStatus(selectedJob) !== "Open") return;
+                if (applying || !resume.ready || selectedJob.applied_status || browseStatus(selectedJob) !== "Open") return;
                 if (!expectedSalary) {
                   setApplyModalError("Expected salary is required.");
                   return;
@@ -622,6 +624,7 @@ export default function JobsTabContent() {
                     student: currentUser || "",
                     opportunity_type: "Job",
                     opportunity_name: selectedJob.name,
+                    resume: await resume.resolve(),
                     notes: coverLetter,
                     expected_salary: expectedSalary
                   });
@@ -679,17 +682,19 @@ export default function JobsTabContent() {
                 ></textarea>
               </div>
 
+              <ApplyResumeField resume={resume} busy={!!applying} />
+
               <div className="pt-3 border-t border-slate-100 flex items-center justify-end gap-3 bg-slate-50/50 -mx-6 -mb-6 p-6">
                 <button
                   type="button"
-                  onClick={() => setShowApplyModal(false)}
+                  disabled={!!applying} onClick={() => setShowApplyModal(false)}
                   className="h-10 px-5 text-sm font-bold text-slate-500 hover:text-slate-700 hover:bg-slate-100 rounded-xl transition-all"
                 >
                   Cancel
                 </button>
                 <Button
                   type="submit"
-                  disabled={browseStatus(selectedJob) !== "Open" || applying !== null}
+                  disabled={!resume.ready || browseStatus(selectedJob) !== "Open" || applying !== null}
                   className="h-10 px-6 bg-orange-500 hover:bg-orange-600 text-white font-bold rounded-xl shadow-md shadow-orange-500/10"
                 >
                   {applying ? (

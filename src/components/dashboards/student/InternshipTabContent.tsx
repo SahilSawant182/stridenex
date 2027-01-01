@@ -1,4 +1,5 @@
 "use client";
+import { ApplyConfirmation, useApplyResume } from "./ApplyResumeField";
 import { OpportunityBadge, OpportunityStatusFilter } from "./OpportunityStatus";
 import { ApplicationHistory, OpportunityViews } from "./ApplicationHistory";
 import { Pagination } from "@/components/ui/Pagination";
@@ -252,19 +253,32 @@ export default function InternshipTabContent() {
     setSuccessfullyApplied([]);
   }, [currentUser]);
 
-  const handleApply = async (internship: any) => {
+  const [pending, setPending] = useState<(typeof internships)[number] | null>(null);
+  const [submitError, setSubmitError] = useState("");
+  const resume = useApplyResume(pending ? currentUser : null);
+
+  const handleApply = (internship: any) => {
     if (browseStatus(internship) !== "Open") return;
     if (!currentUser) {
       alert("Authentication Required: Please log in to apply for internships.");
       return;
     }
 
+    setSubmitError("");
+    setPending(internship);
+  };
+
+  const submitApplication = async () => {
+    if (!currentUser || !pending || applying || !resume.ready || browseStatus(pending) !== "Open") return;
+    setSubmitError("");
+    const internship = pending;
     try {
       setApplying(internship.name);
       const payload = {
         student: currentUser,
         opportunity_type: "Internship",
         opportunity_name: internship.name,
+        resume: await resume.resolve(),
         notes: "Very interested in this internship, available immediately.",
       };
 
@@ -292,12 +306,9 @@ export default function InternshipTabContent() {
       setSuccessfullyApplied((prev) => [...prev, internship.name]);
       showToast("Application sent successfully!", "success");
       refresh();
+      setPending(null);
     } catch (err) {
-      showToast(
-        applicationError(err, "Failed to submit application."),
-        "error",
-      );
-      refresh();
+      setSubmitError(applicationError(err, "Failed to submit application. Please try again."));
     } finally {
       setApplying(null);
     }
@@ -1122,6 +1133,16 @@ export default function InternshipTabContent() {
       <OpportunityViews {...history} />
       {content}
       {offerModal}
+      {pending && (
+        <ApplyConfirmation
+          title={pending.role_name || pending.title || pending.name}
+          resume={resume}
+          busy={!!applying}
+          error={submitError}
+          onClose={() => setPending(null)}
+          onSubmit={submitApplication}
+        />
+      )}
     </div>
   );
 }
