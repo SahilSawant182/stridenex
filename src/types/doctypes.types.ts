@@ -25,6 +25,8 @@ export interface FormField {
   allowCustom?: boolean;
   customPlaceholder?: string;
   onCreateCustomValue?: (value: string) => Promise<any>;
+  /** Listed after the API results, and offered with `prompt` when there are none. */
+  fallbackOption?: { value: string; label: string; prompt: string };
 }
 
 export interface FormConfig {

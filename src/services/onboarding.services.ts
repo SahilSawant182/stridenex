@@ -172,6 +172,10 @@ export const getStudentLimits = async (): Promise<typeof DEFAULT_STUDENT_LIMITS>
   }
 };
 
+/** Creates a custom skill. Unlike the dashboards' createSkill, a failure is only thrown, not shown in an alert. */
+export const createSkill = (skill_name: string) =>
+  apiService.post(`method/stridenex_app.stridenex_app.doctype.student.student.create_skill`, { skill_name });
+
 export const createStudent = async (payload: CreateStudentPayload) => {
   try {
       // Create FormData for file upload

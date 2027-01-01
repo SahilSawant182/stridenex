@@ -15,6 +15,7 @@ import {
   sendEmailOTP,
   verifyEmailOTP,
   createStudent,
+  createSkill,
   getStudentLimits,
   DEFAULT_STUDENT_LIMITS
 } from "@/services/onboarding.services";
@@ -275,15 +276,15 @@ export default function StudentOnboarding({
       },
       mapOptions: (data) => {
         const colleges = data.data || data || [];
-        const collegeOptions = colleges.map((college: any) => ({
+        return colleges.map((college: any) => ({
           value: college.name,
           label: college.college_name || college.name
         }));
-
-        return [
-          ...collegeOptions,
-          { value: OTHER_COLLEGE_VALUE, label: "Other" }
-        ];
+      },
+      fallbackOption: {
+        value: OTHER_COLLEGE_VALUE,
+        label: "Other",
+        prompt: "Can't find your college? Select Other"
       }
     },
     ...(isOtherCollegeSelected ? [{
@@ -488,6 +489,9 @@ export default function StudentOnboarding({
       layout: "full",
       multiSelect: true, // This makes it multi-select
       maxSelections: maxSkills,
+      allowCustom: true,
+      customPlaceholder: "Enter a skill",
+      onCreateCustomValue: createSkill,
       apiEndpoint: `${BASE_URL}method/stridenex_app.api_stridenex_app.college.master.get_master_data`,
       apiParams: {
         doctype: "Skill",
