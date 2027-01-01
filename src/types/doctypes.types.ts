@@ -13,6 +13,8 @@ export interface FormField {
   apiParams?: Record<string, any>;
   mapOptions?: (data: any) => Array<{ value: string; label: string }>;
   multiSelect?: boolean;
+  /** The most options a multiSelect field accepts; no limit when left out. */
+  maxSelections?: number;
   inputClassName?: string;
   maxLength?: number;
   disabled?: boolean;
@@ -23,6 +25,8 @@ export interface FormField {
   allowCustom?: boolean;
   customPlaceholder?: string;
   onCreateCustomValue?: (value: string) => Promise<any>;
+  /** Listed after the API results, and offered with `prompt` when there are none. */
+  fallbackOption?: { value: string; label: string; prompt: string };
 }
 
 export interface FormConfig {

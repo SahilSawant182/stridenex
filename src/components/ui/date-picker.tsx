@@ -23,6 +23,19 @@ export interface DatePickerProps {
   hideIcon?: boolean
 }
 
+/** Reads "YYYY-MM-DD" as a local date; new Date() would take it as UTC, a day earlier west of Greenwich. */
+const parseDate = (value?: string): Date | undefined => {
+  if (!value) return undefined
+  const [, year, month, day] = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value) ?? []
+  if (!year) {
+    const parsed = new Date(value)
+    return isNaN(parsed.getTime()) ? undefined : parsed
+  }
+  const date = new Date(Number(year), Number(month) - 1, Number(day))
+  // Dates like 2001-02-29 would roll over into the next month
+  return date.getMonth() === Number(month) - 1 ? date : undefined
+}
+
 export function DatePicker({
   value,
   onChange,
@@ -34,24 +47,25 @@ export function DatePicker({
   maxDate,
   hideIcon = false
 }: DatePickerProps) {
-  const [date, setDate] = React.useState<Date | undefined>(
-    value ? new Date(value) : undefined
-  )
+  const dateValue = parseDate(value)
   const [open, setOpen] = React.useState(false)
+  const [month, setMonth] = React.useState<Date>(() => dateValue ?? new Date())
 
-  // Sync internal state with external value prop
-  React.useEffect(() => {
-    if (value) {
-      const parsedDate = new Date(value);
-      if (!isNaN(parsedDate.getTime())) {
-        setDate(parsedDate);
-      }
-    } else {
-      setDate(undefined);
+  // Follow the value when it is changed from outside
+  const [syncedValue, setSyncedValue] = React.useState(value)
+  if (value !== syncedValue) {
+    setSyncedValue(value)
+    if (dateValue) setMonth(dateValue)
+  }
+
+  // Always open on the selected date, or else on the allowed month closest to today
+  const handleOpenChange = (nextOpen: boolean) => {
+    if (nextOpen) {
+      const today = new Date()
+      setMonth(dateValue ?? (maxDate && today > maxDate ? maxDate : minDate && today < minDate ? minDate : today))
     }
-  }, [value]);
-
-  const dateValue = value ? new Date(value) : date;
+    setOpen(nextOpen)
+  }
 
   // Construct disabled prop
   let disabledProp: any = disabled;
@@ -62,7 +76,7 @@ export function DatePicker({
   }
 
   return (
-    <Popover open={open} onOpenChange={setOpen}>
+    <Popover open={open} onOpenChange={handleOpenChange}>
       <PopoverTrigger asChild>
         <Button
           variant={"outline"}
@@ -74,13 +88,15 @@ export function DatePicker({
           )}
         >
           {!hideIcon && <CalendarIcon className="mr-2 h-4 w-4" />}
-          {dateValue && !isNaN(dateValue.getTime()) ? format(dateValue, "dd-MM-yyyy") : <span>{placeholder || "DD-MM-YYYY"}</span>}
+          {dateValue ? format(dateValue, "dd-MM-yyyy") : <span>{placeholder || "DD-MM-YYYY"}</span>}
         </Button>
       </PopoverTrigger>
       <PopoverContent className="w-auto p-0 z-[9999]" align="start">
         <Calendar
           mode="single"
           selected={dateValue}
+          month={month}
+          onMonthChange={setMonth}
           onSelect={(date) => {
             if (date) {
               const year = date.getFullYear()

@@ -21,6 +21,7 @@ import { BASE_URL } from "@/services/api.services";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { ChevronDown, Plus, X } from "lucide-react";
+import { Busy, useOtpRequest } from "./otpRequest";
 import axios from "axios";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -155,6 +156,7 @@ export default function MentorOnboarding({
   const [mobileOtpSent, setMobileOtpSent] = useState(false);
   const [mobileOtpMethod, setMobileOtpMethod] = useState<'sms' | 'whatsapp' | null>(null);
   const [emailTimer, setEmailTimer] = useState(0);
+  const { otpRequest, otpBusy, otpBusyRef, trackOtpRequest } = useOtpRequest();
   const [mobileTimer, setMobileTimer] = useState(0);
 
   // ── Validation errors ───────────────────────────────────────────────────────
@@ -460,6 +462,7 @@ export default function MentorOnboarding({
   // ─────────────────────────────────────────────────────────────────────────────
 
   const handleSendEmailOTP = async () => {
+    if (otpBusyRef.current) return;
     const emailValidation = validateEmail(formData.email);
     if (!emailValidation.isValid) {
       setFieldErrors(prev => ({
@@ -470,11 +473,12 @@ export default function MentorOnboarding({
     }
     setError("");
     setSuccess("");
+    trackOtpRequest("sendEmail");
     try {
       const response = await sendEmailOTP(formData.email);
       if (response?.message?.status === "success") {
         setSuccess(
-          response.message.message || "OTP sent successfully"
+          response.message.message || "Verification code sent to your email"
         );
         setEmailOtpSent(true);
         setEmailTimer(120);
@@ -488,12 +492,16 @@ export default function MentorOnboarding({
         err?.response?.data?.message?.message ||
         "Failed to send verification code"
       );
+    } finally {
+      trackOtpRequest(null);
     }
   };
 
   const handleVerifyEmail = async () => {
+    if (otpBusyRef.current) return;
     setError("");
     setSuccess("");
+    trackOtpRequest("verifyEmail");
     try {
       const response = await verifyEmailOTP(
         formData.email,
@@ -517,10 +525,13 @@ export default function MentorOnboarding({
       setError(
         err?.message || err?.response?.data?.message || "Verification failed"
       );
+    } finally {
+      trackOtpRequest(null);
     }
   };
 
   const handleSendMobileOTP = async () => {
+    if (otpBusyRef.current) return;
     setError("");
     setSuccess("");
     if (!formData.mobileNo || formData.mobileNo.length !== 10) {
@@ -531,6 +542,7 @@ export default function MentorOnboarding({
       }));
       return;
     }
+    trackOtpRequest("sendSms");
     try {
       const response = await sendMobileOTP(
         formData.mobileNo,
@@ -551,10 +563,13 @@ export default function MentorOnboarding({
         err?.response?.data?.message ||
         "Failed to send verification code"
       );
+    } finally {
+      trackOtpRequest(null);
     }
   };
 
   const handleSendWhatsappOTP = async () => {
+    if (otpBusyRef.current) return;
     setError("");
     setSuccess("");
     if (!formData.mobileNo || formData.mobileNo.length !== 10) {
@@ -565,6 +580,7 @@ export default function MentorOnboarding({
       }));
       return;
     }
+    trackOtpRequest("sendWhatsapp");
     try {
       const response = await sendWhatsappOTP(
         formData.mobileNo
@@ -578,12 +594,16 @@ export default function MentorOnboarding({
         err?.response?.data?.message ||
         "Failed to send verification code"
       );
+    } finally {
+      trackOtpRequest(null);
     }
   };
 
   const handleVerifyMobile = async () => {
+    if (otpBusyRef.current) return;
     setError("");
     setSuccess("");
+    trackOtpRequest("verifyMobile");
     try {
       let response;
       if (mobileOtpMethod === 'whatsapp') {
@@ -629,6 +649,8 @@ export default function MentorOnboarding({
       setError(
         err?.message || err?.response?.data?.message || "Verification failed"
       );
+    } finally {
+      trackOtpRequest(null);
     }
   };
 
@@ -1185,6 +1207,7 @@ export default function MentorOnboarding({
         fieldtype: "Data",
         required: true,
         placeholder: "Enter 10-digit mobile number",
+        read_only: otpBusy,
         layout: "full",
         maxLength: 10
       }
@@ -1226,12 +1249,13 @@ export default function MentorOnboarding({
                 disabled={
                   !formData.email ||
                   emailTimer > 0 ||
-                  loading
+                  loading ||
+                  otpBusy
                 }
                 variant="accent"
                 className="w-full sm:w-auto sm:mt-[25px] whitespace-nowrap h-10 px-4 shrink-0"
               >
-                {emailTimer > 0
+                {otpRequest === "sendEmail" ? <Busy>Sending OTP...</Busy> : emailTimer > 0
                   ? `Resend in ${emailTimer}s`
                   : emailOtpSent
                     ? "Resend OTP"
@@ -1263,19 +1287,20 @@ export default function MentorOnboarding({
                   placeholder="Enter 6-digit code"
                   maxLength={6}
                   className="flex-1 h-10"
-                  disabled={loading}
+                  disabled={loading || otpRequest === "verifyEmail"}
                 />
                 <Button
                   type="button"
                   onClick={handleVerifyEmail}
                   disabled={
                     emailVerificationCode.length !== 6 ||
-                    loading
+                    loading ||
+                    otpBusy
                   }
                   variant="accent"
                   className="whitespace-nowrap shrink-0 px-5 h-10"
                 >
-                  Verify
+                  {otpRequest === "verifyEmail" ? <Busy>Verifying...</Busy> : "Verify"}
                 </Button>
               </div>
             </div>
@@ -1338,12 +1363,13 @@ export default function MentorOnboarding({
                       !formData.mobileNo ||
                       formData.mobileNo.length !== 10 ||
                       loading ||
-                      mobileTimer > 0
+                      mobileTimer > 0 ||
+                      otpBusy
                     }
                     variant="outline"
                     className="w-full justify-center text-xs sm:text-sm h-10"
                   >
-                    {mobileTimer > 0 ? `Resend SMS in ${mobileTimer}s` : "Get OTP on Text"}
+                    {otpRequest === "sendSms" ? <Busy>Sending OTP...</Busy> : mobileTimer > 0 ? `Resend SMS in ${mobileTimer}s` : "Get OTP on Text"}
                   </Button>
                   <Button
                     type="button"
@@ -1352,12 +1378,13 @@ export default function MentorOnboarding({
                       !formData.mobileNo ||
                       formData.mobileNo.length !== 10 ||
                       loading ||
-                      mobileTimer > 0
+                      mobileTimer > 0 ||
+                      otpBusy
                     }
                     variant="accent"
                     className="w-full justify-center text-xs sm:text-sm h-10"
                   >
-                    {mobileTimer > 0 ? `Resend WA in ${mobileTimer}s` : "Get OTP on WhatsApp"}
+                    {otpRequest === "sendWhatsapp" ? <Busy>Sending OTP...</Busy> : mobileTimer > 0 ? `Resend WA in ${mobileTimer}s` : "Get OTP on WhatsApp"}
                   </Button>
                 </div>
               )}
@@ -1371,12 +1398,13 @@ export default function MentorOnboarding({
                       !formData.mobileNo ||
                       formData.mobileNo.length !== 10 ||
                       loading ||
-                      mobileTimer > 0
+                      mobileTimer > 0 ||
+                      otpBusy
                     }
                     variant="outline"
                     className="w-full justify-center text-xs sm:text-sm h-10"
                   >
-                    {mobileTimer > 0 ? `Resend SMS in ${mobileTimer}s` : "Resend on Text"}
+                    {otpRequest === "sendSms" ? <Busy>Sending OTP...</Busy> : mobileTimer > 0 ? `Resend SMS in ${mobileTimer}s` : "Resend on Text"}
                   </Button>
                   <Button
                     type="button"
@@ -1385,12 +1413,13 @@ export default function MentorOnboarding({
                       !formData.mobileNo ||
                       formData.mobileNo.length !== 10 ||
                       loading ||
-                      mobileTimer > 0
+                      mobileTimer > 0 ||
+                      otpBusy
                     }
                     variant="accent"
                     className="w-full justify-center text-xs sm:text-sm h-10"
                   >
-                    {mobileTimer > 0 ? `Resend WA in ${mobileTimer}s` : "Resend on WhatsApp"}
+                    {otpRequest === "sendWhatsapp" ? <Busy>Sending OTP...</Busy> : mobileTimer > 0 ? `Resend WA in ${mobileTimer}s` : "Resend on WhatsApp"}
                   </Button>
                 </div>
               )}
@@ -1419,19 +1448,20 @@ export default function MentorOnboarding({
                     placeholder="Enter 6-digit code"
                     maxLength={6}
                     className="flex-1 h-10"
-                    disabled={loading}
+                    disabled={loading || otpRequest === "verifyMobile"}
                   />
                   <Button
                     type="button"
                     onClick={handleVerifyMobile}
                     disabled={
                       mobileVerificationCode.length !== 6 ||
-                      loading
+                      loading ||
+                      otpBusy
                     }
                     variant="accent"
                     className="whitespace-nowrap shrink-0 px-5 h-10"
                   >
-                    Verify
+                    {otpRequest === "verifyMobile" ? <Busy>Verifying...</Busy> : "Verify"}
                   </Button>
                 </div>
               </div>

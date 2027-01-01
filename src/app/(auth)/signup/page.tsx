@@ -17,6 +17,15 @@ import { motion } from "framer-motion";
 
 type UserRole = "student" | "mentor" | "college" | "industry" | null;
 
+const REQUIRED_TEXT_ERRORS: Record<string, string> = {
+  firstName: "First name is required",
+  lastName: "Last name is required",
+  email: "Email is required",
+  partner_referal: "Referral code is required"
+};
+
+const trimmed = (value: unknown) => (typeof value === "string" ? value.trim() : "");
+
 export default function SignupPage() {
   const [bgImage, setBgImage] = useState<string | null>(null);
   const [appName, setAppName] = useState<string>("StrideNex");
@@ -153,6 +162,14 @@ export default function SignupPage() {
 
   const handleFormChange = (data: any) => {
     setFormValues(data);
+    // A required error goes away once there is real text; spaces alone keep it
+    setFieldErrors(prev => {
+      const filled = Object.keys(REQUIRED_TEXT_ERRORS).filter(
+        name => prev[name] === REQUIRED_TEXT_ERRORS[name] && trimmed(data[name])
+      );
+      if (filled.length === 0) return prev;
+      return Object.fromEntries(Object.entries(prev).filter(([name]) => !filled.includes(name)));
+    });
   };
 
   const handleSubmit = () => {
@@ -160,10 +177,15 @@ export default function SignupPage() {
     const data = formValues || {};
     const newFieldErrors: Record<string, string> = {};
 
+    const firstName = trimmed(data.firstName);
+    const lastName = trimmed(data.lastName);
+    const email = trimmed(data.email);
+    const referralCode = trimmed(data.partner_referal);
+
     // Simple validation
-    if (!data.firstName) newFieldErrors.firstName = "First name is required";
-    if (!data.lastName) newFieldErrors.lastName = "Last name is required";
-    if (!data.email) newFieldErrors.email = "Email is required";
+    if (!firstName) newFieldErrors.firstName = REQUIRED_TEXT_ERRORS.firstName;
+    if (!lastName) newFieldErrors.lastName = REQUIRED_TEXT_ERRORS.lastName;
+    if (!email) newFieldErrors.email = REQUIRED_TEXT_ERRORS.email;
     if (!data.password) newFieldErrors.password = "Password is required";
     if (!data.confirmPassword) newFieldErrors.confirmPassword = "Please confirm your password";
 
@@ -179,8 +201,8 @@ export default function SignupPage() {
       newFieldErrors.confirmPassword = "Passwords do not match";
     }
 
-    if (data.hasReferral && !data.partner_referal) {
-      newFieldErrors.partner_referal = "Referral code is required";
+    if (data.hasReferral && !referralCode) {
+      newFieldErrors.partner_referal = REQUIRED_TEXT_ERRORS.partner_referal;
     }
 
     if (!selectedRole) {
@@ -218,13 +240,13 @@ export default function SignupPage() {
         Accept: "application/json",
       },
       body: JSON.stringify({
-        first_name: data.firstName,
-        last_name: data.lastName,
-        email: data.email,
+        first_name: firstName,
+        last_name: lastName,
+        email,
         password: data.password,
         role: rolePayload,
         allow_promotional_news: allowPromotionalNews ? 1 : 0,
-        partner_referal: data.hasReferral ? data.partner_referal : undefined,
+        partner_referal: data.hasReferral ? referralCode : undefined,
       }),
     })
       .then(response => response.json())
@@ -242,14 +264,14 @@ export default function SignupPage() {
             updateOnboardedFlag("0");
           }
           
-          localStorage.setItem("userEmail", data.email);
-          localStorage.setItem("userFirstName", data.firstName);
-          localStorage.setItem("userLastName", data.lastName);
+          localStorage.setItem("userEmail", email);
+          localStorage.setItem("userFirstName", firstName);
+          localStorage.setItem("userLastName", lastName);
           localStorage.setItem("userPassword", data.password);
-          localStorage.setItem(`is_first_login_${data.email}`, "true");
-          sessionStorage.setItem(`is_first_login_${data.email}`, "true");
+          localStorage.setItem(`is_first_login_${email}`, "true");
+          sessionStorage.setItem(`is_first_login_${email}`, "true");
           sessionStorage.setItem("just_signed_up", "true");
-          sessionStorage.setItem("newly_registered_email", data.email);
+          sessionStorage.setItem("newly_registered_email", email);
 
           // Navigate based on selected role
           if (selectedRole === "student") {
