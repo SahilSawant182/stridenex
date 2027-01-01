@@ -743,6 +743,8 @@ export interface StudentBookedSession {
   to_time: string;
   duration: string;
   offering?: string;
+  /** The mentor's answer to the request: "Pending" until they accept, even when status is already "Scheduled". */
+  mentor_request_status?: string | null;
   /** "/meet/<room>" once the booking is Scheduled. Open it with MeetLink, never as a plain link. */
   meeting_link?: string | null;
 }
