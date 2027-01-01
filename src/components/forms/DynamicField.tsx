@@ -1,11 +1,11 @@
 "use client";
 
 import { FormField } from "@/types/doctypes.types";
-import { useState, useEffect, useId, useRef, useMemo } from "react";
+import { useState, useEffect, useId, useRef, useMemo, useCallback } from "react";
 import { ChevronDown, X, Check, Eye, EyeOff, Search, Plus, Loader2 } from "lucide-react";
 import axios from "axios";
 import { parseBackendError } from "@/utils/error.utils";
-import { DatePicker } from "@/components/ui/date-picker";
+import { DatePicker, parseDate } from "@/components/ui/date-picker";
 
 interface Props {
   field: FormField;
@@ -36,9 +36,9 @@ const Button = ({ children, onClick, disabled, className, variant, ...props }: a
 
 const UNDO_MS = 7000;
 
-/** The backend may answer a search without matches with a 404 "No data found"; that is an empty list, not a failure. */
-const emptyListIfNoData = (err: unknown) => {
-  if (axios.isAxiosError(err) && err.response?.status === 404 && /no (data|records?) found/i.test(String(err.response.data?.message ?? ""))) {
+/** The backend may answer a search without matches with a 404; that is an empty list, not a failure. Without a search, only "No data found" is. */
+const emptyListIfNoData = (searchTxt: string) => (err: unknown) => {
+  if (axios.isAxiosError(err) && err.response?.status === 404 && (searchTxt || /no (data|records?) found/i.test(String(err.response.data?.message ?? "")))) {
     return { data: { data: [] } };
   }
   throw err;
@@ -62,7 +62,6 @@ export default function DynamicField({ field, value, onChange, error }: Props) {
   const searchInputRef = useRef<HTMLInputElement>(null);
   const customInputRef = useRef<HTMLInputElement>(null);
   const dropdownRef = useRef<HTMLDivElement>(null);
-  const justOpenedRef = useRef(false);
   const lastSearchRef = useRef("");
   const requestIdRef = useRef(0);
   const latestValueRef = useRef(value);
@@ -106,6 +105,7 @@ export default function DynamicField({ field, value, onChange, error }: Props) {
   const limitMessage = overLimit
     ? `You can select a maximum of ${maxSelections} ${itemsName}. Remove ${selectedCount - maxSelections} to continue.`
     : `Maximum ${maxSelections} ${itemsName} selected. Remove one to add another.`;
+  const noMatches = `No matching ${itemsName} found`;
   const labelOf = (val: string) => optionsMap.get(val) || knownLabels[val] || val;
 
   // "Undo" is offered for a few seconds after "Clear all"
@@ -130,21 +130,29 @@ export default function DynamicField({ field, value, onChange, error }: Props) {
     (error ? "border-red-500" : "border-slate-200") + " " +
     (field.inputClassName || "");
 
+  /** Closes the dropdown and drops the search with it: a response still on its way is ignored, and no error stays behind. */
+  const closeDropdown = useCallback(() => {
+    requestIdRef.current++;
+    lastSearchRef.current = "";
+    setLoading(false);
+    setFetchError("");
+    setIsOpen(false);
+    setSearchTerm("");
+    setShowSelectedOnly(false);
+    setShowCustomInput(false);
+    setCustomValue("");
+    setCustomError(null);
+  }, []);
+
   // Close dropdown when clicking outside
   useEffect(() => {
+    if (!isOpen) return;
     const handleClickOutside = (event: MouseEvent) => {
-      if (dropdownRef.current && !dropdownRef.current.contains(event.target as Node)) {
-        setIsOpen(false);
-        setSearchTerm("");
-        setShowSelectedOnly(false);
-        setShowCustomInput(false);
-        setCustomValue("");
-        setCustomError(null);
-      }
+      if (dropdownRef.current && !dropdownRef.current.contains(event.target as Node)) closeDropdown();
     };
     document.addEventListener('mousedown', handleClickOutside);
     return () => document.removeEventListener('mousedown', handleClickOutside);
-  }, []);
+  }, [isOpen, closeDropdown]);
 
   // Removed automatic fetch effects to strictly call API only on click
 
@@ -160,7 +168,7 @@ export default function DynamicField({ field, value, onChange, error }: Props) {
         customInputRef.current?.focus();
       }, 100);
     }
-  }, [isOpen, showCustomInput]);
+  }, [isOpen, showCustomInput, fetchError]);
 
   // Filter options based on search term or fetch paginated results from API
   useEffect(() => {
@@ -176,10 +184,6 @@ export default function DynamicField({ field, value, onChange, error }: Props) {
     }
 
     if (isOpen) {
-      if (justOpenedRef.current) {
-        justOpenedRef.current = false;
-        return;
-      }
       // The selected-only list is filtered here, and going back to "All" keeps the page it was on
       if (showSelectedOnly || lastSearchRef.current === searchTerm) return;
 
@@ -226,7 +230,7 @@ export default function DynamicField({ field, value, onChange, error }: Props) {
             "Content-Type": "application/json",
             "Accept": "application/json"
           }
-        }).catch(emptyListIfNoData);
+        }).catch(emptyListIfNoData(searchTxt));
         responseData = response.data;
       }
       else if (field.apiEndpoint.includes('master.get_master_data')) {
@@ -242,11 +246,11 @@ export default function DynamicField({ field, value, onChange, error }: Props) {
             "Content-Type": "application/json",
             "Accept": "application/json"
           }
-        }).catch(emptyListIfNoData);
+        }).catch(emptyListIfNoData(searchTxt));
         responseData = response.data;
       }
       else if (field.apiEndpoint.includes('student.masters.get_semester')) {
-        response = await axios.get(field.apiEndpoint, { params: field.apiParams }).catch(emptyListIfNoData);
+        response = await axios.get(field.apiEndpoint, { params: field.apiParams }).catch(emptyListIfNoData(searchTxt));
         responseData = response.data;
       }
       else {
@@ -257,7 +261,7 @@ export default function DynamicField({ field, value, onChange, error }: Props) {
             page_size: 20,
             search: searchTxt
           }
-        }).catch(emptyListIfNoData);
+        }).catch(emptyListIfNoData(searchTxt));
         responseData = response.data;
       }
 
@@ -324,12 +328,10 @@ export default function DynamicField({ field, value, onChange, error }: Props) {
 
       setOptions(mappedOptions);
       setFilteredOptions(mappedOptions);
-      if (field.multiSelect) {
-        setKnownLabels(prev => ({
-          ...prev,
-          ...Object.fromEntries(mappedOptions.map((opt: { value: string; label: string }) => [opt.value, opt.label]))
-        }));
-      }
+      setKnownLabels(prev => ({
+        ...prev,
+        ...Object.fromEntries(mappedOptions.map((opt: { value: string; label: string }) => [opt.value, opt.label]))
+      }));
       setListedSearch(searchTxt);
       setHasNext(nextFlag || data.length === 20);
       setHasPrev(prevFlag || pageNum > 1);
@@ -348,24 +350,17 @@ export default function DynamicField({ field, value, onChange, error }: Props) {
   const handleDropdownClick = () => {
     if (field.read_only || field.disabled) return;
 
-    if (field.fieldname !== "country") {
-      fetchOptions(1, '');
-    } else {
-      if (options.length === 0 && !loading && !fetchError) {
-        fetchOptions(1, '');
-      }
+    // After a failed load a click tries again instead of closing
+    if (isOpen && !fetchError) {
+      closeDropdown();
+      return;
     }
 
-    const nextOpen = !isOpen;
-    setIsOpen(nextOpen);
-    if (nextOpen) {
-      justOpenedRef.current = true;
-    } else {
-      setSearchTerm("");
-      setShowSelectedOnly(false);
-      setShowCustomInput(false);
-      setCustomValue("");
-      setCustomError(null);
+    setSearchTerm("");
+    setIsOpen(true);
+    // The country list is kept once loaded, unless it was narrowed by a search
+    if (field.fieldname !== "country" || options.length === 0 || listedSearch !== "") {
+      fetchOptions(1, '');
     }
   };
 
@@ -376,8 +371,7 @@ export default function DynamicField({ field, value, onChange, error }: Props) {
 
   const handleSingleSelect = (selectedValue: string) => {
     onChange(field.fieldname, selectedValue);
-    setIsOpen(false);
-    setSearchTerm("");
+    closeDropdown();
   };
 
   const handleMultiSelect = (selectedValue: string, e: React.SyntheticEvent) => {
@@ -425,10 +419,7 @@ export default function DynamicField({ field, value, onChange, error }: Props) {
   const handleMenuKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === "Escape" && !showCustomInput) {
       e.stopPropagation();
-      setIsOpen(false);
-      setSearchTerm("");
-      setShowSelectedOnly(false);
-      setCustomError(null);
+      closeDropdown();
       triggerRef.current?.focus();
     } else if (e.key === "ArrowDown" && e.target === searchInputRef.current) {
       e.preventDefault();
@@ -516,7 +507,7 @@ export default function DynamicField({ field, value, onChange, error }: Props) {
     searchInputRef.current?.focus();
     if (!(await handleAddCustomValue(searchTerm))) return;
     setSearchTerm("");
-    if (!field.multiSelect) setIsOpen(false);
+    if (!field.multiSelect) closeDropdown();
   };
 
   const handleCustomInputKeyDown = (e: React.KeyboardEvent) => {
@@ -556,7 +547,7 @@ export default function DynamicField({ field, value, onChange, error }: Props) {
     if (!value) return field.placeholder || `Select ${field.label}`;
     // If we have a value but options aren't loaded yet, show the value itself
     // This allows pre-filled data to be visible without triggering an API call
-    return optionsMap.get(value) || (value === field.fallbackOption?.value ? field.fallbackOption?.label : value);
+    return optionsMap.get(value) || knownLabels[value] || (value === field.fallbackOption?.value ? field.fallbackOption?.label : value);
   };
 
   const highlightMatch = (text: string, search: string) => {
@@ -723,7 +714,7 @@ export default function DynamicField({ field, value, onChange, error }: Props) {
                         <p role="status" className="break-words">
                           {showSelectedOnly && selectedCount === 0
                             ? "Nothing selected yet"
-                            : "No data found"}
+                            : typedSearch ? noMatches : "No data found"}
                         </p>
                         {noResults && field.fallbackOption && (
                           <button
@@ -971,7 +962,7 @@ export default function DynamicField({ field, value, onChange, error }: Props) {
                   ))}
                 {field.options.filter(opt => opt.toLowerCase().includes(searchTerm.toLowerCase())).length === 0 && (
                   <div className="p-3 text-sm text-slate-400 text-center">
-                    No data found
+                    {noMatches}
                   </div>
                 )}
               </div>
@@ -998,9 +989,11 @@ export default function DynamicField({ field, value, onChange, error }: Props) {
             <button
               type="button"
               onClick={() => setShowPassword(!showPassword)}
+              aria-label={`${showPassword ? "Hide" : "Show"} ${(field.label || "password").toLowerCase()}`}
+              aria-pressed={showPassword}
               className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
             >
-              {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+              {showPassword ? <EyeOff className="w-4 h-4" aria-hidden="true" /> : <Eye className="w-4 h-4" aria-hidden="true" />}
             </button>
           </div>
         );
@@ -1074,6 +1067,8 @@ export default function DynamicField({ field, value, onChange, error }: Props) {
             onChange={(dateStr) => onChange(field.fieldname, dateStr)}
             disabled={field.read_only}
             required={field.required}
+            minDate={parseDate(field.minDate)}
+            maxDate={parseDate(field.maxDate)}
             placeholder={field.placeholder || "DD-MM-YYYY"}
             className={baseInputClasses}
           />

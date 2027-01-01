@@ -319,9 +319,11 @@ export default function SignupPage() {
       <button
         type="button"
         onClick={toggleShow}
+        aria-label={`${showPassword ? "Hide" : "Show"} ${field.fieldname === "confirmPassword" ? "confirm password" : "password"}`}
+        aria-pressed={showPassword}
         className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
       >
-        {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+        {showPassword ? <EyeOff className="w-4 h-4" aria-hidden="true" /> : <Eye className="w-4 h-4" aria-hidden="true" />}
       </button>
     </div>
   );

@@ -24,7 +24,7 @@ export interface DatePickerProps {
 }
 
 /** Reads "YYYY-MM-DD" as a local date; new Date() would take it as UTC, a day earlier west of Greenwich. */
-const parseDate = (value?: string): Date | undefined => {
+export const parseDate = (value?: string): Date | undefined => {
   if (!value) return undefined
   const [, year, month, day] = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value) ?? []
   if (!year) {
@@ -66,6 +66,9 @@ export function DatePicker({
     }
     setOpen(nextOpen)
   }
+
+  // No point in offering years after maxDate, unless the current value is there
+  const lastMonth = maxDate && dateValue && dateValue > maxDate ? dateValue : maxDate
 
   // Construct disabled prop
   let disabledProp: any = disabled;
@@ -111,7 +114,7 @@ export function DatePicker({
           disabled={disabledProp}
           captionLayout="dropdown"
           startMonth={new Date(1950, 0)}
-          endMonth={new Date(2050, 11)}
+          endMonth={lastMonth ?? new Date(2050, 11)}
         />
       </PopoverContent>
     </Popover>
