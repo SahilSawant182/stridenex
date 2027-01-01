@@ -27,6 +27,7 @@ import { Input } from "../ui/input";
 import { Checkbox } from "../ui/checkbox";
 import axios from "axios";
 import { Busy, useOtpRequest } from "./otpRequest";
+import { isSemesterInYear, SEMESTERS_BY_YEAR } from "@/utils/semesters";
 
 interface OnboardingFormData {
   email: string;
@@ -55,7 +56,6 @@ interface OnboardingFormData {
   gender: string;
   resume: any;
   linkedinUrl: string;
-  githubUrl: string;
 }
 
 interface StudentOnboardingProps {
@@ -125,8 +125,7 @@ export default function StudentOnboarding({
     careerInterest: [],
     gender: "",
     resume: null,
-    linkedinUrl: "",
-    githubUrl: ""
+    linkedinUrl: ""
   });
 
   const OTHER_COLLEGE_VALUE = "Other";
@@ -422,17 +421,27 @@ export default function StudentOnboarding({
       read_only: true
     },
 
-
+    {
+      fieldname: "current_year",
+      label: "Current Year",
+      fieldtype: "Select",
+      required: true,
+      placeholder: "Select Current Year",
+      layout: "half",
+      options: Object.keys(SEMESTERS_BY_YEAR)
+    },
     {
       fieldname: "semester",
       label: "Semester",
       fieldtype: "Data",
       required: true,
-      placeholder: "Select Semester",
+      placeholder: !formData.current_year
+        ? "Select Current Year first"
+        : !formData.department ? "Select Department first" : "Select Semester",
       layout: "half",
-      apiEndpoint: formData.department
-        ? `${BASE_URL}method/stridenex_app.api_stridenex_app.student.masters.get_semester`
-        : undefined,
+      // Set even while disabled: without an endpoint this would be a plain text box
+      apiEndpoint: `${BASE_URL}method/stridenex_app.api_stridenex_app.student.masters.get_semester`,
+      apiParams: formData.current_year ? { current_year: formData.current_year } : undefined,
       mapOptions: (data) => {
         const semesters = Array.isArray(data)
           ? data
@@ -448,18 +457,9 @@ export default function StudentOnboarding({
         return semesters.map((sem: any) => ({
           value: sem.name || sem.value || sem,
           label: sem.name || sem.label || sem
-        }));
+        })).filter((sem: { value: string }) => isSemesterInYear(sem.value, formData.current_year));
       },
-      disabled: !formData.department
-    },
-    {
-      fieldname: "current_year",
-      label: "Current Year",
-      fieldtype: "Select",
-      required: true,
-      placeholder: "Select Current Year",
-      layout: "half",
-      options: ["First Year", "Second Year", "Third Year", "Final Year"]
+      disabled: !(formData.department && formData.current_year)
     },
     {
       fieldname: "dateOfBirth",
@@ -543,16 +543,7 @@ export default function StudentOnboarding({
       fieldtype: "Data",
       required: false,
       placeholder: "https://linkedin.com/in/username",
-      layout: "half",
-      inputClassName: "font-mono text-sm"
-    },
-    {
-      fieldname: "githubUrl",
-      label: "GitHub Profile URL",
-      fieldtype: "Data",
-      required: false,
-      placeholder: "https://github.com/username",
-      layout: "half",
+      layout: "full",
       inputClassName: "font-mono text-sm"
     },
   ];
@@ -809,6 +800,8 @@ export default function StudentOnboarding({
     const semesterValidation = validateRequired(formData.semester, "Semester");
     if (!semesterValidation.isValid) {
       errors.semester = semesterValidation.error || "Semester is required";
+    } else if (!isSemesterInYear(formData.semester, formData.current_year)) {
+      errors.semester = `${formData.semester} does not match ${formData.current_year}. Please select the semester again.`;
     }
 
     const currentYearValidation = validateRequired(formData.current_year, "Current Year");
@@ -846,11 +839,11 @@ export default function StudentOnboarding({
   const scrollToField = (name: string) =>
     document.querySelector(`[data-field="${name}"]`)?.scrollIntoView({ behavior: "smooth", block: "center" });
 
-  /** The backend's selection limits and resume errors are shown under their field, anything else above the form. */
+  /** The backend's selection limits, resume and semester errors are shown under their field, anything else above the form. */
   const showSubmitError = (message: unknown) => {
     const text = typeof message === "string" ? message : "Registration failed. Please try again.";
     const limited = /maximum of \d+ (skills|career interests)/i.exec(text)?.[1].toLowerCase();
-    const name = limited === "skills" ? "skills" : limited ? "careerInterest" : /\b(resume|pdf)\b/i.test(text) ? "resume" : null;
+    const name = limited === "skills" ? "skills" : limited ? "careerInterest" : /\b(resume|pdf)\b/i.test(text) ? "resume" : /\b(semester|current year)\b/i.test(text) ? "semester" : null;
     if (name) {
       setFieldErrors({ [name]: text });
       scrollToField(name);
@@ -870,9 +863,9 @@ export default function StudentOnboarding({
       // Set field errors to show under each field
       setFieldErrors(validationErrors);
 
-      // Scroll to the error: these two are far down the form, the others start at the top
+      // Scroll to the error: these are further down the form, the others start at the top
       const firstError = Object.keys(validationErrors)[0];
-      if (firstError === "skills" || firstError === "careerInterest") scrollToField(firstError);
+      if (["semester", "current_year", "skills", "careerInterest"].includes(firstError)) scrollToField(firstError);
       else window.scrollTo({ top: 0, behavior: 'smooth' });
       return;
     }
@@ -932,7 +925,6 @@ export default function StudentOnboarding({
         date_of_birth: formData.dateOfBirth || new Date().toISOString().split('T')[0],
         skill: skillsArray.length > 0 ? skillsArray : [{ skill: "Creativity & innovation" }],
         career_interest: careerInterestArray.length > 0 ? careerInterestArray : [{ career_interest: "Biotechnology / Genetics" }],
-        github: formData.githubUrl || "",
         linkedin: formData.linkedinUrl || "",
         resume: formData.resume || null
       };
@@ -1343,8 +1335,7 @@ export default function StudentOnboarding({
           current_year: newData.current_year ?? prev.current_year,
           // null means the file was removed or refused, so the earlier one must not stay
           resume: newData.resume !== undefined ? newData.resume : prev.resume,
-          linkedinUrl: newData.linkedinUrl ?? prev.linkedinUrl,
-          githubUrl: newData.githubUrl ?? prev.githubUrl
+          linkedinUrl: newData.linkedinUrl ?? prev.linkedinUrl
         };
 
         // Reset specific fields to empty strings
@@ -1385,8 +1376,7 @@ export default function StudentOnboarding({
             gender: formData.gender,
             current_year: formData.current_year,
             resume: formData.resume,
-            linkedinUrl: formData.linkedinUrl,
-            githubUrl: formData.githubUrl
+            linkedinUrl: formData.linkedinUrl
           }}
           errors={fieldErrors}
           onChange={(data) => {
@@ -1405,7 +1395,8 @@ export default function StudentOnboarding({
               courses: ["stream", "course", "department", "academicYear", "semester"],
               stream: ["course", "department", "academicYear", "semester"],
               course: ["department", "semester"],
-              department: ["semester"]
+              department: ["semester"],
+              current_year: ["semester"]
             };
 
             // Fields that need their errors cleared when parent changes
@@ -1416,7 +1407,8 @@ export default function StudentOnboarding({
               courses: ["stream", "course", "department", "semester"],
               stream: ["course", "department", "semester"],
               course: ["department", "semester"],
-              department: ["semester"]
+              department: ["semester"],
+              current_year: ["semester"]
             };
 
             // Get fields to reset
@@ -1451,7 +1443,7 @@ export default function StudentOnboarding({
               fetchedFieldsRef.current.delete('course');
               fetchedFieldsRef.current.delete('department');
               fetchedFieldsRef.current.delete('semester');
-            } else if (changedField === "department") {
+            } else if (changedField === "department" || changedField === "current_year") {
               fetchedFieldsRef.current.delete('semester');
             }
 

@@ -246,7 +246,7 @@ export default function DynamicField({ field, value, onChange, error }: Props) {
         responseData = response.data;
       }
       else if (field.apiEndpoint.includes('student.masters.get_semester')) {
-        response = await axios.get(field.apiEndpoint).catch(emptyListIfNoData);
+        response = await axios.get(field.apiEndpoint, { params: field.apiParams }).catch(emptyListIfNoData);
         responseData = response.data;
       }
       else {

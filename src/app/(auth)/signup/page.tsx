@@ -20,7 +20,8 @@ type UserRole = "student" | "mentor" | "college" | "industry" | null;
 const REQUIRED_TEXT_ERRORS: Record<string, string> = {
   firstName: "First name is required",
   lastName: "Last name is required",
-  email: "Email is required"
+  email: "Email is required",
+  partner_referal: "Referral code is required"
 };
 
 const trimmed = (value: unknown) => (typeof value === "string" ? value.trim() : "");
@@ -179,6 +180,7 @@ export default function SignupPage() {
     const firstName = trimmed(data.firstName);
     const lastName = trimmed(data.lastName);
     const email = trimmed(data.email);
+    const referralCode = trimmed(data.partner_referal);
 
     // Simple validation
     if (!firstName) newFieldErrors.firstName = REQUIRED_TEXT_ERRORS.firstName;
@@ -199,8 +201,8 @@ export default function SignupPage() {
       newFieldErrors.confirmPassword = "Passwords do not match";
     }
 
-    if (data.hasReferral && !data.partner_referal) {
-      newFieldErrors.partner_referal = "Referral code is required";
+    if (data.hasReferral && !referralCode) {
+      newFieldErrors.partner_referal = REQUIRED_TEXT_ERRORS.partner_referal;
     }
 
     if (!selectedRole) {
@@ -244,7 +246,7 @@ export default function SignupPage() {
         password: data.password,
         role: rolePayload,
         allow_promotional_news: allowPromotionalNews ? 1 : 0,
-        partner_referal: data.hasReferral ? data.partner_referal : undefined,
+        partner_referal: data.hasReferral ? referralCode : undefined,
       }),
     })
       .then(response => response.json())
