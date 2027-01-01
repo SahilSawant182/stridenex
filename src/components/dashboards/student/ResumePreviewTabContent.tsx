@@ -10,12 +10,15 @@ import {
   ArrowLeft,
   Upload
 } from "lucide-react";
+import { getResumeProfile } from "@/services/student.services";
+import { resumePdfName } from "@/utils/opportunity";
 import { BASE_DOMAIN } from "@/services/api.services";
 import { useAuth } from "@/context/AuthContext";
 import React, { useRef } from "react";
 
 export default function ResumePreviewTabContent({ onBack }: { onBack?: () => void }) {
   const { currentUser } = useAuth();
+  const [studentName, setStudentName] = useState("");
   const [selectedTemplate, setSelectedTemplate] = useState("professional_resume");
   const [iframeLoading, setIframeLoading] = useState(true);
   const [pdfBlobUrl, setPdfBlobUrl] = useState<string | null>(null);
@@ -26,6 +29,17 @@ export default function ResumePreviewTabContent({ onBack }: { onBack?: () => voi
   const studentEmail = typeof window !== "undefined" 
     ? (localStorage.getItem("currentUser") || localStorage.getItem("userEmail") || currentUser || "") 
     : (currentUser || "");
+
+  useEffect(() => {
+    let active = true;
+    setStudentName("");
+    if (studentEmail) {
+      getResumeProfile(studentEmail).then(profile => {
+        if (active) setStudentName(profile.studentName);
+      }).catch(() => { /* The PDF can still be downloaded with a generic filename. */ });
+    }
+    return () => { active = false; };
+  }, [studentEmail]);
 
   useEffect(() => {
     let active = true;
@@ -84,7 +98,7 @@ export default function ResumePreviewTabContent({ onBack }: { onBack?: () => voi
     if (!pdfBlobUrl) return;
     const link = document.createElement("a");
     link.href = pdfBlobUrl;
-    link.download = `${selectedTemplate}.pdf`;
+    link.download = resumePdfName(studentName);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);

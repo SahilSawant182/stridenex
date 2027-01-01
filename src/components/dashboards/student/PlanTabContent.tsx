@@ -27,7 +27,7 @@ import { BaseCard } from "@/components/dashboards/shared/BaseCard";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { getBillingPackagesByType, getBillingUrl, getUserSubscriptionDashboard } from "@/services/common.services";
-import { isStudentPlanActive } from "@/utils/studentPlan";
+import { isStudentPlanActive, setStudentPlanStatus } from "@/utils/studentPlan";
 import type {
   SubscriptionDashboardResponse,
   ActiveSubscription,
@@ -613,12 +613,8 @@ export default function PlansTabContent() {
 
         if (dashboardRes.status === "fulfilled") {
           setDashboard(dashboardRes.value);
-          const active = isStudentPlanActive(dashboardRes.value);
-          if (typeof window !== "undefined") {
-            localStorage.setItem("has_active_student_plan", active ? "true" : "false");
-            window.dispatchEvent(
-              new CustomEvent("student-plan-updated", { detail: { isActive: active } })
-            );
+          if (accountType === "student") {
+            setStudentPlanStatus(isStudentPlanActive(dashboardRes.value));
           }
         } else {
           console.warn("Failed to fetch subscription dashboard:", dashboardRes.reason);

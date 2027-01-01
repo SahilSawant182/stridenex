@@ -66,6 +66,22 @@ interface BookedSession extends StudentBookedSession {
   already_reviewed?: boolean;
 }
 
+const PENDING_APPROVAL = "Pending Approval";
+
+/** The status to show the student: a paid booking is only "Scheduled" once the mentor has accepted it. */
+const sessionStatus = ({ status, mentor_request_status }: BookedSession): string => {
+  const current = status?.trim().toLowerCase();
+  if (["completed", "cancelled", "canceled", "rejected", "declined"].includes(current)) return status;
+  const request = mentor_request_status?.trim().toLowerCase();
+  if (request === "pending") return PENDING_APPROVAL;
+  if (request === "accepted") return "Scheduled";
+  if (request === "rejected" || request === "declined" || request === "cancelled") return mentor_request_status!;
+  return status;
+};
+
+/** The session's Meet room, or null until the mentor has accepted. */
+const sessionMeetPath = (session: BookedSession) => scheduledMeetPath({ ...session, status: sessionStatus(session) });
+
 interface MentorOffering {
   name: string;
   mentor: string;
@@ -616,7 +632,8 @@ export default function MentorsTabContent() {
       const response = await getBookedSessions(studentEmail);
 
       if (response && response.message && Array.isArray(response.message)) {
-        const sessions: BookedSession[] = response.message;
+        // Abandoned checkouts are not bookings; older responses still include them
+        const sessions = (response.message as BookedSession[]).filter(s => s.status !== "Payment Pending");
         // Resolve review status for each completed session in parallel
         const reviewChecks = await Promise.allSettled(
           sessions
@@ -912,8 +929,8 @@ export default function MentorsTabContent() {
               <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-5">
                 {activeOfferings.map((offering) => {
                   const isBooked = bookedSessions.some(session => session.offering === offering.name);
-                  const joinable = bookedSessions.find(session => session.offering === offering.name && scheduledMeetPath(session));
-                  const joinPath = joinable && scheduledMeetPath(joinable);
+                  const joinable = bookedSessions.find(session => session.offering === offering.name && sessionMeetPath(session));
+                  const joinPath = joinable && sessionMeetPath(joinable);
                   const isFull = offering.remaining_seats <= 0 || offering.seat_status === 'full';
                   return (
                     <BaseCard key={offering.name} className="overflow-hidden hover:shadow-lg transition-all flex flex-col h-full border-slate-200 group">
@@ -1047,7 +1064,8 @@ export default function MentorsTabContent() {
             ) : (
               <div className="divide-y divide-slate-100 max-h-[600px] overflow-y-auto">
                 {bookedSessions.map((session, idx) => {
-                  const meetPath = scheduledMeetPath(session);
+                  const status = sessionStatus(session);
+                  const meetPath = sessionMeetPath(session);
                   return (
                   <div key={idx} className="p-4 hover:bg-slate-50 transition-colors border-b border-slate-100 last:border-0 relative overflow-hidden">
                     <div className="flex justify-between items-start mb-2">
@@ -1058,11 +1076,12 @@ export default function MentorsTabContent() {
                           }`}>
                           {session.priority}
                         </Badge>
-                        <span className={`text-[10px] font-medium px-2 py-0.5 rounded-sm ${session.status === 'Scheduled' ? 'bg-blue-50 text-blue-700' :
-                          session.status === 'Completed' ? 'bg-emerald-50 text-emerald-700' :
-                            'bg-slate-100 text-slate-700'
+                        <span className={`text-[10px] font-medium px-2 py-0.5 rounded-sm ${status === 'Scheduled' ? 'bg-blue-50 text-blue-700' :
+                          status === 'Completed' ? 'bg-emerald-50 text-emerald-700' :
+                            status === PENDING_APPROVAL ? 'bg-amber-50 text-amber-700' :
+                              'bg-slate-100 text-slate-700'
                           }`}>
-                          {session.status}
+                          {status}
                         </span>
                       </div>
                       {session.offering_type && (

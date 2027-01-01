@@ -26,10 +26,10 @@ import PsychometricTestModal from "@/components/PsychometricTestModal";
 import PsychometricHistoryModal from "@/components/PsychometricHistoryModal";
 import { psychometricApi } from "@/services/psychometricApi";
 import {
-  fetchAndCacheStudentPlanStatus,
+  fetchStudentPlanStatus,
   useStudentPlan,
 } from "@/utils/studentPlan";
-import { Sparkles, History } from "lucide-react";
+import { Sparkles, History, Loader2 } from "lucide-react";
 
 const container: Variants = {
   hidden: { opacity: 0 },
@@ -85,13 +85,13 @@ export default function StudentDashboardPage() {
   // If returning student has no active plan and is not taking first login tour, redirect to Plans
   useEffect(() => {
     if (planLoading || isFirstLoginUser) return;
-    if (hasActivePlan === false) {
+    if (hasActivePlan !== true) {
       router.replace("/student/dashboard/plans");
     }
   }, [hasActivePlan, planLoading, isFirstLoginUser, router]);
 
   const handleTourClose = async () => {
-    const active = await fetchAndCacheStudentPlanStatus();
+    const active = await fetchStudentPlanStatus();
     if (!active) {
       router.push("/student/dashboard/plans");
     }
@@ -333,6 +333,16 @@ export default function StudentDashboardPage() {
       );
     };
   }, [currentUser]);
+
+  // First-time students see the overview for the guided tour; everyone else needs a confirmed plan
+  if (hasActivePlan !== true && !isFirstLoginUser) {
+    return (
+      <div role="status" className="flex flex-col items-center justify-center py-24 gap-4">
+        <Loader2 className="w-8 h-8 text-orange-500 animate-spin" />
+        <p className="text-sm font-medium text-slate-500">Checking your plan...</p>
+      </div>
+    );
+  }
 
   return (
     <>

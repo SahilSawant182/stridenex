@@ -1,7 +1,7 @@
 "use client";
 
 import { getUserSubscriptionDashboard } from "@/services/common.services";
-import { useState, useEffect } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 
 /**
  * Checks whether the student has an active paid subscription plan.
@@ -42,82 +42,66 @@ export const isStudentPlanActive = (dashboardData: any): boolean => {
 };
 
 /**
- * Fetches the user subscription dashboard, determines plan status, and caches it in localStorage.
+ * The plan status confirmed by the server, kept in memory only. It must never be read from
+ * localStorage, sessionStorage or a window event: the student can change those from the console.
  */
-export const fetchAndCacheStudentPlanStatus = async (): Promise<boolean> => {
-  try {
-    const res = await getUserSubscriptionDashboard();
-    const isActive = isStudentPlanActive(res);
-    if (typeof window !== "undefined") {
-      localStorage.setItem("has_active_student_plan", isActive ? "true" : "false");
-      window.dispatchEvent(
-        new CustomEvent("student-plan-updated", { detail: { isActive } })
-      );
+let verified: { session: string | null; isActive: boolean } | null = null;
+let pending: { session: string | null; request: Promise<boolean> } | null = null;
+const listeners = new Set<() => void>();
+
+/** The login a status belongs to, so the next user in the same tab doesn't inherit it. */
+const currentSession = () => (typeof window === "undefined" ? null : localStorage.getItem("apiKey"));
+
+const getStatus = (): boolean | null =>
+  verified && verified.session === currentSession() ? verified.isActive : null;
+
+const subscribe = (listener: () => void) => {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+};
+
+/** Shares a plan status just received from the server with every useStudentPlan(). */
+export const setStudentPlanStatus = (isActive: boolean) => {
+  verified = { session: currentSession(), isActive };
+  listeners.forEach(listener => listener());
+};
+
+/** Asks the server for the plan status. A failed request counts as no plan. */
+export const fetchStudentPlanStatus = (): Promise<boolean> => {
+  const session = currentSession();
+  if (pending?.session === session) return pending.request;
+
+  const request = (async () => {
+    let isActive = false;
+    try {
+      isActive = isStudentPlanActive(await getUserSubscriptionDashboard());
+    } catch (err) {
+      console.error("Error fetching student plan status:", err);
     }
+    if (session === currentSession()) setStudentPlanStatus(isActive);
     return isActive;
-  } catch (err) {
-    console.error("Error fetching student plan status:", err);
-    if (typeof window !== "undefined") {
-      const cached = localStorage.getItem("has_active_student_plan");
-      if (cached !== null) {
-        return cached === "true";
-      }
-    }
-    return false;
-  }
+  })();
+  pending = { session, request };
+  request.finally(() => {
+    if (pending?.request === request) pending = null;
+  });
+  return request;
 };
 
 /**
- * Returns cached plan status from localStorage, or null if not yet determined.
- */
-export const getCachedStudentPlanStatus = (): boolean | null => {
-  if (typeof window === "undefined") return null;
-  const cached = localStorage.getItem("has_active_student_plan");
-  if (cached === null) return null;
-  return cached === "true";
-};
-
-/**
- * React hook to observe student plan status in real time.
+ * The student's plan status: null (loading) until the server has answered.
+ * Only `hasActivePlan === true` may unlock anything.
  */
 export function useStudentPlan() {
-  const [hasActivePlan, setHasActivePlan] = useState<boolean | null>(() => {
-    return getCachedStudentPlanStatus();
-  });
-  const [loading, setLoading] = useState<boolean>(hasActivePlan === null);
+  const hasActivePlan = useSyncExternalStore(subscribe, getStatus, () => null);
 
   useEffect(() => {
-    let isMounted = true;
-
-    const check = async () => {
-      try {
-        const active = await fetchAndCacheStudentPlanStatus();
-        if (isMounted) {
-          setHasActivePlan(active);
-          setLoading(false);
-        }
-      } catch {
-        if (isMounted) setLoading(false);
-      }
-    };
-
-    check();
-
-    const handleUpdate = (e: any) => {
-      if (e?.detail?.isActive !== undefined) {
-        setHasActivePlan(e.detail.isActive);
-      } else {
-        setHasActivePlan(getCachedStudentPlanStatus());
-      }
-      setLoading(false);
-    };
-
-    window.addEventListener("student-plan-updated", handleUpdate);
-    return () => {
-      isMounted = false;
-      window.removeEventListener("student-plan-updated", handleUpdate);
-    };
+    // Left behind by earlier versions, which trusted it
+    localStorage.removeItem("has_active_student_plan");
+    fetchStudentPlanStatus();
   }, []);
 
-  return { hasActivePlan, loading };
+  return { hasActivePlan, loading: hasActivePlan === null };
 }

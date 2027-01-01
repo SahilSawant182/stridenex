@@ -3,7 +3,7 @@
 import { use, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { useStudentPlan } from "@/utils/studentPlan";
-import { Lock, ArrowRight } from "lucide-react";
+import { Lock, ArrowRight, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import CommonTabContent from "@/components/dashboards/shared/CommonTabContent";
 import SkillsTabContent from "@/components/dashboards/student/SkillsTabContent";
@@ -35,7 +35,7 @@ export default function DynamicStudentTabPage({ params }: { params: Promise<{ ta
 
   // Redirect locked tabs to plans page (Support and Plans remain unlocked)
   useEffect(() => {
-    if (!loading && hasActivePlan === false && !isPlanTab && !isSupportTab) {
+    if (!loading && hasActivePlan !== true && !isPlanTab && !isSupportTab) {
       router.replace("/student/dashboard/plans");
     }
   }, [loading, hasActivePlan, isPlanTab, isSupportTab, router]);
@@ -48,7 +48,16 @@ export default function DynamicStudentTabPage({ params }: { params: Promise<{ ta
       return <SupportTabContent role="student" />;
     }
 
-    if (!loading && hasActivePlan === false) {
+    // Nothing below may mount until the server has confirmed an active plan
+    if (loading) {
+      return (
+        <div role="status" className="flex flex-col items-center justify-center py-24 gap-4">
+          <Loader2 className="w-8 h-8 text-orange-500 animate-spin" />
+          <p className="text-sm font-medium text-slate-500">Checking your plan...</p>
+        </div>
+      );
+    }
+    if (hasActivePlan !== true) {
       return (
         <div className="flex flex-col items-center justify-center py-24 px-4 text-center">
           <div className="w-16 h-16 rounded-2xl bg-amber-50 border border-amber-200 flex items-center justify-center text-amber-600 mb-4 shadow-sm">

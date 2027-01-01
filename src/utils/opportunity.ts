@@ -107,3 +107,14 @@ export function browseStatus(post: Posting): Exclude<BrowseStatus, "All"> {
   }
   return state.blocked || /^(completed|disabled)$/i.test(post.status?.trim() ?? "") ? "Closed" : "Open";
 }
+
+export function applicationResumeUrl(applicationId?: string, student?: string) {
+  const endpoint = "/api/method/stridenex_app.stridenex_app.doctype.student_applications.student_applications.view_application_resume";
+  if (applicationId) return endpoint + "?application_id=" + encodeURIComponent(applicationId);
+  if (student) return endpoint + "?student=" + encodeURIComponent(student);
+}
+
+export function resumePdfName(studentName?: string) {
+  const name = studentName?.replace(/[<>:"/\\|?*]/g, " ").replace(/\s+/g, " ").trim();
+  return name ? `${name} - Resume.pdf` : "Resume.pdf";
+}

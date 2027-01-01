@@ -42,7 +42,7 @@ export default function Sidebar({ role, collapsed = false, onToggle, isMobile, o
   const [profile, setProfile] = useState<any>(null);
   const [showUpgradeModal, setShowUpgradeModal] = useState(false);
   const { hasActivePlan } = useStudentPlan();
-  const isStudentWithoutPlan = role === "student" && hasActivePlan === false;
+  const isStudentWithoutPlan = role === "student" && hasActivePlan !== true;
 
   const handleLinkClick = async (e: React.MouseEvent, href: string) => {
     if (
@@ -202,7 +202,7 @@ export default function Sidebar({ role, collapsed = false, onToggle, isMobile, o
       initial={{ width: collapsed ? 80 : 256 }}
       animate={{ width: collapsed ? 80 : 256 }}
       transition={{ duration: 0.3 }}
-      className={`border-r flex flex-col h-screen sticky top-0 z-50 shrink-0 transition-colors duration-300 ${isShortsPage ? 'bg-[#0f0f0f] border-zinc-800' : 'bg-white border-slate-200'
+      className={`border-r flex flex-col h-screen sticky top-0 z-40 shrink-0 transition-colors duration-300 ${isShortsPage ? 'bg-[#0f0f0f] border-zinc-800' : 'bg-white border-slate-200'
         }`}
     >
       {/* Logo Area */}

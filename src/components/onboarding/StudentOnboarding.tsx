@@ -6,7 +6,7 @@ import { useAuth } from "@/context/AuthContext";
 import OnboardingLayout from "./OnboardingLayout";
 import { Button } from "@/components/ui/button";
 import { Alert, AlertDescription } from "@/components/ui/alert";
-import { validateEmail, validateRequired } from "@/lib/validators";
+import { INVALID_MOBILE_MESSAGE, isValidMobile, validateEmail, validateRequired, withMobileError } from "@/lib/validators";
 import {
   sendMobileOTP,
   verifyMobileOTP,
@@ -26,8 +26,24 @@ import { Label } from "../ui/label";
 import { Input } from "../ui/input";
 import { Checkbox } from "../ui/checkbox";
 import axios from "axios";
+import { format, subDays } from "date-fns";
+import { parseDate } from "@/components/ui/date-picker";
 import { Busy, useOtpRequest } from "./otpRequest";
 import { isSemesterInYear, SEMESTERS_BY_YEAR } from "@/utils/semesters";
+
+const MIN_STUDENT_AGE = 15;
+
+/** The same rules as the backend's Student.validate_date_of_birth. */
+const dateOfBirthError = (value: string): string | null => {
+  const date = parseDate(value);
+  if (!date) return "Please enter a valid Date of Birth";
+  const dob = format(date, "yyyy-MM-dd");
+  const today = format(new Date(), "yyyy-MM-dd");
+  if (dob >= today) return "Date of Birth cannot be today or in the future";
+  // Compared as text, so someone born on 29 February turns 15 on 1 March, as on the backend
+  const latest = `${Number(today.slice(0, 4)) - MIN_STUDENT_AGE}${today.slice(4)}`;
+  return dob > latest ? `Student must be at least ${MIN_STUDENT_AGE} years old. Please enter a valid Date of Birth.` : null;
+};
 
 interface OnboardingFormData {
   email: string;
@@ -466,6 +482,7 @@ export default function StudentOnboarding({
       label: "Date of Birth",
       fieldtype: "Date",
       required: true,
+      maxDate: format(subDays(new Date(), 1), "yyyy-MM-dd"),
       placeholder: "DD-MM-YYYY",
       layout: "half",
       inputClassName: "uppercase"
@@ -613,10 +630,10 @@ export default function StudentOnboarding({
     setError("");
     setSuccess("");
 
-    if (!formData.mobileNo || formData.mobileNo.length !== 10) {
+    if (!isValidMobile(formData.mobileNo)) {
       setFieldErrors(prev => ({
         ...prev,
-        mobileNo: "Please enter a valid 10-digit mobile number"
+        mobileNo: INVALID_MOBILE_MESSAGE
       }));
       return;
     }
@@ -646,10 +663,10 @@ export default function StudentOnboarding({
     setError("");
     setSuccess("");
 
-    if (!formData.mobileNo || formData.mobileNo.length !== 10) {
+    if (!isValidMobile(formData.mobileNo)) {
       setFieldErrors(prev => ({
         ...prev,
-        mobileNo: "Please enter a valid 10-digit mobile number"
+        mobileNo: INVALID_MOBILE_MESSAGE
       }));
       return;
     }
@@ -812,6 +829,9 @@ export default function StudentOnboarding({
     const dobValidation = validateRequired(formData.dateOfBirth, "Date of birth");
     if (!dobValidation.isValid) {
       errors.dateOfBirth = dobValidation.error || "Date of birth is required";
+    } else {
+      const dobError = dateOfBirthError(formData.dateOfBirth);
+      if (dobError) errors.dateOfBirth = dobError;
     }
 
     // Check if course type is selected
@@ -839,11 +859,11 @@ export default function StudentOnboarding({
   const scrollToField = (name: string) =>
     document.querySelector(`[data-field="${name}"]`)?.scrollIntoView({ behavior: "smooth", block: "center" });
 
-  /** The backend's selection limits, resume and semester errors are shown under their field, anything else above the form. */
+  /** The backend's selection limits, resume, semester and date of birth errors are shown under their field, anything else above the form. */
   const showSubmitError = (message: unknown) => {
     const text = typeof message === "string" ? message : "Registration failed. Please try again.";
     const limited = /maximum of \d+ (skills|career interests)/i.exec(text)?.[1].toLowerCase();
-    const name = limited === "skills" ? "skills" : limited ? "careerInterest" : /\b(resume|pdf)\b/i.test(text) ? "resume" : /\b(semester|current year)\b/i.test(text) ? "semester" : null;
+    const name = limited === "skills" ? "skills" : limited ? "careerInterest" : /\b(resume|pdf)\b/i.test(text) ? "resume" : /\b(semester|current year)\b/i.test(text) ? "semester" : /date of birth/i.test(text) ? "dateOfBirth" : null;
     if (name) {
       setFieldErrors({ [name]: text });
       scrollToField(name);
@@ -865,7 +885,7 @@ export default function StudentOnboarding({
 
       // Scroll to the error: these are further down the form, the others start at the top
       const firstError = Object.keys(validationErrors)[0];
-      if (["semester", "current_year", "skills", "careerInterest"].includes(firstError)) scrollToField(firstError);
+      if (["semester", "current_year", "dateOfBirth", "skills", "careerInterest"].includes(firstError)) scrollToField(firstError);
       else window.scrollTo({ top: 0, behavior: 'smooth' });
       return;
     }
@@ -922,7 +942,7 @@ export default function StudentOnboarding({
         academic_year: academicYearValue,
         semester: formData.semester || "1",
         current_year: formData.current_year || "",
-        date_of_birth: formData.dateOfBirth || new Date().toISOString().split('T')[0],
+        date_of_birth: formData.dateOfBirth,
         skill: skillsArray.length > 0 ? skillsArray : [{ skill: "Creativity & innovation" }],
         career_interest: careerInterestArray.length > 0 ? careerInterestArray : [{ career_interest: "Biotechnology / Genetics" }],
         linkedin: formData.linkedinUrl || "",
@@ -1190,7 +1210,7 @@ export default function StudentOnboarding({
                 onSubmit={() => { }}
                 buttonLabel=""
                 loading={loading}
-                errors={fieldErrors}
+                errors={withMobileError(fieldErrors, formData.mobileNo, formData.mobileVerified)}
                 initialValues={{ mobileNo: formData.mobileNo }}
                 onChange={(data) => {
                   setSuccess("");
@@ -1223,7 +1243,7 @@ export default function StudentOnboarding({
                 <Button
                   type="button"
                   onClick={handleSendMobileOTP}
-                  disabled={!formData.mobileNo || formData.mobileNo.length !== 10 || loading || otpBusy || mobileTimer > 0}
+                  disabled={!isValidMobile(formData.mobileNo) || loading || otpBusy || mobileTimer > 0}
                   variant="outline"
                   className="w-full justify-center text-xs sm:text-sm h-10 whitespace-nowrap"
                 >
@@ -1232,7 +1252,7 @@ export default function StudentOnboarding({
                 <Button
                   type="button"
                   onClick={handleSendWhatsappOTP}
-                  disabled={!formData.mobileNo || formData.mobileNo.length !== 10 || loading || otpBusy || mobileTimer > 0}
+                  disabled={!isValidMobile(formData.mobileNo) || loading || otpBusy || mobileTimer > 0}
                   variant="accent"
                   className="w-full justify-center text-xs sm:text-sm h-10 whitespace-nowrap"
                 >

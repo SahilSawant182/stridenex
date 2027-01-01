@@ -33,6 +33,7 @@ async function handleProxy(
 ) {
     const { path } = await context.params;
     const pathStr = Array.isArray(path) ? path.join("/") : path;
+    const isResume = pathStr === "stridenex_app.stridenex_app.doctype.student_applications.student_applications.view_application_resume";
     const searchParams = req.nextUrl.search;
 
     const targetUrl = `${BACKEND_INTERNAL_URL}/api/method/${pathStr}${searchParams}`;
@@ -43,7 +44,7 @@ async function handleProxy(
     const headers: Record<string, string> = {
         "Host": siteName,
         "X-Frappe-Site-Name": siteName,
-        "Accept": "application/json",
+        "Accept": isResume ? "*/*" : "application/json",
     };
 
     const contentType = req.headers.get("content-type");
@@ -79,12 +80,22 @@ async function handleProxy(
             cache: "no-store",
         });
 
-        const data = await response.text();
+        const data = isResume ? response.body : await response.text();
         const resHeaders = new Headers();
         resHeaders.set(
             "Content-Type",
             response.headers.get("Content-Type") || "application/json"
         );
+
+        if (isResume) {
+            const disposition = response.headers.get("Content-Disposition");
+            if (disposition) resHeaders.set("Content-Disposition", disposition);
+            resHeaders.set("Cache-Control", "private, no-store");
+            resHeaders.set("X-Content-Type-Options", "nosniff");
+            if (resHeaders.get("Content-Type")?.split(";")[0].trim().toLowerCase() !== "application/pdf") {
+                resHeaders.set("Content-Security-Policy", "sandbox");
+            }
+        }
 
         // Forward Set-Cookie headers from Frappe backend back to browser
         // Remove 'Domain' attribute so cookies are accepted by localhost

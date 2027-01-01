@@ -22,6 +22,19 @@ export const validateEmail = (email: string): ValidationResult => {
   return { isValid: true };
 };
 
+// Indian mobile number: 10 digits starting with 6-9, not one digit repeated. The backend applies the same rules.
+export const isValidMobile = (mobile: string): boolean =>
+  /^[6-9]\d{9}$/.test(mobile) && !/^(\d)\1{9}$/.test(mobile);
+
+export const INVALID_MOBILE_MESSAGE =
+  "Please enter a valid 10-digit mobile number (must start with 6–9 and cannot be all identical digits).";
+
+/** Adds the mobile number error as soon as all 10 digits are typed, and only while the number still has to be verified. */
+export const withMobileError = (errors: Record<string, string>, mobileNo: string, verified: boolean): Record<string, string> =>
+  !verified && mobileNo.length === 10 && !isValidMobile(mobileNo)
+    ? { ...errors, mobileNo: INVALID_MOBILE_MESSAGE }
+    : errors;
+
 // Password validation
 export const validatePassword = (password: string, minLength: number = 8): ValidationResult => {
   if (!password) {

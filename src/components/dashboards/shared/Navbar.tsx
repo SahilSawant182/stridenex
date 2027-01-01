@@ -540,7 +540,7 @@ export default function Navbar({ role, onMenuClick }: NavbarProps) {
   const isShortsPage = pathname.endsWith("/shorts");
 
   return (
-    <nav className={`h-16 sticky top-0 z-40 px-4 lg:px-8 flex items-center justify-between transition-colors duration-300 ${isShortsPage
+    <nav className={`h-16 sticky top-0 z-50 px-4 lg:px-8 flex items-center justify-between transition-colors duration-300 ${isShortsPage
         ? 'bg-[#0f0f0f] border-b border-zinc-800 text-white'
         : 'bg-white border-b border-slate-200 text-slate-800 shadow-sm'
       }`}>

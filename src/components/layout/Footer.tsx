@@ -76,8 +76,8 @@ const footerLinks = {
     { label: "Resource Library", href: "/resource-library" },
   ],
   legal: [
-    { label: "Privacy Policy", href: "/privacy" },
-    { label: "Terms of Service", href: "/terms" },
+    { label: "Privacy Policy", href: "/privacy-policy" },
+    { label: "Terms of Service", href: "/terms-of-use" },
     { label: "Cookie Policy", href: "/cookies" },
     { label: "GDPR", href: "/gdpr" },
     { label: "Security", href: "/security" },

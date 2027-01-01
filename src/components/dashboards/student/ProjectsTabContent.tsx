@@ -1,4 +1,5 @@
 "use client";
+import { ApplyConfirmation, useApplyResume } from "./ApplyResumeField";
 import { ProjectCapacity } from "../shared/ProjectCapacity";
 import { applicationError, browseStatus, checkApplicationResponse } from "@/utils/opportunity";
 import { OpportunityBadge, OpportunityStatusFilter } from "./OpportunityStatus";
@@ -283,15 +284,26 @@ export default function ProjectsTabContent() {
     },
   );
 
-  const handleEnroll = async (project: any) => {
+  const [pending, setPending] = useState<(typeof projects)[number] | null>(null);
+  const [submitError, setSubmitError] = useState("");
+  const resume = useApplyResume(pending ? currentUser : null);
+
+  const handleEnroll = (project: any) => {
     if (project.applied_status || browseStatus(project) !== "Open") return;
-    const { name, project_name } = { ...project };
 
     if (!currentUser) {
       alert("Authentication Required: Please log in to enroll in projects.");
       return;
     }
 
+    setSubmitError("");
+    setPending(project);
+  };
+
+  const submitApplication = async () => {
+    if (!currentUser || !pending || enrolling || !resume.ready || browseStatus(pending) !== "Open") return;
+    setSubmitError("");
+    const { name, project_name } = pending;
     try {
       setEnrolling(name);
 
@@ -299,6 +311,7 @@ export default function ProjectsTabContent() {
         student: currentUser,
         opportunity_type: "Project",
         opportunity_name: name,
+        resume: await resume.resolve(),
         notes: "Interested in this project.",
       };
 
@@ -327,11 +340,9 @@ export default function ProjectsTabContent() {
         type: "success",
         message: `Successfully applied for ${project_name}!`,
       });
+      setPending(null);
     } catch (err) {
-      setFeedback({
-        type: "error",
-        message: applicationError(err, "Failed to apply. Please try again."),
-      });
+      setSubmitError(applicationError(err, "Failed to submit application. Please try again."));
     } finally {
       setTimeout(() => setFeedback(null), 5000);
       setEnrolling(null);
@@ -723,6 +734,16 @@ export default function ProjectsTabContent() {
       <OpportunityViews {...history} />
       {content}
       {offerModal}
+      {pending && (
+        <ApplyConfirmation
+          title={pending.project_name || pending.name}
+          resume={resume}
+          busy={!!enrolling}
+          error={submitError}
+          onClose={() => setPending(null)}
+          onSubmit={submitApplication}
+        />
+      )}
     </div>
   );
 }

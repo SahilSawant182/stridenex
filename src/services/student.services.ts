@@ -1,13 +1,31 @@
 import { apiService, BASE_DOMAIN } from "./api.services";
 
-/**
- * Internship Application API
- * Endpoint for students to apply for an internship.
- */
+export async function getResumeProfile(student: string) {
+  const response = await getStudentByEmail(student);
+  const profile = response?.message?.data ?? response?.data ?? response?.message;
+  if (!profile || typeof profile !== "object") throw new Error("Profile unavailable");
+  return {
+    resume: typeof profile.resume === "string" ? profile.resume.trim() : "",
+    studentName: [profile.first_name, profile.last_name].filter(Boolean).join(" "),
+  };
+}
+
+export async function uploadApplicationResume(file: File): Promise<string> {
+  const form = new FormData();
+  form.append("file", file);
+  form.append("is_private", "1");
+  // Leave the Student document untouched. Only the application references this file.
+  const response = await apiService.post("method/upload_file", form);
+  const url = response?.message?.file_url ?? response?.file_url;
+  if (typeof url !== "string" || !url.trim()) throw new Error("Resume upload failed. Please try again.");
+  return url;
+}
+
 export const applyOpportunity = async (data: {
   student: string;
   opportunity_type: string;
   opportunity_name: string;
+  resume?: string;
   notes?: string;
   expected_salary?: string;
 }) => {
@@ -743,6 +761,8 @@ export interface StudentBookedSession {
   to_time: string;
   duration: string;
   offering?: string;
+  /** The mentor's answer to the request: "Pending" until they accept, even when status is already "Scheduled". */
+  mentor_request_status?: string | null;
   /** "/meet/<room>" once the booking is Scheduled. Open it with MeetLink, never as a plain link. */
   meeting_link?: string | null;
 }
