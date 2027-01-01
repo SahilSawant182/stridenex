@@ -218,15 +218,15 @@ export default function OnboardingLayout({
 
             {/* Footer Links */}
             <div className="mt-8 flex justify-center gap-4 text-xs text-slate-400">
-              {/* <Link href="/privacy" className="hover:text-slate-600 transition-colors">
+              {/* <Link href="/privacy-policy" className="hover:text-slate-600 transition-colors">
                 Privacy Policy
               </Link>
               <span>•</span>
-              <Link href="/terms" className="hover:text-slate-600 transition-colors">
+              <Link href="/terms-of-use" className="hover:text-slate-600 transition-colors">
                 Terms of Service
               </Link>
               <span>•</span> */}
-              <Link href="/help" className="hover:text-slate-600 transition-colors">
+              <Link href="/contact-us" className="hover:text-slate-600 transition-colors">
                 Help Center
               </Link>
             </div>
