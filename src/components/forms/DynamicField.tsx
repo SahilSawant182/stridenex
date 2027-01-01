@@ -1,7 +1,7 @@
 "use client";
 
 import { FormField } from "@/types/doctypes.types";
-import { useState, useEffect, useRef, useMemo } from "react";
+import { useState, useEffect, useId, useRef, useMemo } from "react";
 import { ChevronDown, X, Check, Eye, EyeOff, Search, Plus, Loader2 } from "lucide-react";
 import axios from "axios";
 import { parseBackendError } from "@/utils/error.utils";
@@ -23,6 +23,7 @@ const Button = ({ children, onClick, disabled, className, variant, ...props }: a
 
   return (
     <button
+      type="button"
       onClick={onClick}
       disabled={disabled}
       className={`${baseClasses} ${variantClasses} ${className || ''}`}
@@ -32,6 +33,8 @@ const Button = ({ children, onClick, disabled, className, variant, ...props }: a
     </button>
   );
 };
+
+const UNDO_MS = 7000;
 
 export default function DynamicField({ field, value, onChange, error }: Props) {
   const [options, setOptions] = useState<Array<{ value: string; label: string }>>([]);
@@ -52,6 +55,15 @@ export default function DynamicField({ field, value, onChange, error }: Props) {
   const customInputRef = useRef<HTMLInputElement>(null);
   const dropdownRef = useRef<HTMLDivElement>(null);
   const justOpenedRef = useRef(false);
+  const lastSearchRef = useRef("");
+  const listboxId = useId();
+  const descriptionId = useId();
+  const triggerRef = useRef<HTMLDivElement>(null);
+
+  // Labels of every option seen so far: selected items may be on a page that is no longer loaded
+  const [knownLabels, setKnownLabels] = useState<Record<string, string>>({});
+  const [showSelectedOnly, setShowSelectedOnly] = useState(false);
+  const [clearedValues, setClearedValues] = useState<string[] | null>(null);
 
   // Lifted hooks to prevent Rules of Hooks violations
   const [showPassword, setShowPassword] = useState(false);
@@ -67,6 +79,27 @@ export default function DynamicField({ field, value, onChange, error }: Props) {
     }
     return map;
   }, [options]);
+
+  const isMulti = !!field.multiSelect && !!field.apiEndpoint;
+  const selectedValues: string[] = field.multiSelect && Array.isArray(value) ? value : [];
+  const selectedCount = selectedValues.length;
+  const maxSelections = field.multiSelect ? field.maxSelections : undefined;
+  const limitReached = maxSelections !== undefined && selectedCount >= maxSelections;
+  const overLimit = maxSelections !== undefined && selectedCount > maxSelections;
+  const isLocked = !!field.read_only || !!field.disabled;
+  // The label as a lowercase plural: "skills", "career interests", "industries"
+  const itemsName = field.label.trim().toLowerCase().replace(/[^aeiou]y$/, m => `${m[0]}ies`).replace(/[^s]$/, "$&s");
+  const limitMessage = overLimit
+    ? `You can select a maximum of ${maxSelections} ${itemsName}. Remove ${selectedCount - maxSelections} to continue.`
+    : `Maximum ${maxSelections} ${itemsName} selected. Remove one to add another.`;
+  const labelOf = (val: string) => optionsMap.get(val) || knownLabels[val] || val;
+
+  // "Undo" is offered for a few seconds after "Clear all"
+  useEffect(() => {
+    if (!clearedValues) return;
+    const timer = setTimeout(() => setClearedValues(null), UNDO_MS);
+    return () => clearTimeout(timer);
+  }, [clearedValues]);
 
   // Check if this field should have "Others" option based on the allowCustom prop
   const hasOthersOption = field.allowCustom === true;
@@ -85,6 +118,7 @@ export default function DynamicField({ field, value, onChange, error }: Props) {
       if (dropdownRef.current && !dropdownRef.current.contains(event.target as Node)) {
         setIsOpen(false);
         setSearchTerm("");
+        setShowSelectedOnly(false);
         setShowCustomInput(false);
         setCustomValue("");
       }
@@ -127,6 +161,8 @@ export default function DynamicField({ field, value, onChange, error }: Props) {
         justOpenedRef.current = false;
         return;
       }
+      // The selected-only list is filtered here, and going back to "All" keeps the page it was on
+      if (showSelectedOnly || lastSearchRef.current === searchTerm) return;
 
       const delayDebounce = setTimeout(() => {
         fetchOptions(1, searchTerm);
@@ -134,7 +170,7 @@ export default function DynamicField({ field, value, onChange, error }: Props) {
 
       return () => clearTimeout(delayDebounce);
     }
-  }, [searchTerm, isOpen, field.apiEndpoint]);
+  }, [searchTerm, isOpen, showSelectedOnly, field.apiEndpoint]);
 
   const serializedParams = JSON.stringify(field.apiParams);
   useEffect(() => {
@@ -151,6 +187,7 @@ export default function DynamicField({ field, value, onChange, error }: Props) {
   const fetchOptions = async (pageNum = 1, searchTxt = "") => {
     if (!field.apiEndpoint) return;
 
+    lastSearchRef.current = searchTxt;
     setLoading(true);
     setFetchError("");
     try {
@@ -262,7 +299,14 @@ export default function DynamicField({ field, value, onChange, error }: Props) {
 
       setOptions(mappedOptions);
       setFilteredOptions(mappedOptions);
-      if (mappedOptions.length === 0) {
+      if (field.multiSelect) {
+        setKnownLabels(prev => ({
+          ...prev,
+          ...Object.fromEntries(mappedOptions.map((opt: { value: string; label: string }) => [opt.value, opt.label]))
+        }));
+      }
+      // A search without results is shown in the list, where the search can still be changed
+      if (mappedOptions.length === 0 && !searchTxt) {
         setFetchError("No options available");
       }
 
@@ -296,6 +340,7 @@ export default function DynamicField({ field, value, onChange, error }: Props) {
       justOpenedRef.current = true;
     } else {
       setSearchTerm("");
+      setShowSelectedOnly(false);
       setShowCustomInput(false);
       setCustomValue("");
     }
@@ -312,7 +357,7 @@ export default function DynamicField({ field, value, onChange, error }: Props) {
     setSearchTerm("");
   };
 
-  const handleMultiSelect = (selectedValue: string, e: React.MouseEvent) => {
+  const handleMultiSelect = (selectedValue: string, e: React.SyntheticEvent) => {
     e.stopPropagation();
     const currentValues = Array.isArray(value) ? value : [];
     let newValues: string[];
@@ -320,11 +365,74 @@ export default function DynamicField({ field, value, onChange, error }: Props) {
     if (currentValues.includes(selectedValue)) {
       newValues = currentValues.filter(v => v !== selectedValue);
     } else {
+      if (limitReached) return;
       newValues = [...currentValues, selectedValue];
+      setClearedValues(null);
     }
 
     onChange(field.fieldname, newValues);
     // Keep dropdown open for multi-select
+  };
+
+  const handleClearAll = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (isLocked || selectedCount === 0) return;
+    setClearedValues(selectedValues);
+    onChange(field.fieldname, []);
+    searchInputRef.current?.focus();
+  };
+
+  const handleUndoClear = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (!clearedValues) return;
+    onChange(field.fieldname, clearedValues);
+    setClearedValues(null);
+    searchInputRef.current?.focus();
+  };
+
+  const handleTriggerKeyDown = (e: React.KeyboardEvent) => {
+    // Keys pressed on the remove buttons inside the trigger are theirs
+    if (e.target !== e.currentTarget) return;
+    if (e.key === "Enter" || e.key === " " || (e.key === "ArrowDown" && !isOpen)) {
+      e.preventDefault();
+      handleDropdownClick();
+    }
+  };
+
+  const handleMenuKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === "Escape" && !showCustomInput) {
+      e.stopPropagation();
+      setIsOpen(false);
+      setSearchTerm("");
+      setShowSelectedOnly(false);
+      triggerRef.current?.focus();
+    } else if (e.key === "ArrowDown" && e.target === searchInputRef.current) {
+      e.preventDefault();
+      dropdownRef.current?.querySelector<HTMLElement>('[role="option"]')?.focus();
+    } else if (e.key === "Enter" && e.target === searchInputRef.current) {
+      e.preventDefault(); // searching must not submit the form
+    }
+  };
+
+  const handleOptionKeyDown = (optionValue: string, e: React.KeyboardEvent<HTMLElement>) => {
+    const row = e.currentTarget;
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      if (!field.multiSelect) {
+        handleSingleSelect(optionValue);
+        triggerRef.current?.focus();
+        return;
+      }
+      // Deselecting removes the row from the selected-only list, so move on first
+      if (showSelectedOnly) ((row.nextElementSibling ?? row.previousElementSibling ?? searchInputRef.current) as HTMLElement | null)?.focus();
+      handleMultiSelect(optionValue, e);
+    } else if (e.key === "ArrowDown") {
+      e.preventDefault();
+      (row.nextElementSibling as HTMLElement | null)?.focus();
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      ((row.previousElementSibling ?? searchInputRef.current) as HTMLElement | null)?.focus();
+    }
   };
 
   const handleAddCustomValue = async () => {
@@ -332,6 +440,12 @@ export default function DynamicField({ field, value, onChange, error }: Props) {
       const currentValues = Array.isArray(value) ? value : [];
       // Use the actual custom value text
       const customOptionValue = customValue.trim();
+
+      // Checked before the value is created on the server
+      if (field.multiSelect && limitReached && !currentValues.includes(customOptionValue)) {
+        setCustomError(limitMessage);
+        return;
+      }
 
       if (field.onCreateCustomValue) {
         try {
@@ -364,6 +478,7 @@ export default function DynamicField({ field, value, onChange, error }: Props) {
       // Add to selected values
       if (field.multiSelect) {
         if (!currentValues.includes(customOptionValue)) {
+          setClearedValues(null);
           onChange(field.fieldname, [...currentValues, customOptionValue]);
         }
       } else {
@@ -404,7 +519,7 @@ export default function DynamicField({ field, value, onChange, error }: Props) {
     if (!Array.isArray(value) || value.length === 0) return null;
     return value.map(val => ({
       value: val,
-      label: optionsMap.get(val) || val
+      label: labelOf(val)
     }));
   };
 
@@ -417,7 +532,7 @@ export default function DynamicField({ field, value, onChange, error }: Props) {
 
   const highlightMatch = (text: string, search: string) => {
     if (!search) return text;
-    const parts = text.split(new RegExp(`(${search})`, 'gi'));
+    const parts = text.split(new RegExp(`(${search.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")})`, 'gi'));
     return (
       <span>
         {parts.map((part, i) =>
@@ -431,6 +546,28 @@ export default function DynamicField({ field, value, onChange, error }: Props) {
 
   if (field.hidden) return null;
 
+  const selectedSearch = searchTerm.trim().toLowerCase();
+  const visibleOptions = showSelectedOnly
+    ? selectedValues
+      .map(val => ({ value: val, label: labelOf(val) }))
+      .filter(opt => String(opt.label).toLowerCase().includes(selectedSearch))
+    : filteredOptions;
+  const listLoading = loading && !showSelectedOnly;
+
+  const undoBanner = clearedValues && selectedCount === 0 && (
+    <div
+      role="status"
+      onClick={(e) => e.stopPropagation()}
+      className={`flex items-center gap-1.5 bg-slate-800 px-3 py-2 text-xs text-white ${isOpen ? "" : "mt-1 rounded-md"}`}
+    >
+      <span>Cleared {clearedValues.length} {clearedValues.length === 1 ? "selection" : itemsName}</span>
+      <span aria-hidden>·</span>
+      <button type="button" onClick={handleUndoClear} className="rounded font-semibold underline underline-offset-2 hover:no-underline focus:outline-none focus:ring-2 focus:ring-white">
+        Undo
+      </button>
+    </div>
+  );
+
   const renderField = () => {
     // API Dropdown (Single or Multi select) with search
     if (field.apiEndpoint) {
@@ -438,6 +575,16 @@ export default function DynamicField({ field, value, onChange, error }: Props) {
         <div className="relative" ref={dropdownRef}>
           {/* Dropdown trigger */}
           <div
+            ref={triggerRef}
+            role="combobox"
+            aria-label={field.label}
+            aria-haspopup="listbox"
+            aria-controls={listboxId}
+            aria-describedby={field.description ? descriptionId : undefined}
+            aria-expanded={isOpen}
+            aria-disabled={isLocked}
+            tabIndex={isLocked ? -1 : 0}
+            onKeyDown={handleTriggerKeyDown}
             onClick={!field.disabled ? handleDropdownClick : undefined}
             className={`w-full min-h-10 px-3 py-2 rounded-md border ${error ? "border-red-500" : fetchError ? "border-red-500" : "border-slate-200"
               } bg-white text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-accent focus:border-accent cursor-pointer flex flex-wrap items-center gap-1 relative hover:border-slate-300 transition-colors ${field.read_only || field.disabled ? "bg-slate-50 cursor-not-allowed opacity-60" : ""
@@ -452,6 +599,8 @@ export default function DynamicField({ field, value, onChange, error }: Props) {
                   >
                     {selected.label}
                     <button
+                      type="button"
+                      aria-label={`Remove ${selected.label}`}
                       onClick={(e) => removeSelectedItem(selected.value, e)}
                       className="hover:text-accent-foreground focus:outline-none"
                       disabled={field.read_only}
@@ -471,7 +620,7 @@ export default function DynamicField({ field, value, onChange, error }: Props) {
 
           {/* Dropdown menu with search and "Others" option */}
           {isOpen && !fetchError && (
-            <div className="absolute z-[100] mt-1 w-full bg-white border border-slate-200 rounded-md shadow-lg overflow-hidden">
+            <div onKeyDown={handleMenuKeyDown} className="absolute z-[100] mt-1 w-full bg-white border border-slate-200 rounded-md shadow-lg overflow-hidden">
               {!showCustomInput ? (
                 <>
                   {/* Search input */}
@@ -488,28 +637,71 @@ export default function DynamicField({ field, value, onChange, error }: Props) {
                         onClick={(e) => e.stopPropagation()}
                       />
                     </div>
+
+                    {isMulti && (
+                      <div className="mt-2 flex flex-wrap items-center justify-between gap-2" onClick={(e) => e.stopPropagation()}>
+                        <div role="group" aria-label="Show" className="inline-flex rounded-full bg-slate-100 p-0.5 text-xs font-semibold">
+                          {[false, true].map((selectedOnly) => (
+                            <button
+                              key={String(selectedOnly)}
+                              type="button"
+                              aria-pressed={showSelectedOnly === selectedOnly}
+                              onClick={() => setShowSelectedOnly(selectedOnly)}
+                              className={`rounded-full px-3 py-1 transition-colors focus:outline-none focus:ring-2 focus:ring-accent ${showSelectedOnly === selectedOnly ? "bg-white text-accent shadow-sm" : "text-slate-600 hover:text-slate-900"}`}
+                            >
+                              {selectedOnly ? `Selected (${selectedCount})` : "All"}
+                            </button>
+                          ))}
+                        </div>
+                        {selectedCount > 0 && !isLocked && (
+                          <button
+                            type="button"
+                            onClick={handleClearAll}
+                            className="rounded px-2 py-1 text-xs font-semibold text-red-600 transition-colors hover:bg-red-50 focus:outline-none focus:ring-2 focus:ring-red-400"
+                          >
+                            Clear all
+                          </button>
+                        )}
+                      </div>
+                    )}
                   </div>
+
+                  {limitReached && (
+                    <p role="status" className="border-b border-amber-200 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-800">
+                      {limitMessage}
+                    </p>
+                  )}
+                  {undoBanner}
 
                   {/* Options list */}
                   <div className="max-h-60 overflow-y-auto">
-                    {loading ? (
+                    {listLoading ? (
                       <div className="p-3 text-sm text-slate-400 text-center flex items-center justify-center gap-2">
                         <Loader2 className="w-4 h-4 animate-spin text-accent" />
                         <span>Loading...</span>
                       </div>
-                    ) : filteredOptions.length === 0 ? (
+                    ) : visibleOptions.length === 0 ? (
                       <div className="p-3 text-sm text-slate-400 text-center">
-                        {searchTerm ? "No matching options" : "No options available"}
+                        {showSelectedOnly && selectedCount === 0 ? "Nothing selected yet" : searchTerm ? "No matching options" : "No options available"}
                       </div>
                     ) : (
-                      <div className="py-1">
-                        {filteredOptions.map((option, index) => (
+                      <div id={listboxId} className="py-1" role="listbox" aria-label={field.label} aria-multiselectable={!!field.multiSelect}>
+                        {visibleOptions.map((option, index) => {
+                          const blocked = limitReached && !isSelected(option.value);
+                          return (
                           <div
                             key={option.value || option.label || index}
+                            role="option"
+                            aria-selected={isSelected(option.value)}
+                            aria-disabled={blocked}
+                            tabIndex={-1}
+                            onKeyDown={(e) => handleOptionKeyDown(option.value, e)}
                             onClick={(e) => field.multiSelect ? handleMultiSelect(option.value, e) : handleSingleSelect(option.value)}
-                            className={`px-3 py-2 text-sm cursor-pointer flex items-center gap-2 hover:bg-slate-50 transition-colors ${isSelected(option.value)
-                              ? "bg-accent/5 text-accent font-medium"
-                              : "text-slate-700"
+                            className={`px-3 py-2 text-sm flex items-center gap-2 transition-colors focus:outline-none focus:bg-slate-100 ${blocked
+                              ? "cursor-not-allowed text-slate-400 opacity-60"
+                              : isSelected(option.value)
+                                ? "cursor-pointer hover:bg-slate-50 bg-accent/5 text-accent font-medium"
+                                : "cursor-pointer hover:bg-slate-50 text-slate-700"
                               }`}
                           >
                             {field.multiSelect ? (
@@ -535,13 +727,14 @@ export default function DynamicField({ field, value, onChange, error }: Props) {
                               {searchTerm ? highlightMatch(option.label, searchTerm) : option.label}
                             </span>
                           </div>
-                        ))}
+                          );
+                        })}
                       </div>
                     )}
                   </div>
 
                   {/* Pagination Controls */}
-                  {field.apiEndpoint && !loading && !fetchError && (hasNext || hasPrev || totalPages > 1) && (
+                  {field.apiEndpoint && !showSelectedOnly && !loading && !fetchError && (hasNext || hasPrev || totalPages > 1) && (
                     <div className="flex items-center justify-between p-2 border-t border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-600" onClick={(e) => e.stopPropagation()}>
                       <button
                         type="button"
@@ -575,13 +768,15 @@ export default function DynamicField({ field, value, onChange, error }: Props) {
 
                   {/* "Others" option for fields that allow custom values */}
                   {hasOthersOption && (
-                    <div
+                    <button
+                      type="button"
+                      disabled={limitReached}
                       onClick={() => setShowCustomInput(true)}
-                      className="px-3 py-2 text-sm cursor-pointer flex items-center gap-2 hover:bg-slate-50 transition-colors border-t border-slate-200 text-accent font-medium"
+                      className="w-full px-3 py-2 text-sm text-left flex items-center gap-2 hover:bg-slate-50 transition-colors border-t border-slate-200 text-accent font-medium focus:outline-none focus:bg-slate-100 disabled:cursor-not-allowed disabled:text-slate-400 disabled:opacity-60 disabled:hover:bg-transparent"
                     >
                       <Plus className="w-4 h-4" />
                       <span>Add Others (Custom Value)</span>
-                    </div>
+                    </button>
                   )}
                 </>
               ) : (
@@ -630,6 +825,8 @@ export default function DynamicField({ field, value, onChange, error }: Props) {
               )}
             </div>
           )}
+
+          {(!isOpen || fetchError) && undoBanner}
 
           {/* Loading state - COMMENTED OUT AS REQUESTED */}
           {/* {loading && (
@@ -925,26 +1122,32 @@ export default function DynamicField({ field, value, onChange, error }: Props) {
                 </button>
               </div>
             )}
-            {field.description && (
-              <p className="text-xs text-slate-500 mt-1">{field.description}</p>
-            )}
           </div>
         );
     }
   };
 
   return (
-    <div className="space-y-1">
+    <div className="space-y-1" data-field={field.fieldname}>
       {field.fieldtype !== "Check" && (
-        <label className="text-sm font-medium text-slate-700">
-          {field.label}
-          {field.required && <span className="text-red-500 ml-1">*</span>}
-          {field.description && (
-            <span className="text-xs font-normal text-slate-500 ml-2">
-              {field.description}
+        <div className="flex flex-wrap items-center justify-between gap-x-2">
+          <label className="text-sm font-medium text-slate-700">
+            {field.label}
+            {field.required && <span className="text-red-500 ml-1">*</span>}
+          </label>
+          {isMulti && (maxSelections !== undefined || selectedCount > 0) && (
+            <span
+              data-selected-count
+              className={`rounded-full px-2 py-0.5 text-xs font-semibold ${overLimit ? "bg-red-100 text-red-700" : limitReached ? "bg-amber-100 text-amber-800" : "bg-slate-100 text-slate-600"}`}
+            >
+              {maxSelections !== undefined ? `${selectedCount} / ${maxSelections} selected` : `${selectedCount} selected`}
             </span>
           )}
-        </label>
+        </div>
+      )}
+
+      {field.description && field.fieldtype !== "Check" && (
+        <p id={descriptionId} className="text-xs leading-relaxed text-slate-500">{field.description}</p>
       )}
 
       {renderField()}

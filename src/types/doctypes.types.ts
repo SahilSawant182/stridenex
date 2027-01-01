@@ -13,6 +13,8 @@ export interface FormField {
   apiParams?: Record<string, any>;
   mapOptions?: (data: any) => Array<{ value: string; label: string }>;
   multiSelect?: boolean;
+  /** The most options a multiSelect field accepts; no limit when left out. */
+  maxSelections?: number;
   inputClassName?: string;
   maxLength?: number;
   disabled?: boolean;

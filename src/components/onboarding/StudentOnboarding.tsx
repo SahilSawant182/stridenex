@@ -14,7 +14,9 @@ import {
   verifyWhatsappOTP,
   sendEmailOTP,
   verifyEmailOTP,
-  createStudent
+  createStudent,
+  getStudentLimits,
+  DEFAULT_STUDENT_LIMITS
 } from "@/services/onboarding.services";
 import DynamicForm from "@/components/forms/DynamicForm";
 import { FormField } from "@/types/doctypes.types";
@@ -73,6 +75,7 @@ export default function StudentOnboarding({
   const [currentStep, setCurrentStep] = useState<Step>(1);
   const [loading, setLoading] = useState(false);
   const [skills, setSkills] = useState<string[]>([]);
+  const [{ maxSkills, maxCareerInterests }, setLimits] = useState(DEFAULT_STUDENT_LIMITS);
   const [emailVerificationCode, setEmailVerificationCode] = useState("");
   const [mobileVerificationCode, setMobileVerificationCode] = useState("");
   const [emailOtpSent, setEmailOtpSent] = useState(false);
@@ -155,6 +158,14 @@ export default function StudentOnboarding({
       setCurrentStep(1);
     }
   }, [isOnboarded]);
+
+  useEffect(() => {
+    let active = true;
+    getStudentLimits().then(limits => {
+      if (active) setLimits(limits);
+    });
+    return () => { active = false; };
+  }, []);
 
   useEffect(() => {
     let interval: NodeJS.Timeout;
@@ -473,6 +484,7 @@ export default function StudentOnboarding({
       placeholder: "Select skills",
       layout: "full",
       multiSelect: true, // This makes it multi-select
+      maxSelections: maxSkills,
       apiEndpoint: `${BASE_URL}method/stridenex_app.api_stridenex_app.college.master.get_master_data`,
       apiParams: {
         doctype: "Skill",
@@ -492,8 +504,10 @@ export default function StudentOnboarding({
       fieldtype: "Data",
       required: false,
       placeholder: "Select career interests",
+      description: `Choose up to ${maxCareerInterests}. Pick 1 for focused recommendations, or multiple to broaden matches on your dashboard.`,
       layout: "full",
       multiSelect: true, // This makes it multi-select
+      maxSelections: maxCareerInterests,
       apiEndpoint: `${BASE_URL}method/stridenex_app.api_stridenex_app.college.master.get_master_data`,
       apiParams: {
         doctype: "Student Career Interest" // Updated doctype
@@ -796,14 +810,34 @@ export default function StudentOnboarding({
     // Check if at least one skill is selected
     if (formData.skills.length === 0) {
       errors.skills = "Please select at least one skill";
+    } else if (formData.skills.length > maxSkills) {
+      errors.skills = `You can select a maximum of ${maxSkills} skills.`;
     }
 
     // Check if at least one career interest is selected
     if (formData.careerInterest.length === 0) {
       errors.careerInterest = "Please select at least one career interest";
+    } else if (formData.careerInterest.length > maxCareerInterests) {
+      errors.careerInterest = `You can select a maximum of ${maxCareerInterests} career interests.`;
     }
 
     return errors;
+  };
+
+  const scrollToField = (name: string) =>
+    document.querySelector(`[data-field="${name}"]`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+
+  /** The backend's selection limits are shown under their field, anything else above the form. */
+  const showSubmitError = (message: unknown) => {
+    const text = typeof message === "string" ? message : "Registration failed. Please try again.";
+    const limited = /maximum of \d+ (skills|career interests)/i.exec(text)?.[1].toLowerCase();
+    if (limited) {
+      const name = limited === "skills" ? "skills" : "careerInterest";
+      setFieldErrors({ [name]: text });
+      scrollToField(name);
+    } else {
+      setError(text);
+    }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -817,8 +851,10 @@ export default function StudentOnboarding({
       // Set field errors to show under each field
       setFieldErrors(validationErrors);
 
-      // Scroll to the top to show the error
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      // Scroll to the error: these two are far down the form, the others start at the top
+      const firstError = Object.keys(validationErrors)[0];
+      if (firstError === "skills" || firstError === "careerInterest") scrollToField(firstError);
+      else window.scrollTo({ top: 0, behavior: 'smooth' });
       return;
     }
 
@@ -981,7 +1017,7 @@ export default function StudentOnboarding({
           errorMsg = responseData?.message?.message || responseData?.message || responseData?.error || errorMsg;
         }
 
-        setError(errorMsg);
+        showSubmitError(errorMsg);
       }
     } catch (err: any) {
       console.error("Error submitting onboarding data:", err);
@@ -1008,7 +1044,7 @@ export default function StudentOnboarding({
         }
       }
 
-      setError(errorMessage);
+      showSubmitError(errorMessage);
     } finally {
       setLoading(false);
     }
