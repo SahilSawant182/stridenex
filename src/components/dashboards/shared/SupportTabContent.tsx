@@ -566,6 +566,21 @@ export const SupportTabContent: React.FC<SupportTabContentProps> = ({ role = "st
   }, [selectedTicketId, fetchTicketDetails]);
 
   // Handle Create Ticket
+  const resetCreateTicketForm = () => {
+    setTicketSubject("");
+    setTicketDescription("");
+    setTicketPriority("Medium");
+    setTicketFiles([]);
+    setCreateTicketError(null);
+    if (createFileInputRef.current) createFileInputRef.current.value = "";
+  };
+
+  const viewExistingTickets = () => {
+    resetCreateTicketForm();
+    setSelectedTicketId(null);
+    setActiveTab("my-tickets");
+  };
+
   const handleCreateTicket = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!ticketSubject.trim()) {
@@ -582,28 +597,15 @@ export const SupportTabContent: React.FC<SupportTabContentProps> = ({ role = "st
     setCreateTicketSuccess(null);
 
     try {
-      const res: any = await ticketService.createTicket({
+      await ticketService.createTicket({
         subject: ticketSubject.trim(),
         description: ticketDescription.trim(),
         priority: ticketPriority,
         attachments: ticketFiles,
       });
 
-      const newTicketId =
-        res?.data?.ticket_id ||
-        res?.data?.id ||
-        res?.message?.data?.ticket_id ||
-        res?.message?.ticket_id;
-
-      setCreateTicketSuccess(
-        newTicketId
-          ? `Ticket #${newTicketId} created successfully! Our support team will assist you shortly.`
-          : "Support ticket created successfully!"
-      );
-      setTicketSubject("");
-      setTicketDescription("");
-      setTicketPriority("Medium");
-      setTicketFiles([]);
+      setCreateTicketSuccess("Support ticket created successfully! Our support team will assist you shortly.");
+      resetCreateTicketForm();
 
       // Refresh tickets list
       fetchMyTickets();
@@ -748,10 +750,7 @@ export const SupportTabContent: React.FC<SupportTabContentProps> = ({ role = "st
               <span>Raise Ticket</span>
             </button>
             <button
-              onClick={() => {
-                setSelectedTicketId(null);
-                setActiveTab("my-tickets");
-              }}
+              onClick={viewExistingTickets}
               className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/20 text-white text-xs md:text-sm font-medium transition-all"
             >
               <Ticket className="w-4 h-4 text-indigo-300" />
@@ -884,10 +883,7 @@ export const SupportTabContent: React.FC<SupportTabContentProps> = ({ role = "st
           </button>
 
           <button
-            onClick={() => {
-              setSelectedTicketId(null);
-              setActiveTab("my-tickets");
-            }}
+            onClick={viewExistingTickets}
             className={`px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-all flex items-center gap-2 ${
               activeTab === "my-tickets" || selectedTicketId
                 ? "bg-slate-900 text-white dark:bg-white dark:text-slate-900 shadow-sm"
@@ -1127,12 +1123,7 @@ export const SupportTabContent: React.FC<SupportTabContentProps> = ({ role = "st
             <div className="flex items-center justify-end gap-3 pt-2">
               <button
                 type="button"
-                onClick={() => {
-                  setTicketSubject("");
-                  setTicketDescription("");
-                  setCreateTicketError(null);
-                  setActiveTab("my-tickets");
-                }}
+                onClick={viewExistingTickets}
                 className="px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition-all"
               >
                 View Existing Tickets
@@ -1180,9 +1171,6 @@ export const SupportTabContent: React.FC<SupportTabContentProps> = ({ role = "st
                   </button>
                   <div>
                     <div className="flex items-center gap-2">
-                      <span className="font-mono text-xs font-bold text-slate-800 dark:text-slate-200">
-                        #{ticketDetail?.ticket_id || selectedTicketId}
-                      </span>
                       {ticketDetail && getStatusBadge(ticketDetail.status)}
                       {ticketDetail && getPriorityBadge(ticketDetail.priority)}
                     </div>
@@ -1426,9 +1414,6 @@ export const SupportTabContent: React.FC<SupportTabContentProps> = ({ role = "st
                     >
                       <div className="space-y-1">
                         <div className="flex items-center gap-2">
-                          <span className="font-mono text-xs font-bold text-slate-800 dark:text-slate-200">
-                            #{t.ticket_id}
-                          </span>
                           {getStatusBadge(t.status)}
                           {getPriorityBadge(t.priority)}
                         </div>

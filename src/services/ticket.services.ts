@@ -59,12 +59,7 @@ export const ticketService = {
 
     if (payload.attachments) {
       const files = Array.isArray(payload.attachments) ? payload.attachments : [payload.attachments];
-      files.forEach((file, index) => {
-        if (index === 0) {
-          formData.append("file", file);
-        }
-        formData.append("attachments", file);
-      });
+      files.forEach((file) => formData.append("attachments", file));
     }
 
     const response = await apiService.post(
@@ -111,12 +106,7 @@ export const ticketService = {
 
     if (payload.attachments) {
       const files = Array.isArray(payload.attachments) ? payload.attachments : [payload.attachments];
-      files.forEach((file, index) => {
-        if (index === 0) {
-          formData.append("file", file);
-        }
-        formData.append("attachments", file);
-      });
+      files.forEach((file) => formData.append("attachments", file));
     }
 
     const response = await apiService.post(
