@@ -21,6 +21,7 @@ import MarksheetUploader from "@/components/profile/MarksheetUploader";
 import ProfileImageUploader from "@/components/profile/ProfileImageUploader";
 import { formatCgpa } from "@/utils/formatCgpa";
 import { parseBackendError } from "@/utils/error.utils";
+import { isSemesterInYear, SEMESTERS_BY_YEAR } from "@/utils/semesters";
 import { formatMobileNumber, getStudentByEmail, updateStudent } from "@/services/student.services";
 import { uploadFileApi } from "@/services/api.services";
 import { useToast } from "@/context/ToastContext";
@@ -44,10 +45,8 @@ export default function StudentProfileForm({
     course_type: "",
     course: "",
     department: "",
+    current_year: "",
   });
-  const [studentDepartmentOptions, setStudentDepartmentOptions] = useState<
-    any[]
-  >([]);
 
   useEffect(() => {
     const email =
@@ -77,6 +76,7 @@ export default function StudentProfileForm({
           course_type: data.course_type || "",
           course: data.course || "",
           department: data.department || "",
+          current_year: data.current_year || "",
         });
         return data;
       }
@@ -112,6 +112,13 @@ export default function StudentProfileForm({
       (formatted.startsWith("+91-") && !/^\+91-\d{10}$/.test(formatted))
     ) {
       const message = "Enter a valid mobile number. Indian numbers need 10 digits after +91.";
+      setError(message);
+      showToast(message, "error");
+      return;
+    }
+
+    if (formData.semester && !isSemesterInYear(formData.semester, formData.current_year)) {
+      const message = `${formData.semester} does not match ${formData.current_year}. Please select the semester again.`;
       setError(message);
       showToast(message, "error");
       return;
@@ -319,20 +326,19 @@ export default function StudentProfileForm({
           : undefined,
         mapOptions: (data: any) => {
           const depts = data?.data || data?.message?.data || [];
-          const deptOptions = depts.map((d: any) => ({
+          return depts.map((d: any) => ({
             value: d.name,
             label: d.department_name || d.name,
-            academicYears: d.academic_years || "",
-            semester: d.semester || "",
           }));
-          setStudentDepartmentOptions(deptOptions);
-          return deptOptions.map(
-            ({ value, label }: { value: string; label: string }) => ({
-              value,
-              label,
-            }),
-          );
         },
+      },
+      {
+        name: "current_year",
+        label: "Current Year",
+        type: "select",
+        icon: Target,
+        options: Object.keys(SEMESTERS_BY_YEAR),
+        required: true,
       },
       {
         name: "semester",
@@ -340,18 +346,18 @@ export default function StudentProfileForm({
         type: "select",
         icon: Calendar,
         required: true,
-        disabled: !studentFormState.department,
-        apiEndpoint: studentFormState.department
+        disabled: !studentFormState.department || !studentFormState.current_year,
+        placeholder: !studentFormState.current_year
+          ? "Select Current Year first"
+          : !studentFormState.department
+            ? "Select Department first"
+            : "Select Semester",
+        apiEndpoint: studentFormState.department && studentFormState.current_year
           ? "method/stridenex_app.api_stridenex_app.student.masters.get_semester"
           : undefined,
         apiMethod: "GET",
-        apiParams: studentFormState.department
-          ? {
-              semester:
-                studentDepartmentOptions.find(
-                  (d) => d.value === studentFormState.department,
-                )?.semester || "",
-            }
+        apiParams: studentFormState.current_year
+          ? { current_year: studentFormState.current_year }
           : undefined,
         mapOptions: (data: any) => {
           let semesters = Array.isArray(data)
@@ -362,19 +368,13 @@ export default function StudentProfileForm({
               data?.data ||
               [];
           semesters = Array.isArray(semesters) ? semesters : [];
-          return semesters.map((sem: any) => ({
-            value: sem.name,
-            label: sem.name,
-          }));
+          return semesters
+            .filter((sem: any) => isSemesterInYear(sem.name, studentFormState.current_year))
+            .map((sem: any) => ({
+              value: sem.name,
+              label: sem.name,
+            }));
         },
-      },
-      {
-        name: "current_year",
-        label: "Current Year",
-        type: "select",
-        icon: Target,
-        options: ["First Year", "Second Year", "Third Year", "Final Year"],
-        required: true,
       },
       {
         name: "date_of_birth",
@@ -440,7 +440,7 @@ export default function StudentProfileForm({
       studentFormState.stream,
       studentFormState.course,
       studentFormState.department,
-      studentDepartmentOptions,
+      studentFormState.current_year,
       studentData?.referal_code,
     ],
   );
@@ -454,7 +454,8 @@ export default function StudentProfileForm({
       sideEffects = { course: "", department: "", semester: "" };
     } else if (changedFieldName === "course") {
       sideEffects = { department: "", semester: "" };
-    } else if (changedFieldName === "department") {
+    } else if (changedFieldName === "department" ||
+      (changedFieldName === "current_year" && values.current_year !== studentFormState.current_year)) {
       sideEffects = { semester: "" };
     }
     setStudentFormState((prev) => ({
@@ -463,6 +464,7 @@ export default function StudentProfileForm({
       course_type: values.course_type || "",
       course: values.course || "",
       department: values.department || "",
+      current_year: values.current_year || "",
       ...sideEffects,
     }));
     return sideEffects;

@@ -42,7 +42,7 @@ export default function Sidebar({ role, collapsed = false, onToggle, isMobile, o
   const [profile, setProfile] = useState<any>(null);
   const [showUpgradeModal, setShowUpgradeModal] = useState(false);
   const { hasActivePlan } = useStudentPlan();
-  const isStudentWithoutPlan = role === "student" && hasActivePlan === false;
+  const isStudentWithoutPlan = role === "student" && hasActivePlan !== true;
 
   const handleLinkClick = async (e: React.MouseEvent, href: string) => {
     if (

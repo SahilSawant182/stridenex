@@ -1,7 +1,7 @@
 "use client";
 
 import { FormField } from "@/types/doctypes.types";
-import { useState, useEffect, useRef, useMemo } from "react";
+import { useState, useEffect, useId, useRef, useMemo } from "react";
 import { ChevronDown, X, Check, Eye, EyeOff, Search, Plus, Loader2 } from "lucide-react";
 import axios from "axios";
 import { parseBackendError } from "@/utils/error.utils";
@@ -23,6 +23,7 @@ const Button = ({ children, onClick, disabled, className, variant, ...props }: a
 
   return (
     <button
+      type="button"
       onClick={onClick}
       disabled={disabled}
       className={`${baseClasses} ${variantClasses} ${className || ''}`}
@@ -31,6 +32,16 @@ const Button = ({ children, onClick, disabled, className, variant, ...props }: a
       {children}
     </button>
   );
+};
+
+const UNDO_MS = 7000;
+
+/** The backend may answer a search without matches with a 404 "No data found"; that is an empty list, not a failure. */
+const emptyListIfNoData = (err: unknown) => {
+  if (axios.isAxiosError(err) && err.response?.status === 404 && /no (data|records?) found/i.test(String(err.response.data?.message ?? ""))) {
+    return { data: { data: [] } };
+  }
+  throw err;
 };
 
 export default function DynamicField({ field, value, onChange, error }: Props) {
@@ -52,11 +63,26 @@ export default function DynamicField({ field, value, onChange, error }: Props) {
   const customInputRef = useRef<HTMLInputElement>(null);
   const dropdownRef = useRef<HTMLDivElement>(null);
   const justOpenedRef = useRef(false);
+  const lastSearchRef = useRef("");
+  const requestIdRef = useRef(0);
+  const latestValueRef = useRef(value);
+  // The search the listed options belong to; differs from searchTerm until the response arrives
+  const [listedSearch, setListedSearch] = useState("");
+  const listboxId = useId();
+  const descriptionId = useId();
+  const triggerRef = useRef<HTMLDivElement>(null);
+
+  // Labels of every option seen so far: selected items may be on a page that is no longer loaded
+  const [knownLabels, setKnownLabels] = useState<Record<string, string>>({});
+  const [showSelectedOnly, setShowSelectedOnly] = useState(false);
+  const [clearedValues, setClearedValues] = useState<string[] | null>(null);
 
   // Lifted hooks to prevent Rules of Hooks violations
   const [showPassword, setShowPassword] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [fileName, setFileName] = useState<string>("");
+  const [fileError, setFileError] = useState<string>("");
+  const fileErrorId = useId();
 
   // Memoized lookup map to avoid O(N) arrays scans on every render
   const optionsMap = useMemo(() => {
@@ -67,6 +93,31 @@ export default function DynamicField({ field, value, onChange, error }: Props) {
     }
     return map;
   }, [options]);
+
+  const isMulti = !!field.multiSelect && !!field.apiEndpoint;
+  const selectedValues: string[] = field.multiSelect && Array.isArray(value) ? value : [];
+  const selectedCount = selectedValues.length;
+  const maxSelections = field.multiSelect ? field.maxSelections : undefined;
+  const limitReached = maxSelections !== undefined && selectedCount >= maxSelections;
+  const overLimit = maxSelections !== undefined && selectedCount > maxSelections;
+  const isLocked = !!field.read_only || !!field.disabled;
+  // The label as a lowercase plural: "skills", "career interests", "industries"
+  const itemsName = field.label.trim().toLowerCase().replace(/[^aeiou]y$/, m => `${m[0]}ies`).replace(/[^s]$/, "$&s");
+  const limitMessage = overLimit
+    ? `You can select a maximum of ${maxSelections} ${itemsName}. Remove ${selectedCount - maxSelections} to continue.`
+    : `Maximum ${maxSelections} ${itemsName} selected. Remove one to add another.`;
+  const labelOf = (val: string) => optionsMap.get(val) || knownLabels[val] || val;
+
+  // "Undo" is offered for a few seconds after "Clear all"
+  useEffect(() => {
+    if (!clearedValues) return;
+    const timer = setTimeout(() => setClearedValues(null), UNDO_MS);
+    return () => clearTimeout(timer);
+  }, [clearedValues]);
+
+  useEffect(() => {
+    latestValueRef.current = value;
+  }, [value]);
 
   // Check if this field should have "Others" option based on the allowCustom prop
   const hasOthersOption = field.allowCustom === true;
@@ -85,8 +136,10 @@ export default function DynamicField({ field, value, onChange, error }: Props) {
       if (dropdownRef.current && !dropdownRef.current.contains(event.target as Node)) {
         setIsOpen(false);
         setSearchTerm("");
+        setShowSelectedOnly(false);
         setShowCustomInput(false);
         setCustomValue("");
+        setCustomError(null);
       }
     };
     document.addEventListener('mousedown', handleClickOutside);
@@ -127,6 +180,8 @@ export default function DynamicField({ field, value, onChange, error }: Props) {
         justOpenedRef.current = false;
         return;
       }
+      // The selected-only list is filtered here, and going back to "All" keeps the page it was on
+      if (showSelectedOnly || lastSearchRef.current === searchTerm) return;
 
       const delayDebounce = setTimeout(() => {
         fetchOptions(1, searchTerm);
@@ -134,7 +189,7 @@ export default function DynamicField({ field, value, onChange, error }: Props) {
 
       return () => clearTimeout(delayDebounce);
     }
-  }, [searchTerm, isOpen, field.apiEndpoint]);
+  }, [searchTerm, isOpen, showSelectedOnly, field.apiEndpoint]);
 
   const serializedParams = JSON.stringify(field.apiParams);
   useEffect(() => {
@@ -151,6 +206,8 @@ export default function DynamicField({ field, value, onChange, error }: Props) {
   const fetchOptions = async (pageNum = 1, searchTxt = "") => {
     if (!field.apiEndpoint) return;
 
+    const requestId = ++requestIdRef.current;
+    lastSearchRef.current = searchTxt;
     setLoading(true);
     setFetchError("");
     try {
@@ -169,7 +226,7 @@ export default function DynamicField({ field, value, onChange, error }: Props) {
             "Content-Type": "application/json",
             "Accept": "application/json"
           }
-        });
+        }).catch(emptyListIfNoData);
         responseData = response.data;
       }
       else if (field.apiEndpoint.includes('master.get_master_data')) {
@@ -185,11 +242,11 @@ export default function DynamicField({ field, value, onChange, error }: Props) {
             "Content-Type": "application/json",
             "Accept": "application/json"
           }
-        });
+        }).catch(emptyListIfNoData);
         responseData = response.data;
       }
       else if (field.apiEndpoint.includes('student.masters.get_semester')) {
-        response = await axios.get(field.apiEndpoint);
+        response = await axios.get(field.apiEndpoint, { params: field.apiParams }).catch(emptyListIfNoData);
         responseData = response.data;
       }
       else {
@@ -200,25 +257,28 @@ export default function DynamicField({ field, value, onChange, error }: Props) {
             page_size: 20,
             search: searchTxt
           }
-        });
+        }).catch(emptyListIfNoData);
         responseData = response.data;
       }
 
-      let data = [];
+      // A newer search was started while this one was loading
+      if (requestId !== requestIdRef.current) return;
+
+      let list: unknown[] | null = null;
       let nextFlag = false;
       let prevFlag = false;
       let totalPgs = 1;
 
       if (responseData) {
         if (responseData.pagination) {
-          data = responseData.data || [];
+          list = responseData.data || [];
           nextFlag = responseData.pagination.has_next === true;
           prevFlag = responseData.pagination.has_prev === true;
           const totalCount = responseData.pagination.total_count || 0;
           const pageSize = responseData.pagination.page_size || 20;
           totalPgs = Math.ceil(totalCount / pageSize) || 1;
         } else if (responseData.data && responseData.data.pagination) {
-          data = responseData.data.data || [];
+          list = responseData.data.data || [];
           const pag = responseData.data.pagination;
           nextFlag = pag.has_next === true;
           prevFlag = pag.has_prev === true;
@@ -226,7 +286,7 @@ export default function DynamicField({ field, value, onChange, error }: Props) {
           const pageSize = pag.page_size || 20;
           totalPgs = Math.ceil(totalCount / pageSize) || 1;
         } else if (responseData.message && responseData.message.pagination) {
-          data = responseData.message.data || [];
+          list = responseData.message.data || [];
           const pag = responseData.message.pagination;
           nextFlag = pag.has_next === true;
           prevFlag = pag.has_prev === true;
@@ -235,24 +295,26 @@ export default function DynamicField({ field, value, onChange, error }: Props) {
           totalPgs = Math.ceil(totalCount / pageSize) || 1;
         } else {
           if (Array.isArray(responseData)) {
-            data = responseData;
+            list = responseData;
           } else if (responseData.data && Array.isArray(responseData.data)) {
-            data = responseData.data;
+            list = responseData.data;
           } else if (responseData.data?.data && Array.isArray(responseData.data.data)) {
-            data = responseData.data.data;
+            list = responseData.data.data;
           } else if (responseData.message && Array.isArray(responseData.message)) {
-            data = responseData.message;
+            list = responseData.message;
           } else if (responseData.message?.data && Array.isArray(responseData.message.data)) {
-            data = responseData.message.data;
+            list = responseData.message.data;
           } else if (responseData.message?.message && Array.isArray(responseData.message.message)) {
-            data = responseData.message.message;
+            list = responseData.message.message;
           }
         }
       }
 
-      let mappedOptions = [];
+      const data = list ?? [];
+      let mappedOptions: Array<{ value: string; label: string }> = [];
       if (field.mapOptions) {
-        mappedOptions = field.mapOptions(data.length > 0 ? data : responseData);
+        // The raw response is only for shapes not recognised above; an empty list stays a list
+        mappedOptions = field.mapOptions(list ?? responseData);
       } else if (data.length > 0) {
         mappedOptions = data.map((item: any) => ({
           value: item.name || item.department_name || item.branch_name || item.value || item,
@@ -262,20 +324,24 @@ export default function DynamicField({ field, value, onChange, error }: Props) {
 
       setOptions(mappedOptions);
       setFilteredOptions(mappedOptions);
-      if (mappedOptions.length === 0) {
-        setFetchError("No options available");
+      if (field.multiSelect) {
+        setKnownLabels(prev => ({
+          ...prev,
+          ...Object.fromEntries(mappedOptions.map((opt: { value: string; label: string }) => [opt.value, opt.label]))
+        }));
       }
-
+      setListedSearch(searchTxt);
       setHasNext(nextFlag || data.length === 20);
       setHasPrev(prevFlag || pageNum > 1);
       setTotalPages(totalPgs);
       setPage(pageNum);
     } catch (err: any) {
+      if (requestId !== requestIdRef.current) return;
       console.error(`Error fetching ${field.label}:`, err);
       const msg = err?.response?.data?.message || err?.message || `Failed to load ${field.fieldname}`;
       setFetchError(typeof msg === 'string' ? msg : JSON.stringify(msg));
     } finally {
-      setLoading(false);
+      if (requestId === requestIdRef.current) setLoading(false);
     }
   };
 
@@ -296,8 +362,10 @@ export default function DynamicField({ field, value, onChange, error }: Props) {
       justOpenedRef.current = true;
     } else {
       setSearchTerm("");
+      setShowSelectedOnly(false);
       setShowCustomInput(false);
       setCustomValue("");
+      setCustomError(null);
     }
   };
 
@@ -312,7 +380,7 @@ export default function DynamicField({ field, value, onChange, error }: Props) {
     setSearchTerm("");
   };
 
-  const handleMultiSelect = (selectedValue: string, e: React.MouseEvent) => {
+  const handleMultiSelect = (selectedValue: string, e: React.SyntheticEvent) => {
     e.stopPropagation();
     const currentValues = Array.isArray(value) ? value : [];
     let newValues: string[];
@@ -320,59 +388,135 @@ export default function DynamicField({ field, value, onChange, error }: Props) {
     if (currentValues.includes(selectedValue)) {
       newValues = currentValues.filter(v => v !== selectedValue);
     } else {
+      if (limitReached) return;
       newValues = [...currentValues, selectedValue];
+      setClearedValues(null);
     }
 
     onChange(field.fieldname, newValues);
     // Keep dropdown open for multi-select
   };
 
-  const handleAddCustomValue = async () => {
-    if (customValue.trim()) {
-      const currentValues = Array.isArray(value) ? value : [];
-      // Use the actual custom value text
-      const customOptionValue = customValue.trim();
+  const handleClearAll = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (isLocked || selectedCount === 0) return;
+    setClearedValues(selectedValues);
+    onChange(field.fieldname, []);
+    searchInputRef.current?.focus();
+  };
 
+  const handleUndoClear = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (!clearedValues) return;
+    onChange(field.fieldname, clearedValues);
+    setClearedValues(null);
+    searchInputRef.current?.focus();
+  };
+
+  const handleTriggerKeyDown = (e: React.KeyboardEvent) => {
+    // Keys pressed on the remove buttons inside the trigger are theirs
+    if (e.target !== e.currentTarget) return;
+    if (e.key === "Enter" || e.key === " " || (e.key === "ArrowDown" && !isOpen)) {
+      e.preventDefault();
+      handleDropdownClick();
+    }
+  };
+
+  const handleMenuKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === "Escape" && !showCustomInput) {
+      e.stopPropagation();
+      setIsOpen(false);
+      setSearchTerm("");
+      setShowSelectedOnly(false);
+      setCustomError(null);
+      triggerRef.current?.focus();
+    } else if (e.key === "ArrowDown" && e.target === searchInputRef.current) {
+      e.preventDefault();
+      dropdownRef.current?.querySelector<HTMLElement>('[role="option"]')?.focus();
+    } else if (e.key === "Enter" && e.target === searchInputRef.current) {
+      e.preventDefault(); // searching must not submit the form
+    }
+  };
+
+  const handleOptionKeyDown = (optionValue: string, e: React.KeyboardEvent<HTMLElement>) => {
+    const row = e.currentTarget;
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      if (!field.multiSelect) {
+        handleSingleSelect(optionValue);
+        triggerRef.current?.focus();
+        return;
+      }
+      // Deselecting removes the row from the selected-only list, so move on first
+      if (showSelectedOnly) ((row.nextElementSibling ?? row.previousElementSibling ?? searchInputRef.current) as HTMLElement | null)?.focus();
+      handleMultiSelect(optionValue, e);
+    } else if (e.key === "ArrowDown") {
+      e.preventDefault();
+      (row.nextElementSibling as HTMLElement | null)?.focus();
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      ((row.previousElementSibling ?? searchInputRef.current) as HTMLElement | null)?.focus();
+    }
+  };
+
+  /** Selects the text as a custom value, creating it on the server first if needed. Returns whether it worked. */
+  const handleAddCustomValue = async (text = customValue) => {
+    const typed = text.trim();
+    if (!typed) return false;
+
+    // An option that only differs in upper/lower case is the same one
+    const existing = options.find(opt => String(opt.label).toLowerCase() === typed.toLowerCase())?.value
+      ?? selectedValues.find(val => labelOf(val).toLowerCase() === typed.toLowerCase());
+    const customOptionValue = existing ?? typed;
+
+    // Checked before the value is created on the server
+    if (limitReached && !selectedValues.includes(customOptionValue)) {
+      setCustomError(limitMessage);
+      return false;
+    }
+
+    setCustomError(null);
+    if (existing === undefined) {
       if (field.onCreateCustomValue) {
         try {
-          setCustomError(null);
           setLoading(true);
           await field.onCreateCustomValue(customOptionValue);
         } catch (err) {
           console.error("Failed to create custom value:", err);
           setCustomError(parseBackendError(err));
-          setLoading(false);
-          return;
+          return false;
         } finally {
           setLoading(false);
         }
       }
 
-      // Add to options list for display
-      const newOption = {
-        value: customOptionValue,
-        label: customValue.trim()
-      };
-
-      // Check if this custom value already exists in options
-      const exists = optionsMap.has(customOptionValue);
-      if (!exists) {
-        setOptions(prev => [...prev, newOption]);
-        setFilteredOptions(prev => [...prev, newOption]);
-      }
-
-      // Add to selected values
-      if (field.multiSelect) {
-        if (!currentValues.includes(customOptionValue)) {
-          onChange(field.fieldname, [...currentValues, customOptionValue]);
-        }
-      } else {
-        onChange(field.fieldname, customOptionValue);
-      }
-
-      setCustomValue("");
-      setShowCustomInput(false);
+      const newOption = { value: customOptionValue, label: customOptionValue };
+      setOptions(prev => [...prev, newOption]);
+      setFilteredOptions(prev => [...prev, newOption]);
     }
+
+    if (field.multiSelect) {
+      // The selection may have changed while the value was being created
+      const currentValues: string[] = Array.isArray(latestValueRef.current) ? latestValueRef.current : [];
+      if (!currentValues.includes(customOptionValue)) {
+        setClearedValues(null);
+        onChange(field.fieldname, [...currentValues, customOptionValue]);
+      }
+    } else {
+      onChange(field.fieldname, customOptionValue);
+    }
+
+    setCustomValue("");
+    setShowCustomInput(false);
+    return true;
+  };
+
+  /** Adds the search text itself when nothing matches it. */
+  const handleAddTypedValue = async () => {
+    searchInputRef.current?.focus();
+    if (!(await handleAddCustomValue(searchTerm))) return;
+    setSearchTerm("");
+    if (!field.multiSelect) setIsOpen(false);
   };
 
   const handleCustomInputKeyDown = (e: React.KeyboardEvent) => {
@@ -404,7 +548,7 @@ export default function DynamicField({ field, value, onChange, error }: Props) {
     if (!Array.isArray(value) || value.length === 0) return null;
     return value.map(val => ({
       value: val,
-      label: optionsMap.get(val) || val
+      label: labelOf(val)
     }));
   };
 
@@ -412,12 +556,12 @@ export default function DynamicField({ field, value, onChange, error }: Props) {
     if (!value) return field.placeholder || `Select ${field.label}`;
     // If we have a value but options aren't loaded yet, show the value itself
     // This allows pre-filled data to be visible without triggering an API call
-    return optionsMap.get(value) || value;
+    return optionsMap.get(value) || (value === field.fallbackOption?.value ? field.fallbackOption?.label : value);
   };
 
   const highlightMatch = (text: string, search: string) => {
     if (!search) return text;
-    const parts = text.split(new RegExp(`(${search})`, 'gi'));
+    const parts = text.split(new RegExp(`(${search.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")})`, 'gi'));
     return (
       <span>
         {parts.map((part, i) =>
@@ -431,6 +575,34 @@ export default function DynamicField({ field, value, onChange, error }: Props) {
 
   if (field.hidden) return null;
 
+  const selectedSearch = searchTerm.trim().toLowerCase();
+  const visibleOptions = showSelectedOnly
+    ? selectedValues
+      .map(val => ({ value: val, label: labelOf(val) }))
+      .filter(opt => String(opt.label).toLowerCase().includes(selectedSearch))
+    : field.fallbackOption && filteredOptions.length > 0 && !filteredOptions.some(opt => opt.value === field.fallbackOption?.value)
+      ? [...filteredOptions, field.fallbackOption]
+      : filteredOptions;
+  const typedSearch = searchTerm.trim();
+  // Don't report "no matches" for a search that hasn't been sent yet
+  const listLoading = !showSelectedOnly && (loading || (filteredOptions.length === 0 && searchTerm !== listedSearch));
+  const noResults = !showSelectedOnly && !listLoading && filteredOptions.length === 0;
+  const offerTypedValue = hasOthersOption && noResults && typedSearch !== "";
+
+  const undoBanner = clearedValues && selectedCount === 0 && (
+    <div
+      role="status"
+      onClick={(e) => e.stopPropagation()}
+      className={`flex items-center gap-1.5 bg-slate-800 px-3 py-2 text-xs text-white ${isOpen ? "" : "mt-1 rounded-md"}`}
+    >
+      <span>Cleared {clearedValues.length} {clearedValues.length === 1 ? "selection" : itemsName}</span>
+      <span aria-hidden>·</span>
+      <button type="button" onClick={handleUndoClear} className="rounded font-semibold underline underline-offset-2 hover:no-underline focus:outline-none focus:ring-2 focus:ring-white">
+        Undo
+      </button>
+    </div>
+  );
+
   const renderField = () => {
     // API Dropdown (Single or Multi select) with search
     if (field.apiEndpoint) {
@@ -438,6 +610,16 @@ export default function DynamicField({ field, value, onChange, error }: Props) {
         <div className="relative" ref={dropdownRef}>
           {/* Dropdown trigger */}
           <div
+            ref={triggerRef}
+            role="combobox"
+            aria-label={field.label}
+            aria-haspopup="listbox"
+            aria-controls={listboxId}
+            aria-describedby={field.description ? descriptionId : undefined}
+            aria-expanded={isOpen}
+            aria-disabled={isLocked}
+            tabIndex={isLocked ? -1 : 0}
+            onKeyDown={handleTriggerKeyDown}
             onClick={!field.disabled ? handleDropdownClick : undefined}
             className={`w-full min-h-10 px-3 py-2 rounded-md border ${error ? "border-red-500" : fetchError ? "border-red-500" : "border-slate-200"
               } bg-white text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-accent focus:border-accent cursor-pointer flex flex-wrap items-center gap-1 relative hover:border-slate-300 transition-colors ${field.read_only || field.disabled ? "bg-slate-50 cursor-not-allowed opacity-60" : ""
@@ -452,6 +634,8 @@ export default function DynamicField({ field, value, onChange, error }: Props) {
                   >
                     {selected.label}
                     <button
+                      type="button"
+                      aria-label={`Remove ${selected.label}`}
                       onClick={(e) => removeSelectedItem(selected.value, e)}
                       className="hover:text-accent-foreground focus:outline-none"
                       disabled={field.read_only}
@@ -471,7 +655,7 @@ export default function DynamicField({ field, value, onChange, error }: Props) {
 
           {/* Dropdown menu with search and "Others" option */}
           {isOpen && !fetchError && (
-            <div className="absolute z-[100] mt-1 w-full bg-white border border-slate-200 rounded-md shadow-lg overflow-hidden">
+            <div onKeyDown={handleMenuKeyDown} className="absolute z-[100] mt-1 w-full bg-white border border-slate-200 rounded-md shadow-lg overflow-hidden">
               {!showCustomInput ? (
                 <>
                   {/* Search input */}
@@ -482,34 +666,107 @@ export default function DynamicField({ field, value, onChange, error }: Props) {
                         ref={searchInputRef}
                         type="text"
                         value={searchTerm}
-                        onChange={(e) => setSearchTerm(e.target.value)}
+                        onChange={(e) => {
+                          setSearchTerm(e.target.value);
+                          setCustomError(null);
+                        }}
                         placeholder="Search..."
                         className="w-full pl-9 pr-3 py-2 text-base sm:text-sm border border-slate-200 rounded-md focus:outline-none focus:ring-2 focus:ring-accent focus:border-accent"
                         onClick={(e) => e.stopPropagation()}
                       />
                     </div>
+
+                    {isMulti && (
+                      <div className="mt-2 flex flex-wrap items-center justify-between gap-2" onClick={(e) => e.stopPropagation()}>
+                        <div role="group" aria-label="Show" className="inline-flex rounded-full bg-slate-100 p-0.5 text-xs font-semibold">
+                          {[false, true].map((selectedOnly) => (
+                            <button
+                              key={String(selectedOnly)}
+                              type="button"
+                              aria-pressed={showSelectedOnly === selectedOnly}
+                              onClick={() => setShowSelectedOnly(selectedOnly)}
+                              className={`rounded-full px-3 py-1 transition-colors focus:outline-none focus:ring-2 focus:ring-accent ${showSelectedOnly === selectedOnly ? "bg-white text-accent shadow-sm" : "text-slate-600 hover:text-slate-900"}`}
+                            >
+                              {selectedOnly ? `Selected (${selectedCount})` : "All"}
+                            </button>
+                          ))}
+                        </div>
+                        {selectedCount > 0 && !isLocked && (
+                          <button
+                            type="button"
+                            onClick={handleClearAll}
+                            className="rounded px-2 py-1 text-xs font-semibold text-red-600 transition-colors hover:bg-red-50 focus:outline-none focus:ring-2 focus:ring-red-400"
+                          >
+                            Clear all
+                          </button>
+                        )}
+                      </div>
+                    )}
                   </div>
+
+                  {limitReached && (
+                    <p role="status" className="border-b border-amber-200 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-800">
+                      {limitMessage}
+                    </p>
+                  )}
+                  {undoBanner}
 
                   {/* Options list */}
                   <div className="max-h-60 overflow-y-auto">
-                    {loading ? (
+                    {listLoading ? (
                       <div className="p-3 text-sm text-slate-400 text-center flex items-center justify-center gap-2">
                         <Loader2 className="w-4 h-4 animate-spin text-accent" />
                         <span>Loading...</span>
                       </div>
-                    ) : filteredOptions.length === 0 ? (
-                      <div className="p-3 text-sm text-slate-400 text-center">
-                        {searchTerm ? "No matching options" : "No options available"}
+                    ) : visibleOptions.length === 0 ? (
+                      <div className="p-3 text-sm text-slate-500 text-center" onClick={(e) => e.stopPropagation()}>
+                        <p role="status" className="break-words">
+                          {showSelectedOnly && selectedCount === 0
+                            ? "Nothing selected yet"
+                            : "No data found"}
+                        </p>
+                        {noResults && field.fallbackOption && (
+                          <button
+                            type="button"
+                            onClick={() => handleSingleSelect(field.fallbackOption!.value)}
+                            className="mt-2 rounded px-2 py-1 font-medium text-accent hover:underline focus:outline-none focus:ring-2 focus:ring-accent"
+                          >
+                            {field.fallbackOption.prompt}
+                          </button>
+                        )}
+                        {offerTypedValue && (
+                          <button
+                            type="button"
+                            disabled={limitReached}
+                            onClick={handleAddTypedValue}
+                            className="mt-2 inline-flex max-w-full items-center gap-1.5 rounded px-2 py-1 font-medium text-accent hover:bg-accent/5 focus:outline-none focus:ring-2 focus:ring-accent disabled:cursor-not-allowed disabled:text-slate-400 disabled:hover:bg-transparent"
+                          >
+                            <Plus className="h-4 w-4 shrink-0" />
+                            <span className="min-w-0 break-words">Add &quot;{typedSearch}&quot;</span>
+                          </button>
+                        )}
+                        {offerTypedValue && customError && (
+                          <p role="alert" className="mt-2 text-xs font-medium text-red-500">{customError}</p>
+                        )}
                       </div>
                     ) : (
-                      <div className="py-1">
-                        {filteredOptions.map((option, index) => (
+                      <div id={listboxId} className="py-1" role="listbox" aria-label={field.label} aria-multiselectable={!!field.multiSelect}>
+                        {visibleOptions.map((option, index) => {
+                          const blocked = limitReached && !isSelected(option.value);
+                          return (
                           <div
                             key={option.value || option.label || index}
+                            role="option"
+                            aria-selected={isSelected(option.value)}
+                            aria-disabled={blocked}
+                            tabIndex={-1}
+                            onKeyDown={(e) => handleOptionKeyDown(option.value, e)}
                             onClick={(e) => field.multiSelect ? handleMultiSelect(option.value, e) : handleSingleSelect(option.value)}
-                            className={`px-3 py-2 text-sm cursor-pointer flex items-center gap-2 hover:bg-slate-50 transition-colors ${isSelected(option.value)
-                              ? "bg-accent/5 text-accent font-medium"
-                              : "text-slate-700"
+                            className={`px-3 py-2 text-sm flex items-center gap-2 transition-colors focus:outline-none focus:bg-slate-100 ${blocked
+                              ? "cursor-not-allowed text-slate-400 opacity-60"
+                              : isSelected(option.value)
+                                ? "cursor-pointer hover:bg-slate-50 bg-accent/5 text-accent font-medium"
+                                : "cursor-pointer hover:bg-slate-50 text-slate-700"
                               }`}
                           >
                             {field.multiSelect ? (
@@ -535,13 +792,14 @@ export default function DynamicField({ field, value, onChange, error }: Props) {
                               {searchTerm ? highlightMatch(option.label, searchTerm) : option.label}
                             </span>
                           </div>
-                        ))}
+                          );
+                        })}
                       </div>
                     )}
                   </div>
 
                   {/* Pagination Controls */}
-                  {field.apiEndpoint && !loading && !fetchError && (hasNext || hasPrev || totalPages > 1) && (
+                  {field.apiEndpoint && !showSelectedOnly && !loading && !fetchError && (hasNext || hasPrev || totalPages > 1) && (
                     <div className="flex items-center justify-between p-2 border-t border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-600" onClick={(e) => e.stopPropagation()}>
                       <button
                         type="button"
@@ -574,14 +832,19 @@ export default function DynamicField({ field, value, onChange, error }: Props) {
                   )}
 
                   {/* "Others" option for fields that allow custom values */}
-                  {hasOthersOption && (
-                    <div
-                      onClick={() => setShowCustomInput(true)}
-                      className="px-3 py-2 text-sm cursor-pointer flex items-center gap-2 hover:bg-slate-50 transition-colors border-t border-slate-200 text-accent font-medium"
+                  {hasOthersOption && !offerTypedValue && (
+                    <button
+                      type="button"
+                      disabled={limitReached}
+                      onClick={() => {
+                        setCustomError(null);
+                        setShowCustomInput(true);
+                      }}
+                      className="w-full px-3 py-2 text-sm text-left flex items-center gap-2 hover:bg-slate-50 transition-colors border-t border-slate-200 text-accent font-medium focus:outline-none focus:bg-slate-100 disabled:cursor-not-allowed disabled:text-slate-400 disabled:opacity-60 disabled:hover:bg-transparent"
                     >
                       <Plus className="w-4 h-4" />
                       <span>Add Others (Custom Value)</span>
-                    </div>
+                    </button>
                   )}
                 </>
               ) : (
@@ -605,7 +868,7 @@ export default function DynamicField({ field, value, onChange, error }: Props) {
                       autoFocus
                     />
                     <Button
-                      onClick={handleAddCustomValue}
+                      onClick={() => handleAddCustomValue()}
                       disabled={!customValue.trim() || loading}
                     >
                       {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : "Add"}
@@ -630,6 +893,8 @@ export default function DynamicField({ field, value, onChange, error }: Props) {
               )}
             </div>
           )}
+
+          {(!isOpen || fetchError) && undoBanner}
 
           {/* Loading state - COMMENTED OUT AS REQUESTED */}
           {/* {loading && (
@@ -706,7 +971,7 @@ export default function DynamicField({ field, value, onChange, error }: Props) {
                   ))}
                 {field.options.filter(opt => opt.toLowerCase().includes(searchTerm.toLowerCase())).length === 0 && (
                   <div className="p-3 text-sm text-slate-400 text-center">
-                    No matching options
+                    No data found
                   </div>
                 )}
               </div>
@@ -857,31 +1122,27 @@ export default function DynamicField({ field, value, onChange, error }: Props) {
 
       case "File":
 
+        const clearFile = (reason = "") => {
+          setFileError(reason);
+          setFileName("");
+          onChange(field.fieldname, null);
+          if (fileInputRef.current) {
+            fileInputRef.current.value = '';
+          }
+        };
+
         const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
           const file = e.target.files?.[0];
-          if (file) {
-            if (file.type !== 'application/pdf') {
-              alert('Please upload only PDF files');
-              if (fileInputRef.current) {
-                fileInputRef.current.value = '';
-              }
-              return;
-            }
+          if (!file) return clearFile();
 
-            if (file.size > 5 * 1024 * 1024) {
-              alert('File size should be less than 5MB');
-              if (fileInputRef.current) {
-                fileInputRef.current.value = '';
-              }
-              return;
-            }
+          // Some systems report no type, or another one, for a PDF
+          const isPdf = file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
+          if (!isPdf) return clearFile("Only PDF files are supported.");
+          if (file.size > 5 * 1024 * 1024) return clearFile("File size must be less than 5MB.");
 
-            setFileName(file.name);
-            onChange(field.fieldname, file);
-          } else {
-            setFileName("");
-            onChange(field.fieldname, null);
-          }
+          setFileError("");
+          setFileName(file.name);
+          onChange(field.fieldname, file);
         };
 
         return (
@@ -895,8 +1156,11 @@ export default function DynamicField({ field, value, onChange, error }: Props) {
                   onChange={handleFileChange}
                   className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
                   disabled={field.read_only}
+                  aria-label={field.label}
+                  aria-invalid={!!(error || fileError)}
+                  aria-describedby={fileError ? fileErrorId : undefined}
                 />
-                <div className={`w-full px-3 py-2 bg-white border rounded-lg text-sm text-slate-900 flex items-center justify-between ${error ? "border-red-500" : "border-slate-200"} ${field.read_only ? "bg-slate-50 cursor-not-allowed" : "cursor-pointer hover:border-accent transition-colors"}`}>
+                <div className={`w-full px-3 py-2 bg-white border rounded-lg text-sm text-slate-900 flex items-center justify-between ${error || fileError ? "border-red-500" : "border-slate-200"} ${field.read_only ? "bg-slate-50 cursor-not-allowed" : "cursor-pointer hover:border-accent transition-colors"}`}>
                   <span className={`truncate ${fileName ? "text-slate-900" : "text-slate-400"}`}>
                     {fileName || field.placeholder || "Choose file..."}
                   </span>
@@ -906,27 +1170,21 @@ export default function DynamicField({ field, value, onChange, error }: Props) {
                 </div>
               </div>
             </div>
+            {fileError && (
+              <p id={fileErrorId} role="alert" className="text-xs text-red-500">{fileError}</p>
+            )}
             {fileName && (
               <div className="flex items-center gap-2 text-xs text-emerald-600">
                 <span>✓</span>
                 <span className="truncate">{fileName}</span>
                 <button
                   type="button"
-                  onClick={() => {
-                    setFileName("");
-                    onChange(field.fieldname, null);
-                    if (fileInputRef.current) {
-                      fileInputRef.current.value = '';
-                    }
-                  }}
+                  onClick={() => clearFile()}
                   className="text-red-500 hover:text-red-700 ml-auto"
                 >
                   Remove
                 </button>
               </div>
-            )}
-            {field.description && (
-              <p className="text-xs text-slate-500 mt-1">{field.description}</p>
             )}
           </div>
         );
@@ -934,22 +1192,32 @@ export default function DynamicField({ field, value, onChange, error }: Props) {
   };
 
   return (
-    <div className="space-y-1">
+    <div className="space-y-1" data-field={field.fieldname}>
       {field.fieldtype !== "Check" && (
-        <label className="text-sm font-medium text-slate-700">
-          {field.label}
-          {field.required && <span className="text-red-500 ml-1">*</span>}
-          {field.description && (
-            <span className="text-xs font-normal text-slate-500 ml-2">
-              {field.description}
+        <div className="flex flex-wrap items-center justify-between gap-x-2">
+          <label className="text-sm font-medium text-slate-700">
+            {field.label}
+            {field.required && <span className="text-red-500 ml-1">*</span>}
+          </label>
+          {isMulti && (maxSelections !== undefined || selectedCount > 0) && (
+            <span
+              data-selected-count
+              className={`rounded-full px-2 py-0.5 text-xs font-semibold ${overLimit ? "bg-red-100 text-red-700" : limitReached ? "bg-amber-100 text-amber-800" : "bg-slate-100 text-slate-600"}`}
+            >
+              {maxSelections !== undefined ? `${selectedCount} / ${maxSelections} selected` : `${selectedCount} selected`}
             </span>
           )}
-        </label>
+        </div>
+      )}
+
+      {field.description && field.fieldtype !== "Check" && (
+        <p id={descriptionId} className="text-xs leading-relaxed text-slate-500">{field.description}</p>
       )}
 
       {renderField()}
 
-      {error && (
+      {/* A file that was just refused explains itself */}
+      {error && !fileError && (
         <p className="text-xs text-red-500 mt-1">{error}</p>
       )}
     </div>

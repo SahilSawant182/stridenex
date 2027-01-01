@@ -151,6 +151,31 @@ export const verifyEmailOTP = async (email: string, otp: string): Promise<any> =
     }
 };
 
+/** Used until the backend's limits are known, and when they can't be loaded. */
+export const DEFAULT_STUDENT_LIMITS = { maxSkills: 15, maxCareerInterests: 3 };
+
+/** The most skills and career interests a student may select. */
+export const getStudentLimits = async (): Promise<typeof DEFAULT_STUDENT_LIMITS> => {
+  const limit = (raw: unknown, fallback: number) => {
+    const max = Number(raw);
+    return Number.isInteger(max) && max > 0 ? max : fallback;
+  };
+  try {
+    const res = await apiService.get(`method/stridenex_app.api_stridenex_app.student.student.get_student_skill_config`);
+    const config = res?.data ?? res?.message?.data ?? res?.message;
+    return {
+      maxSkills: limit(config?.max_skills, DEFAULT_STUDENT_LIMITS.maxSkills),
+      maxCareerInterests: limit(config?.max_career_interests, DEFAULT_STUDENT_LIMITS.maxCareerInterests)
+    };
+  } catch {
+    return DEFAULT_STUDENT_LIMITS;
+  }
+};
+
+/** Creates a custom skill. Unlike the dashboards' createSkill, a failure is only thrown, not shown in an alert. */
+export const createSkill = (skill_name: string) =>
+  apiService.post(`method/stridenex_app.stridenex_app.doctype.student.student.create_skill`, { skill_name });
+
 export const createStudent = async (payload: CreateStudentPayload) => {
   try {
       // Create FormData for file upload

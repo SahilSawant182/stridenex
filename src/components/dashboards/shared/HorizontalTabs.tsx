@@ -102,7 +102,7 @@ export default function HorizontalTabs({ role }: HorizontalTabsProps) {
   const { currentUser } = useAuth();
   const [profile, setProfile] = useState<any>(null);
   const { hasActivePlan } = useStudentPlan();
-  const isStudentWithoutPlan = role === "student" && hasActivePlan === false;
+  const isStudentWithoutPlan = role === "student" && hasActivePlan !== true;
 
   useEffect(() => {
     if (role !== "student" || !currentUser) return;

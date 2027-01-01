@@ -14,7 +14,10 @@ import {
   verifyWhatsappOTP,
   sendEmailOTP,
   verifyEmailOTP,
-  createStudent
+  createStudent,
+  createSkill,
+  getStudentLimits,
+  DEFAULT_STUDENT_LIMITS
 } from "@/services/onboarding.services";
 import DynamicForm from "@/components/forms/DynamicForm";
 import { FormField } from "@/types/doctypes.types";
@@ -23,6 +26,8 @@ import { Label } from "../ui/label";
 import { Input } from "../ui/input";
 import { Checkbox } from "../ui/checkbox";
 import axios from "axios";
+import { Busy, useOtpRequest } from "./otpRequest";
+import { isSemesterInYear, SEMESTERS_BY_YEAR } from "@/utils/semesters";
 
 interface OnboardingFormData {
   email: string;
@@ -51,7 +56,6 @@ interface OnboardingFormData {
   gender: string;
   resume: any;
   linkedinUrl: string;
-  githubUrl: string;
 }
 
 interface StudentOnboardingProps {
@@ -73,6 +77,7 @@ export default function StudentOnboarding({
   const [currentStep, setCurrentStep] = useState<Step>(1);
   const [loading, setLoading] = useState(false);
   const [skills, setSkills] = useState<string[]>([]);
+  const [{ maxSkills, maxCareerInterests }, setLimits] = useState(DEFAULT_STUDENT_LIMITS);
   const [emailVerificationCode, setEmailVerificationCode] = useState("");
   const [mobileVerificationCode, setMobileVerificationCode] = useState("");
   const [emailOtpSent, setEmailOtpSent] = useState(false);
@@ -81,6 +86,7 @@ export default function StudentOnboarding({
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
   const [emailTimer, setEmailTimer] = useState(0);
+  const { otpRequest, otpBusy, otpBusyRef, trackOtpRequest } = useOtpRequest();
   const [mobileTimer, setMobileTimer] = useState(0);
   const fetchedFieldsRef = useRef<Set<string>>(new Set());
   const [departmentOptions, setDepartmentOptions] = useState<Array<{
@@ -119,8 +125,7 @@ export default function StudentOnboarding({
     careerInterest: [],
     gender: "",
     resume: null,
-    linkedinUrl: "",
-    githubUrl: ""
+    linkedinUrl: ""
   });
 
   const OTHER_COLLEGE_VALUE = "Other";
@@ -155,6 +160,14 @@ export default function StudentOnboarding({
       setCurrentStep(1);
     }
   }, [isOnboarded]);
+
+  useEffect(() => {
+    let active = true;
+    getStudentLimits().then(limits => {
+      if (active) setLimits(limits);
+    });
+    return () => { active = false; };
+  }, []);
 
   useEffect(() => {
     let interval: NodeJS.Timeout;
@@ -197,6 +210,7 @@ export default function StudentOnboarding({
       fieldtype: "Data",
       required: true,
       placeholder: "Enter 10-digit mobile number",
+      read_only: otpBusy,
       layout: "full",
       maxLength: 10
     }
@@ -261,15 +275,15 @@ export default function StudentOnboarding({
       },
       mapOptions: (data) => {
         const colleges = data.data || data || [];
-        const collegeOptions = colleges.map((college: any) => ({
+        return colleges.map((college: any) => ({
           value: college.name,
           label: college.college_name || college.name
         }));
-
-        return [
-          ...collegeOptions,
-          { value: OTHER_COLLEGE_VALUE, label: "Other" }
-        ];
+      },
+      fallbackOption: {
+        value: OTHER_COLLEGE_VALUE,
+        label: "Other",
+        prompt: "Can't find your college? Select Other"
       }
     },
     ...(isOtherCollegeSelected ? [{
@@ -407,17 +421,27 @@ export default function StudentOnboarding({
       read_only: true
     },
 
-
+    {
+      fieldname: "current_year",
+      label: "Current Year",
+      fieldtype: "Select",
+      required: true,
+      placeholder: "Select Current Year",
+      layout: "half",
+      options: Object.keys(SEMESTERS_BY_YEAR)
+    },
     {
       fieldname: "semester",
       label: "Semester",
       fieldtype: "Data",
       required: true,
-      placeholder: "Select Semester",
+      placeholder: !formData.current_year
+        ? "Select Current Year first"
+        : !formData.department ? "Select Department first" : "Select Semester",
       layout: "half",
-      apiEndpoint: formData.department
-        ? `${BASE_URL}method/stridenex_app.api_stridenex_app.student.masters.get_semester`
-        : undefined,
+      // Set even while disabled: without an endpoint this would be a plain text box
+      apiEndpoint: `${BASE_URL}method/stridenex_app.api_stridenex_app.student.masters.get_semester`,
+      apiParams: formData.current_year ? { current_year: formData.current_year } : undefined,
       mapOptions: (data) => {
         const semesters = Array.isArray(data)
           ? data
@@ -433,18 +457,9 @@ export default function StudentOnboarding({
         return semesters.map((sem: any) => ({
           value: sem.name || sem.value || sem,
           label: sem.name || sem.label || sem
-        }));
+        })).filter((sem: { value: string }) => isSemesterInYear(sem.value, formData.current_year));
       },
-      disabled: !formData.department
-    },
-    {
-      fieldname: "current_year",
-      label: "Current Year",
-      fieldtype: "Select",
-      required: true,
-      placeholder: "Select Current Year",
-      layout: "half",
-      options: ["First Year", "Second Year", "Third Year", "Final Year"]
+      disabled: !(formData.department && formData.current_year)
     },
     {
       fieldname: "dateOfBirth",
@@ -469,10 +484,14 @@ export default function StudentOnboarding({
       fieldname: "skills",
       label: "Skills",
       fieldtype: "Data",
-      required: false,
+      required: true,
       placeholder: "Select skills",
       layout: "full",
       multiSelect: true, // This makes it multi-select
+      maxSelections: maxSkills,
+      allowCustom: true,
+      customPlaceholder: "Enter a skill",
+      onCreateCustomValue: createSkill,
       apiEndpoint: `${BASE_URL}method/stridenex_app.api_stridenex_app.college.master.get_master_data`,
       apiParams: {
         doctype: "Skill",
@@ -490,10 +509,12 @@ export default function StudentOnboarding({
       fieldname: "careerInterest",
       label: "Career Interest",
       fieldtype: "Data",
-      required: false,
+      required: true,
       placeholder: "Select career interests",
+      description: `Choose up to ${maxCareerInterests}. Pick 1 for focused recommendations, or multiple to broaden matches on your dashboard.`,
       layout: "full",
       multiSelect: true, // This makes it multi-select
+      maxSelections: maxCareerInterests,
       apiEndpoint: `${BASE_URL}method/stridenex_app.api_stridenex_app.college.master.get_master_data`,
       apiParams: {
         doctype: "Student Career Interest" // Updated doctype
@@ -522,22 +543,14 @@ export default function StudentOnboarding({
       fieldtype: "Data",
       required: false,
       placeholder: "https://linkedin.com/in/username",
-      layout: "half",
-      inputClassName: "font-mono text-sm"
-    },
-    {
-      fieldname: "githubUrl",
-      label: "GitHub Profile URL",
-      fieldtype: "Data",
-      required: false,
-      placeholder: "https://github.com/username",
-      layout: "half",
+      layout: "full",
       inputClassName: "font-mono text-sm"
     },
   ];
 
   // ============ STEP 1: EMAIL VERIFICATION ============
   const handleSendEmailOTP = async () => {
+    if (otpBusyRef.current) return;
     const emailValidation = validateEmail(formData.email);
     if (!emailValidation.isValid) {
       setFieldErrors(prev => ({
@@ -547,15 +560,15 @@ export default function StudentOnboarding({
       return;
     }
 
-    // setLoading(true);
     setError("");
     setSuccess("");
 
+    trackOtpRequest("sendEmail");
     try {
       const response = await sendEmailOTP(formData.email);
 
       if (response?.message?.status === "success") {
-        setSuccess(response.message.message || "OTP sent successfully");
+        setSuccess(response.message.message || "Verification code sent to your email");
         setEmailOtpSent(true);
         setEmailTimer(120); // Start 2 minute timer
       } else {
@@ -565,15 +578,16 @@ export default function StudentOnboarding({
       console.error("Error sending email OTP:", err);
       setError(err?.response?.data?.message?.message || "Failed to send verification code");
     } finally {
-      // setLoading(false);
+      trackOtpRequest(null);
     }
   };
 
   const handleVerifyEmail = async () => {
-    // setLoading(true);
+    if (otpBusyRef.current) return;
     setError("");
     setSuccess("");
 
+    trackOtpRequest("verifyEmail");
     try {
       const response = await verifyEmailOTP(formData.email, emailVerificationCode);
 
@@ -589,12 +603,13 @@ export default function StudentOnboarding({
       const errorMessage = err?.message || err?.response?.data?.message || "Verification failed";
       setError(errorMessage);
     } finally {
-      // setLoading(false);
+      trackOtpRequest(null);
     }
   };
 
   // ============ STEP 2: MOBILE VERIFICATION ============
   const handleSendMobileOTP = async () => {
+    if (otpBusyRef.current) return;
     setError("");
     setSuccess("");
 
@@ -606,6 +621,7 @@ export default function StudentOnboarding({
       return;
     }
 
+    trackOtpRequest("sendSms");
     try {
       const response = await sendMobileOTP(formData.mobileNo, formData.email);
 
@@ -620,10 +636,13 @@ export default function StudentOnboarding({
     } catch (err: any) {
       console.error("Error sending mobile OTP:", err);
       setError(err?.response?.data?.message || "Failed to send verification code");
+    } finally {
+      trackOtpRequest(null);
     }
   };
 
   const handleSendWhatsappOTP = async () => {
+    if (otpBusyRef.current) return;
     setError("");
     setSuccess("");
 
@@ -635,6 +654,7 @@ export default function StudentOnboarding({
       return;
     }
 
+    trackOtpRequest("sendWhatsapp");
     try {
       const response = await sendWhatsappOTP(formData.mobileNo);
 
@@ -645,13 +665,17 @@ export default function StudentOnboarding({
     } catch (err: any) {
       console.error("Error sending WhatsApp OTP:", err);
       setError(err?.response?.data?.message || "Failed to send verification code");
+    } finally {
+      trackOtpRequest(null);
     }
   };
 
   const handleVerifyMobile = async () => {
+    if (otpBusyRef.current) return;
     setError("");
     setSuccess("");
 
+    trackOtpRequest("verifyMobile");
     try {
       let response;
       if (mobileOtpMethod === 'whatsapp') {
@@ -682,7 +706,7 @@ export default function StudentOnboarding({
       console.error("Error verifying mobile OTP:", err);
       setError(err?.message || err?.response?.data?.message || "Verification failed");
     } finally {
-      // setLoading(false);
+      trackOtpRequest(null);
     }
   };
 
@@ -776,6 +800,8 @@ export default function StudentOnboarding({
     const semesterValidation = validateRequired(formData.semester, "Semester");
     if (!semesterValidation.isValid) {
       errors.semester = semesterValidation.error || "Semester is required";
+    } else if (!isSemesterInYear(formData.semester, formData.current_year)) {
+      errors.semester = `${formData.semester} does not match ${formData.current_year}. Please select the semester again.`;
     }
 
     const currentYearValidation = validateRequired(formData.current_year, "Current Year");
@@ -796,14 +822,34 @@ export default function StudentOnboarding({
     // Check if at least one skill is selected
     if (formData.skills.length === 0) {
       errors.skills = "Please select at least one skill";
+    } else if (formData.skills.length > maxSkills) {
+      errors.skills = `You can select a maximum of ${maxSkills} skills.`;
     }
 
     // Check if at least one career interest is selected
     if (formData.careerInterest.length === 0) {
       errors.careerInterest = "Please select at least one career interest";
+    } else if (formData.careerInterest.length > maxCareerInterests) {
+      errors.careerInterest = `You can select a maximum of ${maxCareerInterests} career interests.`;
     }
 
     return errors;
+  };
+
+  const scrollToField = (name: string) =>
+    document.querySelector(`[data-field="${name}"]`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+
+  /** The backend's selection limits, resume and semester errors are shown under their field, anything else above the form. */
+  const showSubmitError = (message: unknown) => {
+    const text = typeof message === "string" ? message : "Registration failed. Please try again.";
+    const limited = /maximum of \d+ (skills|career interests)/i.exec(text)?.[1].toLowerCase();
+    const name = limited === "skills" ? "skills" : limited ? "careerInterest" : /\b(resume|pdf)\b/i.test(text) ? "resume" : /\b(semester|current year)\b/i.test(text) ? "semester" : null;
+    if (name) {
+      setFieldErrors({ [name]: text });
+      scrollToField(name);
+    } else {
+      setError(text);
+    }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -817,8 +863,10 @@ export default function StudentOnboarding({
       // Set field errors to show under each field
       setFieldErrors(validationErrors);
 
-      // Scroll to the top to show the error
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      // Scroll to the error: these are further down the form, the others start at the top
+      const firstError = Object.keys(validationErrors)[0];
+      if (["semester", "current_year", "skills", "careerInterest"].includes(firstError)) scrollToField(firstError);
+      else window.scrollTo({ top: 0, behavior: 'smooth' });
       return;
     }
 
@@ -877,7 +925,6 @@ export default function StudentOnboarding({
         date_of_birth: formData.dateOfBirth || new Date().toISOString().split('T')[0],
         skill: skillsArray.length > 0 ? skillsArray : [{ skill: "Creativity & innovation" }],
         career_interest: careerInterestArray.length > 0 ? careerInterestArray : [{ career_interest: "Biotechnology / Genetics" }],
-        github: formData.githubUrl || "",
         linkedin: formData.linkedinUrl || "",
         resume: formData.resume || null
       };
@@ -981,7 +1028,7 @@ export default function StudentOnboarding({
           errorMsg = responseData?.message?.message || responseData?.message || responseData?.error || errorMsg;
         }
 
-        setError(errorMsg);
+        showSubmitError(errorMsg);
       }
     } catch (err: any) {
       console.error("Error submitting onboarding data:", err);
@@ -1008,7 +1055,7 @@ export default function StudentOnboarding({
         }
       }
 
-      setError(errorMessage);
+      showSubmitError(errorMessage);
     } finally {
       setLoading(false);
     }
@@ -1080,11 +1127,11 @@ export default function StudentOnboarding({
             <Button
               type="button"
               onClick={handleSendEmailOTP}
-              disabled={!formData.email || emailTimer > 0}
+              disabled={!formData.email || emailTimer > 0 || otpBusy}
               variant="accent"
               className="w-full sm:w-auto sm:mt-[25px] whitespace-nowrap h-10 px-4 shrink-0"
             >
-              {emailTimer > 0 ? `Resend in ${emailTimer}s` : "Send OTP"}
+              {otpRequest === "sendEmail" ? <Busy>Sending OTP...</Busy> : emailTimer > 0 ? `Resend in ${emailTimer}s` : "Send OTP"}
             </Button>
           )}
 
@@ -1092,11 +1139,11 @@ export default function StudentOnboarding({
             <Button
               type="button"
               onClick={handleSendEmailOTP}
-              disabled={emailTimer > 0}
+              disabled={emailTimer > 0 || otpBusy}
               variant="accent"
               className="w-full sm:w-auto sm:mt-[25px] whitespace-nowrap h-10 px-4 shrink-0"
             >
-              {emailTimer > 0 ? `Resend in ${emailTimer}s` : "Resend OTP"}
+              {otpRequest === "sendEmail" ? <Busy>Sending OTP...</Busy> : emailTimer > 0 ? `Resend in ${emailTimer}s` : "Resend OTP"}
             </Button>
           )}
         </div>
@@ -1114,16 +1161,16 @@ export default function StudentOnboarding({
                 placeholder="Enter 6-digit code"
                 maxLength={6}
                 className="flex-1 h-10"
-                disabled={loading}
+                disabled={loading || otpRequest === "verifyEmail"}
               />
               <Button
                 type="button"
                 onClick={handleVerifyEmail}
-                disabled={emailVerificationCode.length !== 6 || loading}
+                disabled={emailVerificationCode.length !== 6 || loading || otpBusy}
                 variant="accent"
                 className="whitespace-nowrap shrink-0 px-5 h-10"
               >
-                Verify
+                {otpRequest === "verifyEmail" ? <Busy>Verifying...</Busy> : "Verify"}
               </Button>
             </div>
           </div>
@@ -1176,20 +1223,20 @@ export default function StudentOnboarding({
                 <Button
                   type="button"
                   onClick={handleSendMobileOTP}
-                  disabled={!formData.mobileNo || formData.mobileNo.length !== 10 || loading || mobileTimer > 0}
+                  disabled={!formData.mobileNo || formData.mobileNo.length !== 10 || loading || otpBusy || mobileTimer > 0}
                   variant="outline"
                   className="w-full justify-center text-xs sm:text-sm h-10 whitespace-nowrap"
                 >
-                  {mobileTimer > 0 ? `Resend SMS in ${mobileTimer}s` : "Get OTP on Text"}
+                  {otpRequest === "sendSms" ? <Busy>Sending OTP...</Busy> : mobileTimer > 0 ? `Resend SMS in ${mobileTimer}s` : "Get OTP on Text"}
                 </Button>
                 <Button
                   type="button"
                   onClick={handleSendWhatsappOTP}
-                  disabled={!formData.mobileNo || formData.mobileNo.length !== 10 || loading || mobileTimer > 0}
+                  disabled={!formData.mobileNo || formData.mobileNo.length !== 10 || loading || otpBusy || mobileTimer > 0}
                   variant="accent"
                   className="w-full justify-center text-xs sm:text-sm h-10 whitespace-nowrap"
                 >
-                  {mobileTimer > 0 ? `Resend WA in ${mobileTimer}s` : "Get OTP on WhatsApp"}
+                  {otpRequest === "sendWhatsapp" ? <Busy>Sending OTP...</Busy> : mobileTimer > 0 ? `Resend WA in ${mobileTimer}s` : "Get OTP on WhatsApp"}
                 </Button>
               </div>
             )}
@@ -1199,20 +1246,20 @@ export default function StudentOnboarding({
                 <Button
                   type="button"
                   onClick={handleSendMobileOTP}
-                  disabled={loading || mobileTimer > 0}
+                  disabled={loading || otpBusy || mobileTimer > 0}
                   variant="outline"
                   className="w-full justify-center text-xs sm:text-sm h-10 whitespace-nowrap"
                 >
-                  {mobileTimer > 0 ? `Resend SMS in ${mobileTimer}s` : "Resend on Text"}
+                  {otpRequest === "sendSms" ? <Busy>Sending OTP...</Busy> : mobileTimer > 0 ? `Resend SMS in ${mobileTimer}s` : "Resend on Text"}
                 </Button>
                 <Button
                   type="button"
                   onClick={handleSendWhatsappOTP}
-                  disabled={loading || mobileTimer > 0}
+                  disabled={loading || otpBusy || mobileTimer > 0}
                   variant="accent"
                   className="w-full justify-center text-xs sm:text-sm h-10 whitespace-nowrap"
                 >
-                  {mobileTimer > 0 ? `Resend WA in ${mobileTimer}s` : "Resend on WhatsApp"}
+                  {otpRequest === "sendWhatsapp" ? <Busy>Sending OTP...</Busy> : mobileTimer > 0 ? `Resend WA in ${mobileTimer}s` : "Resend on WhatsApp"}
                 </Button>
               </div>
             )}
@@ -1231,16 +1278,16 @@ export default function StudentOnboarding({
                   placeholder="Enter 6-digit code"
                   maxLength={6}
                   className="flex-1 h-10"
-                  disabled={loading}
+                  disabled={loading || otpRequest === "verifyMobile"}
                 />
                 <Button
                   type="button"
                   onClick={handleVerifyMobile}
-                  disabled={mobileVerificationCode.length !== 6 || loading}
+                  disabled={mobileVerificationCode.length !== 6 || loading || otpBusy}
                   variant="accent"
                   className="whitespace-nowrap shrink-0 px-5 h-10"
                 >
-                  Verify
+                  {otpRequest === "verifyMobile" ? <Busy>Verifying...</Busy> : "Verify"}
                 </Button>
               </div>
             </div>
@@ -1286,9 +1333,9 @@ export default function StudentOnboarding({
           careerInterest: newData.careerInterest ?? prev.careerInterest,
           gender: newData.gender ?? prev.gender,
           current_year: newData.current_year ?? prev.current_year,
-          resume: newData.resume ?? prev.resume,
-          linkedinUrl: newData.linkedinUrl ?? prev.linkedinUrl,
-          githubUrl: newData.githubUrl ?? prev.githubUrl
+          // null means the file was removed or refused, so the earlier one must not stay
+          resume: newData.resume !== undefined ? newData.resume : prev.resume,
+          linkedinUrl: newData.linkedinUrl ?? prev.linkedinUrl
         };
 
         // Reset specific fields to empty strings
@@ -1329,8 +1376,7 @@ export default function StudentOnboarding({
             gender: formData.gender,
             current_year: formData.current_year,
             resume: formData.resume,
-            linkedinUrl: formData.linkedinUrl,
-            githubUrl: formData.githubUrl
+            linkedinUrl: formData.linkedinUrl
           }}
           errors={fieldErrors}
           onChange={(data) => {
@@ -1349,7 +1395,8 @@ export default function StudentOnboarding({
               courses: ["stream", "course", "department", "academicYear", "semester"],
               stream: ["course", "department", "academicYear", "semester"],
               course: ["department", "semester"],
-              department: ["semester"]
+              department: ["semester"],
+              current_year: ["semester"]
             };
 
             // Fields that need their errors cleared when parent changes
@@ -1360,7 +1407,8 @@ export default function StudentOnboarding({
               courses: ["stream", "course", "department", "semester"],
               stream: ["course", "department", "semester"],
               course: ["department", "semester"],
-              department: ["semester"]
+              department: ["semester"],
+              current_year: ["semester"]
             };
 
             // Get fields to reset
@@ -1395,7 +1443,7 @@ export default function StudentOnboarding({
               fetchedFieldsRef.current.delete('course');
               fetchedFieldsRef.current.delete('department');
               fetchedFieldsRef.current.delete('semester');
-            } else if (changedField === "department") {
+            } else if (changedField === "department" || changedField === "current_year") {
               fetchedFieldsRef.current.delete('semester');
             }
 
