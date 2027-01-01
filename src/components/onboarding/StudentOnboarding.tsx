@@ -25,6 +25,7 @@ import { Label } from "../ui/label";
 import { Input } from "../ui/input";
 import { Checkbox } from "../ui/checkbox";
 import axios from "axios";
+import { Loader2 } from "lucide-react";
 
 interface OnboardingFormData {
   email: string;
@@ -63,6 +64,15 @@ interface StudentOnboardingProps {
 
 type Step = 1 | 2;
 
+/** The request Step 1 is waiting for. */
+type OtpRequest = "sendEmail" | "verifyEmail" | "sendSms" | "sendWhatsapp" | "verifyMobile";
+
+const Busy = ({ children }: { children: string }) => (
+  <>
+    <Loader2 className="mr-2 h-4 w-4 shrink-0 animate-spin" aria-hidden /> {children}
+  </>
+);
+
 // Using BASE_URL from api.services
 
 export default function StudentOnboarding({
@@ -84,6 +94,16 @@ export default function StudentOnboarding({
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
   const [emailTimer, setEmailTimer] = useState(0);
+  // One at a time, so a second click or another OTP button can't start a request meanwhile
+  const [otpRequest, setOtpRequest] = useState<OtpRequest | null>(null);
+  const otpBusy = otpRequest !== null;
+  const sendingEmailOtp = otpRequest === "sendEmail";
+  // The ref changes at once; state only after a render, too late for clicks in the same instant
+  const otpBusyRef = useRef(false);
+  const trackOtpRequest = (request: OtpRequest | null) => {
+    otpBusyRef.current = request !== null;
+    setOtpRequest(request);
+  };
   const [mobileTimer, setMobileTimer] = useState(0);
   const fetchedFieldsRef = useRef<Set<string>>(new Set());
   const [departmentOptions, setDepartmentOptions] = useState<Array<{
@@ -208,6 +228,7 @@ export default function StudentOnboarding({
       fieldtype: "Data",
       required: true,
       placeholder: "Enter 10-digit mobile number",
+      read_only: otpBusy,
       layout: "full",
       maxLength: 10
     }
@@ -552,6 +573,7 @@ export default function StudentOnboarding({
 
   // ============ STEP 1: EMAIL VERIFICATION ============
   const handleSendEmailOTP = async () => {
+    if (otpBusyRef.current) return;
     const emailValidation = validateEmail(formData.email);
     if (!emailValidation.isValid) {
       setFieldErrors(prev => ({
@@ -561,15 +583,15 @@ export default function StudentOnboarding({
       return;
     }
 
-    // setLoading(true);
     setError("");
     setSuccess("");
 
+    trackOtpRequest("sendEmail");
     try {
       const response = await sendEmailOTP(formData.email);
 
       if (response?.message?.status === "success") {
-        setSuccess(response.message.message || "OTP sent successfully");
+        setSuccess(response.message.message || "Verification code sent to your email");
         setEmailOtpSent(true);
         setEmailTimer(120); // Start 2 minute timer
       } else {
@@ -579,15 +601,16 @@ export default function StudentOnboarding({
       console.error("Error sending email OTP:", err);
       setError(err?.response?.data?.message?.message || "Failed to send verification code");
     } finally {
-      // setLoading(false);
+      trackOtpRequest(null);
     }
   };
 
   const handleVerifyEmail = async () => {
-    // setLoading(true);
+    if (otpBusyRef.current) return;
     setError("");
     setSuccess("");
 
+    trackOtpRequest("verifyEmail");
     try {
       const response = await verifyEmailOTP(formData.email, emailVerificationCode);
 
@@ -603,12 +626,13 @@ export default function StudentOnboarding({
       const errorMessage = err?.message || err?.response?.data?.message || "Verification failed";
       setError(errorMessage);
     } finally {
-      // setLoading(false);
+      trackOtpRequest(null);
     }
   };
 
   // ============ STEP 2: MOBILE VERIFICATION ============
   const handleSendMobileOTP = async () => {
+    if (otpBusyRef.current) return;
     setError("");
     setSuccess("");
 
@@ -620,6 +644,7 @@ export default function StudentOnboarding({
       return;
     }
 
+    trackOtpRequest("sendSms");
     try {
       const response = await sendMobileOTP(formData.mobileNo, formData.email);
 
@@ -634,10 +659,13 @@ export default function StudentOnboarding({
     } catch (err: any) {
       console.error("Error sending mobile OTP:", err);
       setError(err?.response?.data?.message || "Failed to send verification code");
+    } finally {
+      trackOtpRequest(null);
     }
   };
 
   const handleSendWhatsappOTP = async () => {
+    if (otpBusyRef.current) return;
     setError("");
     setSuccess("");
 
@@ -649,6 +677,7 @@ export default function StudentOnboarding({
       return;
     }
 
+    trackOtpRequest("sendWhatsapp");
     try {
       const response = await sendWhatsappOTP(formData.mobileNo);
 
@@ -659,13 +688,17 @@ export default function StudentOnboarding({
     } catch (err: any) {
       console.error("Error sending WhatsApp OTP:", err);
       setError(err?.response?.data?.message || "Failed to send verification code");
+    } finally {
+      trackOtpRequest(null);
     }
   };
 
   const handleVerifyMobile = async () => {
+    if (otpBusyRef.current) return;
     setError("");
     setSuccess("");
 
+    trackOtpRequest("verifyMobile");
     try {
       let response;
       if (mobileOtpMethod === 'whatsapp') {
@@ -696,7 +729,7 @@ export default function StudentOnboarding({
       console.error("Error verifying mobile OTP:", err);
       setError(err?.message || err?.response?.data?.message || "Verification failed");
     } finally {
-      // setLoading(false);
+      trackOtpRequest(null);
     }
   };
 
@@ -1116,11 +1149,11 @@ export default function StudentOnboarding({
             <Button
               type="button"
               onClick={handleSendEmailOTP}
-              disabled={!formData.email || emailTimer > 0}
+              disabled={!formData.email || emailTimer > 0 || otpBusy}
               variant="accent"
               className="w-full sm:w-auto sm:mt-[25px] whitespace-nowrap h-10 px-4 shrink-0"
             >
-              {emailTimer > 0 ? `Resend in ${emailTimer}s` : "Send OTP"}
+              {sendingEmailOtp ? <Busy>Sending OTP...</Busy> : emailTimer > 0 ? `Resend in ${emailTimer}s` : "Send OTP"}
             </Button>
           )}
 
@@ -1128,11 +1161,11 @@ export default function StudentOnboarding({
             <Button
               type="button"
               onClick={handleSendEmailOTP}
-              disabled={emailTimer > 0}
+              disabled={emailTimer > 0 || otpBusy}
               variant="accent"
               className="w-full sm:w-auto sm:mt-[25px] whitespace-nowrap h-10 px-4 shrink-0"
             >
-              {emailTimer > 0 ? `Resend in ${emailTimer}s` : "Resend OTP"}
+              {sendingEmailOtp ? <Busy>Sending OTP...</Busy> : emailTimer > 0 ? `Resend in ${emailTimer}s` : "Resend OTP"}
             </Button>
           )}
         </div>
@@ -1150,16 +1183,16 @@ export default function StudentOnboarding({
                 placeholder="Enter 6-digit code"
                 maxLength={6}
                 className="flex-1 h-10"
-                disabled={loading}
+                disabled={loading || otpRequest === "verifyEmail"}
               />
               <Button
                 type="button"
                 onClick={handleVerifyEmail}
-                disabled={emailVerificationCode.length !== 6 || loading}
+                disabled={emailVerificationCode.length !== 6 || loading || otpBusy}
                 variant="accent"
                 className="whitespace-nowrap shrink-0 px-5 h-10"
               >
-                Verify
+                {otpRequest === "verifyEmail" ? <Busy>Verifying...</Busy> : "Verify"}
               </Button>
             </div>
           </div>
@@ -1212,20 +1245,20 @@ export default function StudentOnboarding({
                 <Button
                   type="button"
                   onClick={handleSendMobileOTP}
-                  disabled={!formData.mobileNo || formData.mobileNo.length !== 10 || loading || mobileTimer > 0}
+                  disabled={!formData.mobileNo || formData.mobileNo.length !== 10 || loading || otpBusy || mobileTimer > 0}
                   variant="outline"
                   className="w-full justify-center text-xs sm:text-sm h-10 whitespace-nowrap"
                 >
-                  {mobileTimer > 0 ? `Resend SMS in ${mobileTimer}s` : "Get OTP on Text"}
+                  {otpRequest === "sendSms" ? <Busy>Sending OTP...</Busy> : mobileTimer > 0 ? `Resend SMS in ${mobileTimer}s` : "Get OTP on Text"}
                 </Button>
                 <Button
                   type="button"
                   onClick={handleSendWhatsappOTP}
-                  disabled={!formData.mobileNo || formData.mobileNo.length !== 10 || loading || mobileTimer > 0}
+                  disabled={!formData.mobileNo || formData.mobileNo.length !== 10 || loading || otpBusy || mobileTimer > 0}
                   variant="accent"
                   className="w-full justify-center text-xs sm:text-sm h-10 whitespace-nowrap"
                 >
-                  {mobileTimer > 0 ? `Resend WA in ${mobileTimer}s` : "Get OTP on WhatsApp"}
+                  {otpRequest === "sendWhatsapp" ? <Busy>Sending OTP...</Busy> : mobileTimer > 0 ? `Resend WA in ${mobileTimer}s` : "Get OTP on WhatsApp"}
                 </Button>
               </div>
             )}
@@ -1235,20 +1268,20 @@ export default function StudentOnboarding({
                 <Button
                   type="button"
                   onClick={handleSendMobileOTP}
-                  disabled={loading || mobileTimer > 0}
+                  disabled={loading || otpBusy || mobileTimer > 0}
                   variant="outline"
                   className="w-full justify-center text-xs sm:text-sm h-10 whitespace-nowrap"
                 >
-                  {mobileTimer > 0 ? `Resend SMS in ${mobileTimer}s` : "Resend on Text"}
+                  {otpRequest === "sendSms" ? <Busy>Sending OTP...</Busy> : mobileTimer > 0 ? `Resend SMS in ${mobileTimer}s` : "Resend on Text"}
                 </Button>
                 <Button
                   type="button"
                   onClick={handleSendWhatsappOTP}
-                  disabled={loading || mobileTimer > 0}
+                  disabled={loading || otpBusy || mobileTimer > 0}
                   variant="accent"
                   className="w-full justify-center text-xs sm:text-sm h-10 whitespace-nowrap"
                 >
-                  {mobileTimer > 0 ? `Resend WA in ${mobileTimer}s` : "Resend on WhatsApp"}
+                  {otpRequest === "sendWhatsapp" ? <Busy>Sending OTP...</Busy> : mobileTimer > 0 ? `Resend WA in ${mobileTimer}s` : "Resend on WhatsApp"}
                 </Button>
               </div>
             )}
@@ -1267,16 +1300,16 @@ export default function StudentOnboarding({
                   placeholder="Enter 6-digit code"
                   maxLength={6}
                   className="flex-1 h-10"
-                  disabled={loading}
+                  disabled={loading || otpRequest === "verifyMobile"}
                 />
                 <Button
                   type="button"
                   onClick={handleVerifyMobile}
-                  disabled={mobileVerificationCode.length !== 6 || loading}
+                  disabled={mobileVerificationCode.length !== 6 || loading || otpBusy}
                   variant="accent"
                   className="whitespace-nowrap shrink-0 px-5 h-10"
                 >
-                  Verify
+                  {otpRequest === "verifyMobile" ? <Busy>Verifying...</Busy> : "Verify"}
                 </Button>
               </div>
             </div>
