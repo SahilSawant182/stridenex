@@ -484,7 +484,7 @@ export default function StudentOnboarding({
       fieldname: "skills",
       label: "Skills",
       fieldtype: "Data",
-      required: false,
+      required: true,
       placeholder: "Select skills",
       layout: "full",
       multiSelect: true, // This makes it multi-select
@@ -509,7 +509,7 @@ export default function StudentOnboarding({
       fieldname: "careerInterest",
       label: "Career Interest",
       fieldtype: "Data",
-      required: false,
+      required: true,
       placeholder: "Select career interests",
       description: `Choose up to ${maxCareerInterests}. Pick 1 for focused recommendations, or multiple to broaden matches on your dashboard.`,
       layout: "full",
