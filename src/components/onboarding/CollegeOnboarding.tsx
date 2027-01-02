@@ -4,6 +4,7 @@ import React, { useEffect, useState, useRef } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useAuth } from "@/context/AuthContext";
 import OnboardingLayout from "./OnboardingLayout";
+import { SessionCheck, useOnboardingSession } from "./onboardingSession";
 import { Button } from "@/components/ui/button";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import DynamicForm from "@/components/forms/DynamicForm";
@@ -81,6 +82,7 @@ export default function CollegeOnboarding({
   const searchParams = useSearchParams();
   const isMobileSource = searchParams.get("source") === "mobile";
   const { apiKey, apiSecret, currentUser, isOnboarded, isInitialized, updateOnboardedFlag, logout } = useAuth();
+  const session = useOnboardingSession(isMobileSource ? "https://testwebstridenex.quantcloud.in/login" : "/login");
   const [currentStep, setCurrentStep] = useState<Step>(1);
   const [loading, setLoading] = useState(false);
   const [hasCreatedRecord, setHasCreatedRecord] = useState(false);
@@ -1946,6 +1948,8 @@ export default function CollegeOnboarding({
       </div>
     );
   };
+
+  if (session !== "ready") return <SessionCheck session={session} />;
 
   return (
     <OnboardingLayout

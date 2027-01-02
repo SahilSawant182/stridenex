@@ -4,6 +4,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/context/AuthContext";
 import OnboardingLayout from "./OnboardingLayout";
+import { SessionCheck, useOnboardingSession } from "./onboardingSession";
 import { Button } from "@/components/ui/button";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { INVALID_MOBILE_MESSAGE, isValidMobile, validateEmail, validateRequired, withMobileError } from "@/lib/validators";
@@ -89,6 +90,7 @@ export default function StudentOnboarding({
 }: StudentOnboardingProps) {
   const router = useRouter();
   const { apiKey, apiSecret, isOnboarded, currentUser, fullName, updateOnboardedFlag } = useAuth();
+  const session = useOnboardingSession();
   const [hasCreatedRecord, setHasCreatedRecord] = useState(false);
   const [currentStep, setCurrentStep] = useState<Step>(1);
   const [loading, setLoading] = useState(false);
@@ -1514,6 +1516,8 @@ export default function StudentOnboarding({
       </div>
     );
   };
+
+  if (session !== "ready") return <SessionCheck session={session} />;
 
   return (
     <OnboardingLayout

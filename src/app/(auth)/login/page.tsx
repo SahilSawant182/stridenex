@@ -1,13 +1,13 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { motion, AnimatePresence } from "framer-motion";
-import { X, Check, Eye, EyeOff, Mail, Lock, ArrowRight, RotateCw } from "lucide-react";
+import { X, AlertCircle, Check, Eye, EyeOff, Mail, Lock, ArrowRight, RotateCw } from "lucide-react";
 import DynamicForm from "@/components/forms/DynamicForm";
 import { FormField } from "@/types/doctypes.types";
 import { useAuth } from "@/context/AuthContext";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
@@ -51,6 +51,19 @@ export interface OperationalProfile {
   allowed_views: string[];
   default_redirect: string | null;
   plan_message: string | null;
+}
+
+/** Onboarding sends people here with ?message=session_expired when it no longer knows who they are. */
+function SessionExpiredNotice() {
+  if (useSearchParams().get("message") !== "session_expired") return null;
+  return (
+    <div role="alert" className="bg-amber-50 border border-amber-200 rounded-lg p-3.5 flex items-center gap-3">
+      <AlertCircle className="w-5 h-5 flex-shrink-0 text-amber-600" aria-hidden="true" />
+      <p className="text-amber-800 text-sm font-medium">
+        Your session expired — please sign in again to continue verification.
+      </p>
+    </div>
+  );
 }
 
 export default function LoginPage() {
@@ -621,6 +634,10 @@ export default function LoginPage() {
           if (!loading) handleLogin();
         }}
       >
+        <Suspense fallback={null}>
+          <SessionExpiredNotice />
+        </Suspense>
+
         {successBanner && (
           <div className="bg-emerald-50 border border-emerald-200 rounded-lg p-3.5 flex items-center gap-3">
             <div className="w-6 h-6 rounded-full bg-emerald-100 flex items-center justify-center flex-shrink-0 text-emerald-600">
@@ -912,10 +929,11 @@ export default function LoginPage() {
                           <button
                             type="button"
                             onClick={() => setShowNewPassword(!showNewPassword)}
-                            className="absolute right-3 top-3 text-slate-400 hover:text-slate-600 focus:outline-none"
-                            tabIndex={-1}
+                            aria-label={showNewPassword ? "Hide new password" : "Show new password"}
+                            aria-pressed={showNewPassword}
+                            className="absolute right-3 top-3 rounded text-slate-400 hover:text-slate-600 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                           >
-                            {showNewPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                            {showNewPassword ? <EyeOff className="w-4 h-4" aria-hidden="true" /> : <Eye className="w-4 h-4" aria-hidden="true" />}
                           </button>
                         </div>
                       </div>
@@ -937,10 +955,11 @@ export default function LoginPage() {
                           <button
                             type="button"
                             onClick={() => setShowConfirmPassword(!showConfirmPassword)}
-                            className="absolute right-3 top-3 text-slate-400 hover:text-slate-600 focus:outline-none"
-                            tabIndex={-1}
+                            aria-label={showConfirmPassword ? "Hide confirm password" : "Show confirm password"}
+                            aria-pressed={showConfirmPassword}
+                            className="absolute right-3 top-3 rounded text-slate-400 hover:text-slate-600 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                           >
-                            {showConfirmPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                            {showConfirmPassword ? <EyeOff className="w-4 h-4" aria-hidden="true" /> : <Eye className="w-4 h-4" aria-hidden="true" />}
                           </button>
                         </div>
                       </div>
