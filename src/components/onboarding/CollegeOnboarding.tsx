@@ -74,6 +74,9 @@ type Step = 1 | 2 | 3 | 4;
 
 // Using BASE_URL from api.services
 
+// The backend refuses anything earlier as well
+const MIN_ESTABLISHMENT_YEAR = 1800;
+
 export default function CollegeOnboarding({
   onSubmit,
   onSkip
@@ -689,10 +692,15 @@ export default function CollegeOnboarding({
     if (!basicInfo.college_name) errors.college_name = "College name is required";
     if (!basicInfo.trust__governing_body) errors.trust__governing_body = "Trust / Governing body is required";
 
-    if (!formData.year_of_establishment) {
+    const establishedIn = String(formData.year_of_establishment ?? "").trim();
+    if (!establishedIn) {
       errors.year_of_establishment = "Year of establishment is required";
-    } else if (!/^\d{4}$/.test(formData.year_of_establishment)) {
+    } else if (!/^\d{4}$/.test(establishedIn)) {
       errors.year_of_establishment = "Please enter a valid 4-digit year";
+    } else if (Number(establishedIn) > new Date().getFullYear()) {
+      errors.year_of_establishment = "Year of establishment cannot be in the future";
+    } else if (Number(establishedIn) < MIN_ESTABLISHMENT_YEAR) {
+      errors.year_of_establishment = `Year of establishment cannot be earlier than ${MIN_ESTABLISHMENT_YEAR}`;
     }
 
     if (!formData.intake_capacity) {
@@ -825,6 +833,17 @@ export default function CollegeOnboarding({
     }
   };
 
+  /** Step 2 save errors: the backend's year check is shown under its field, anything else above the form. */
+  const showBasicInfoError = (message: unknown) => {
+    if (typeof message === "string" && /year of establishment/i.test(message)) {
+      setFieldErrors(prev => ({ ...prev, year_of_establishment: message }));
+      document.querySelector('[data-field="year_of_establishment"]')?.scrollIntoView({ behavior: "smooth", block: "center" });
+      return;
+    }
+    setError(message as string);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
   const handleContinueToStep3 = async () => {
     if (!validateStep2()) return;
     const basicInfo = trimmedBasicInfo();
@@ -896,8 +915,7 @@ export default function CollegeOnboarding({
         } else {
           errorMsg = response.data?.message?.message || response.data?.message || errorMsg;
         }
-        setError(errorMsg);
-        window.scrollTo({ top: 0, behavior: 'smooth' });
+        showBasicInfoError(errorMsg);
       }
     } catch (err: any) {
       console.error("Error saving college data:", err);
@@ -920,8 +938,7 @@ export default function CollegeOnboarding({
           errorMessage = err?.message || errorMessage;
         }
       }
-      setError(errorMessage);
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      showBasicInfoError(errorMessage);
     } finally {
       setLoading(false);
     }
