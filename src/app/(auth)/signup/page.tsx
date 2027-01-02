@@ -11,6 +11,7 @@ import AuthLayout from "../AuthLayout";
 import { useAuth } from "@/context/AuthContext";
 import DynamicForm from "@/components/forms/DynamicForm";
 import { FormField } from "@/types/doctypes.types";
+import { validateEmail } from "@/lib/validators";
 import { Eye, EyeOff } from "lucide-react";
 import Link from "next/link";
 import { motion } from "framer-motion";
@@ -23,6 +24,8 @@ const REQUIRED_TEXT_ERRORS: Record<string, string> = {
   email: "Email is required",
   partner_referal: "Referral code is required"
 };
+
+const INVALID_EMAIL = "Please enter a valid email address";
 
 const trimmed = (value: unknown) => (typeof value === "string" ? value.trim() : "");
 
@@ -162,13 +165,14 @@ export default function SignupPage() {
 
   const handleFormChange = (data: any) => {
     setFormValues(data);
-    // A required error goes away once there is real text; spaces alone keep it
+    // A required error goes away once there is real text (spaces alone keep it), a format error once the email is valid
     setFieldErrors(prev => {
-      const filled = Object.keys(REQUIRED_TEXT_ERRORS).filter(
+      const fixed = Object.keys(REQUIRED_TEXT_ERRORS).filter(
         name => prev[name] === REQUIRED_TEXT_ERRORS[name] && trimmed(data[name])
       );
-      if (filled.length === 0) return prev;
-      return Object.fromEntries(Object.entries(prev).filter(([name]) => !filled.includes(name)));
+      if (prev.email === INVALID_EMAIL && validateEmail(trimmed(data.email)).isValid) fixed.push("email");
+      if (fixed.length === 0) return prev;
+      return Object.fromEntries(Object.entries(prev).filter(([name]) => !fixed.includes(name)));
     });
   };
 
@@ -186,6 +190,7 @@ export default function SignupPage() {
     if (!firstName) newFieldErrors.firstName = REQUIRED_TEXT_ERRORS.firstName;
     if (!lastName) newFieldErrors.lastName = REQUIRED_TEXT_ERRORS.lastName;
     if (!email) newFieldErrors.email = REQUIRED_TEXT_ERRORS.email;
+    else if (!validateEmail(email).isValid) newFieldErrors.email = INVALID_EMAIL;
     if (!data.password) newFieldErrors.password = "Password is required";
     if (!data.confirmPassword) newFieldErrors.confirmPassword = "Please confirm your password";
 
@@ -292,6 +297,8 @@ export default function SignupPage() {
           if (errorMsg.toLowerCase().includes("user already exists") || errorMsg.toLowerCase().includes("email already registered")) {
             setFieldErrors(prev => ({ ...prev, email: "User already exists with this email" }));
             setError("");
+          } else if (errorMsg.toLowerCase().includes("valid email address")) {
+            setFieldErrors(prev => ({ ...prev, email: INVALID_EMAIL }));
           } else {
             setError(errorMsg);
           }

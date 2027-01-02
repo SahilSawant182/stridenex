@@ -429,6 +429,8 @@ export const ContactPersonsTable: React.FC<Props> = ({
                                         <td className="px-2">
                                             {contactPersons.length > 1 && (
                                                 <button
+                                                    type="button"
+                                                    aria-label="Remove contact person"
                                                     onClick={() => onRemovePerson(index)}
                                                     className="p-1 rounded-full hover:bg-red-50 text-slate-400 hover:text-red-500"
                                                 >
