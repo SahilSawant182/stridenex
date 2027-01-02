@@ -1,4 +1,4 @@
-const stripHtmlAndUnescape = (raw: string): string =>
+export const stripHtmlAndUnescape = (raw: string): string =>
     raw
         .replace(/&quot;|&#34;|&#x22;/gi, '"')
         .replace(/&#39;|&#x27;|&apos;/gi, "'")

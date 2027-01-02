@@ -196,19 +196,27 @@ export default function DynamicField({ field, value, onChange, error }: Props) {
   }, [searchTerm, isOpen, showSelectedOnly, field.apiEndpoint]);
 
   const serializedParams = JSON.stringify(field.apiParams);
+  // Another endpoint or parent value: drop the old list together with its error and any request still running
   useEffect(() => {
+    closeDropdown();
+    setListedSearch("");
     setOptions([]);
     setFilteredOptions([]);
     setPage(1);
     setTotalPages(1);
     setHasNext(false);
     setHasPrev(false);
-  }, [serializedParams, field.apiEndpoint]);
+  }, [serializedParams, field.apiEndpoint, closeDropdown]);
 
   // Removed initial country fetch
 
   const fetchOptions = async (pageNum = 1, searchTxt = "") => {
     if (!field.apiEndpoint) return;
+    // Without a doctype the backend can only refuse: the parent field isn't chosen yet
+    if (field.apiEndpoint.includes('master.get_master_data') && !field.apiParams?.doctype) {
+      setListedSearch(searchTxt);
+      return;
+    }
 
     const requestId = ++requestIdRef.current;
     lastSearchRef.current = searchTxt;

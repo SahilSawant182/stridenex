@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import DynamicForm from "@/components/forms/DynamicForm";
 import { FormField } from "@/types/doctypes.types";
-import { BASE_URL } from "@/services/api.services";
+import { BASE_URL, getCleanToken } from "@/services/api.services";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -17,6 +17,7 @@ import { ChevronDown, Plus, Trash2, Loader2 } from "lucide-react";
 import { Busy, useOtpRequest } from "./otpRequest";
 import axios from "axios";
 import { ContactPersonsTable } from "@/components/ContactPersonsTable";
+import { displayMessage, stripHtmlAndUnescape } from "@/utils/error.utils";
 import { INVALID_MOBILE_MESSAGE, isValidMobile, validateEmail, withMobileError } from "@/lib/validators";
 import Dropdown from "@/components/ui/Dropdown";
 import {
@@ -42,6 +43,24 @@ interface ContactPerson {
   is_admin?: boolean;
   email?: string;
 }
+
+/** The row as it is checked and saved: no stray spaces, and a bare number without the +91 prefix. */
+const trimmedContact = (person: ContactPerson): ContactPerson => ({
+  ...person,
+  title: (person.title || "").trim(),
+  first_name: (person.first_name || "").trim(),
+  last_name: (person.last_name || "").trim(),
+  designation: (person.designation || "").trim(),
+  contact_no: (person.contact_no || "").trim().replace(/^\+91/, "").replace(/[\s-]/g, ""),
+});
+
+const contactPersonsError = (persons: ContactPerson[]): string => {
+  const rows = persons.map(trimmedContact);
+  if (rows.some(p => !p.title || !p.first_name || !p.last_name || !p.designation || !p.contact_no)) {
+    return "All contact person fields are required";
+  }
+  return rows.every(p => isValidMobile(p.contact_no)) ? "" : INVALID_MOBILE_MESSAGE;
+};
 
 interface Course {
   stream: string;
@@ -90,6 +109,8 @@ export default function CollegeOnboarding({
   const [loading, setLoading] = useState(false);
   const [hasCreatedRecord, setHasCreatedRecord] = useState(false);
   const [createdCollegeName, setCreatedCollegeName] = useState("");
+  // Fields changed since this step opened, so that a slow get_college reply doesn't undo them
+  const editedFieldsRef = useRef(new Set<string>());
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
 
@@ -192,6 +213,10 @@ export default function CollegeOnboarding({
       fetchInitialData();
     }
   }, [isOnboarded, isInitialized, currentUser, router]);
+
+  useEffect(() => {
+    editedFieldsRef.current.clear();
+  }, [currentStep]);
 
   useEffect(() => {
     const userEmail = localStorage.getItem("userEmail") || currentUser || formData.email || "";
@@ -372,6 +397,21 @@ export default function CollegeOnboarding({
     }
   };
 
+  /** No College exists for this user yet, so step 2 has to create it. Fills in what the account already knows. */
+  const startWithoutRecord = (user?: { first_name?: string; last_name?: string; mobile_no?: string } | null) => {
+    // A record created or loaded earlier stays known, so that going back can't create a second one
+    if (createdCollegeName) return;
+    setHasCreatedRecord(false);
+    if (!user) return;
+    const mobile = (user.mobile_no || "").replace(/\D/g, "").slice(-10);
+    if (isValidMobile(mobile)) setFormData(prev => ({ ...prev, mobileNo: prev.mobileNo || mobile }));
+    setContactPersons(prev => prev.map((person, i) => i > 0 ? person : {
+      ...person,
+      first_name: person.first_name || user.first_name || "",
+      last_name: person.last_name || user.last_name || "",
+    }));
+  };
+
   const fetchCollegeData = async (email: string) => {
     setLoading(true);
     try {
@@ -381,8 +421,14 @@ export default function CollegeOnboarding({
 
       const messageObj = response.data?.data || response.data?.message?.data || response.data?.message || response.data;
       const resData = Array.isArray(messageObj) ? messageObj[0] : messageObj;
+      if (resData?.exists === false) {
+        startWithoutRecord(resData.user_details);
+        return;
+      }
       if (resData && (resData.college_name || resData.email)) {
         setHasCreatedRecord(true);
+        if (typeof resData.name === "string" && resData.name) setCreatedCollegeName(resData.name);
+        const edited = [...editedFieldsRef.current];
         setFormData(prev => ({
           ...prev,
           college_name: resData.college_name || prev.college_name,
@@ -403,7 +449,8 @@ export default function CollegeOnboarding({
           gst_number: resData.gst_number || prev.gst_number || "",
           address_line_1: resData.address_line_1 || resData.address_line_1 || prev.address_line_1 || "",
           address_line2: resData.address_line_2 || resData.address_line2 || prev.address_line2 || "",
-          pincode: resData.pincode || prev.pincode || ""
+          pincode: resData.pincode || prev.pincode || "",
+          ...Object.fromEntries(edited.map(field => [field, prev[field as keyof typeof prev]]))
         }));
 
         if (resData.contact_details && Array.isArray(resData.contact_details) && resData.contact_details.length > 0) {
@@ -465,7 +512,8 @@ export default function CollegeOnboarding({
         }
       }
     } catch (err) {
-      console.error("Error fetching college data:", err);
+      if (axios.isAxiosError(err) && err.response?.status === 404) startWithoutRecord();
+      else console.error("Error fetching college data:", err);
     } finally {
       setLoading(false);
     }
@@ -522,7 +570,7 @@ export default function CollegeOnboarding({
 
   const removeContactPerson = (index: number) => {
     if (contactPersons.length > 1) {
-      setContactPersons(contactPersons.filter((_, i) => i !== index));
+      updateContactPersons(contactPersons.filter((_, i) => i !== index));
     }
   };
 
@@ -533,20 +581,19 @@ export default function CollegeOnboarding({
   };
 
   const handleContactPersonChange = (index: number, field: keyof ContactPerson, value: string | boolean) => {
-    const updated = [...contactPersons];
-    updated[index] = { ...updated[index], [field]: value };
+    updateContactPersons(contactPersons.map((person, i) => (i === index ? { ...person, [field]: value } : person)));
+  };
+
+  /** Saves the rows and drops the contact error once it no longer applies to them. */
+  const updateContactPersons = (updated: ContactPerson[]) => {
     setContactPersons(updated);
-
-    const allFilled = updated.every(person =>
-      person.title && person.first_name && person.last_name && person.designation && person.contact_no
-    );
-
-    if (allFilled && fieldErrors.contactPersons) {
+    if (fieldErrors.contactPersons && contactPersonsError(updated) !== fieldErrors.contactPersons) {
       setFieldErrors(prev => {
         const newErrors = { ...prev };
         delete newErrors.contactPersons;
         return newErrors;
       });
+      setError("");
     }
   };
 
@@ -740,29 +787,50 @@ export default function CollegeOnboarding({
     return Object.keys(errors).length === 0;
   };
 
-  const validateStep4 = (): boolean => {
+  /** Returns the first error, or "" when the step is valid. */
+  const validateStep4 = (): string => {
     const errors: Record<string, string> = {};
     if (addedCourses.length === 0 && selectedCourses.length === 0) {
       errors.courses = "Please add at least one course";
     }
-    const invalidContact = contactPersons.some(
-      person => !person.title || !person.first_name || !person.last_name || !person.designation || !person.contact_no
-    );
-    if (invalidContact) errors.contactPersons = "All contact person fields are required";
+    const contactError = contactPersonsError(contactPersons);
+    if (contactError) errors.contactPersons = contactError;
     setFieldErrors(errors);
-    return Object.keys(errors).length === 0;
+    return Object.values(errors)[0] || "";
+  };
+
+  const collegeEmail = () => formData.email.trim() || localStorage.getItem("userEmail")?.trim() || "";
+
+  const collegeHeaders = (): Record<string, string> => {
+    const clean = (value: string | null) => (value && value !== "undefined" && value !== "null" ? value : null);
+    const key = clean(apiKey) || getCleanToken("apiKey");
+    const secret = clean(apiSecret) || getCleanToken("apiSecret");
+    return {
+      "Content-Type": "application/json",
+      ...(key && secret ? { Authorization: `token ${key}:${secret}` } : {}),
+    };
+  };
+
+  /** Updates the college created in step 2, found by its record name when known and otherwise by email. */
+  const putCollege = (data: ReturnType<typeof buildUpdatePayload>) => {
+    const query = new URLSearchParams({ email: collegeEmail() });
+    if (createdCollegeName) query.set("name", createdCollegeName);
+    return axios.put(
+      `${BASE_URL}method/stridenex_app.api_stridenex_app.college.college.update_college?${query}`,
+      data,
+      { headers: collegeHeaders() }
+    );
   };
 
   const buildUpdatePayload = () => {
-    const validContactPersons = contactPersons.filter(
-      person => person.title && person.first_name && person.last_name && person.designation && person.contact_no
-    );
+    // Steps 2 and 3 save too, so rows that step 4 would refuse are left out instead of failing those saves.
+    const validContactPersons = contactPersons.map(trimmedContact).filter(person => !contactPersonsError([person]));
     const formattedContactPersons = validContactPersons.map(person => ({
       title: person.title,
       first_name: person.first_name,
       last_name: person.last_name,
       designation: person.designation,
-      contact_no: person.contact_no.startsWith('+91-') ? person.contact_no : `+91-${person.contact_no.replace(/\D/g, '')}`,
+      contact_no: `+91-${person.contact_no}`,
       is_admin: person.is_admin ? 1 : 0,
       email: person.email
     }));
@@ -793,11 +861,10 @@ export default function CollegeOnboarding({
     });
     const formattedCourses = Array.from(mergedCoursesMap.values());
     const basicInfo = trimmedBasicInfo();
-    const userEmail = localStorage.getItem("userEmail")?.trim() || basicInfo.email;
 
     return {
       college_name: basicInfo.college_name,
-      email: userEmail,
+      email: collegeEmail(),
       college_code: basicInfo.college_code || undefined,
       year_of_establishment: formData.year_of_establishment ? parseInt(formData.year_of_establishment) : undefined,
       trust__governing_body: basicInfo.trust__governing_body,
@@ -836,7 +903,7 @@ export default function CollegeOnboarding({
   /** Step 2 save errors: the backend's year check is shown under its field, anything else above the form. */
   const showBasicInfoError = (message: unknown) => {
     if (typeof message === "string" && /year of establishment/i.test(message)) {
-      setFieldErrors(prev => ({ ...prev, year_of_establishment: message }));
+      setFieldErrors(prev => ({ ...prev, year_of_establishment: stripHtmlAndUnescape(message) }));
       document.querySelector('[data-field="year_of_establishment"]')?.scrollIntoView({ behavior: "smooth", block: "center" });
       return;
     }
@@ -855,10 +922,8 @@ export default function CollegeOnboarding({
     try {
       let response;
       if (hasCreatedRecord) {
-        const userEmail = localStorage.getItem("userEmail") || formData.email || "";
-        const url = `${BASE_URL}method/stridenex_app.api_stridenex_app.college.college.update_college?email=${encodeURIComponent(userEmail)}`;
         const updateData = buildUpdatePayload();
-        response = await axios.put(url, updateData, { headers: { 'Content-Type': 'application/json' } });
+        response = await putCollege(updateData);
       } else {
         const payload = {
           college_name: basicInfo.college_name,
@@ -873,7 +938,7 @@ export default function CollegeOnboarding({
         response = await axios.post(
           `${BASE_URL}method/stridenex_app.api_stridenex_app.college.college.create_college`,
           payload,
-          { headers: { 'Content-Type': 'application/json' } }
+          { headers: collegeHeaders() }
         );
       }
 
@@ -892,8 +957,10 @@ export default function CollegeOnboarding({
       if (isSuccess) {
         if (!hasCreatedRecord) {
           setHasCreatedRecord(true);
-          const returnedName = response.data?.message?.name || response.data?.name || basicInfo.college_name;
-          setCreatedCollegeName(returnedName);
+          // Only a name the backend returned: a guess could match another college, and without one it uses the email
+          const body = response.data;
+          const returnedName = body?.message?.data?.name || body?.data?.name || body?.message?.name || body?.name;
+          if (typeof returnedName === "string") setCreatedCollegeName(returnedName);
         }
         if (typeof updateOnboardedFlag === "function") {
           updateOnboardedFlag("2");
@@ -952,11 +1019,9 @@ export default function CollegeOnboarding({
     setSuccess("");
 
     try {
-      const userEmail = localStorage.getItem("userEmail") || formData.email || "";
-      const url = `${BASE_URL}method/stridenex_app.api_stridenex_app.college.college.update_college?email=${encodeURIComponent(userEmail)}`;
       const updateData = buildUpdatePayload();
 
-      const response = await axios.put(url, updateData, { headers: { 'Content-Type': 'application/json' } });
+      const response = await putCollege(updateData);
 
       const internalStatus = response.data?.message?.status;
       const isSuccess = response.status === 200 && (
@@ -1031,10 +1096,6 @@ export default function CollegeOnboarding({
     setSuccess("");
     setError("");
     window.scrollTo({ top: 0, behavior: "smooth" });
-    const userEmail = localStorage.getItem("userEmail") || currentUser || formData.email || "";
-    if (userEmail) {
-      fetchCollegeData(userEmail);
-    }
   };
 
   const goToStep3 = () => {
@@ -1042,17 +1103,13 @@ export default function CollegeOnboarding({
     setSuccess("");
     setError("");
     window.scrollTo({ top: 0, behavior: "smooth" });
-    const userEmail = localStorage.getItem("userEmail") || currentUser || formData.email || "";
-    if (userEmail) {
-      fetchCollegeData(userEmail);
-    }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
 
-    if (!validateStep4()) {
-      const firstError = Object.values(fieldErrors)[0] || (addedCourses.length === 0 && selectedCourses.length === 0 ? "Please add at least one course" : "Please check required fields");
+    const firstError = validateStep4();
+    if (firstError) {
       setError(firstError);
       window.scrollTo({ top: 0, behavior: 'smooth' });
       return;
@@ -1063,11 +1120,10 @@ export default function CollegeOnboarding({
     setSuccess("");
 
     try {
-      const userEmail = localStorage.getItem("userEmail") || formData.email || "";
-      const url = `${BASE_URL}method/stridenex_app.api_stridenex_app.college.college.update_college?email=${encodeURIComponent(userEmail)}`;
+      const userEmail = collegeEmail();
       const updateData = buildUpdatePayload();
 
-      const response = await axios.put(url, updateData, { headers: { 'Content-Type': 'application/json' } });
+      const response = await putCollege(updateData);
 
       const internalStatus = response.data?.message?.status;
       const isSuccess = response.status === 200 && (
@@ -1426,6 +1482,20 @@ export default function CollegeOnboarding({
     );
   };
 
+  const markEdited = (data: Record<string, unknown>) => {
+    Object.keys(data)
+      .filter(field => data[field] !== formData[field as keyof typeof formData])
+      .forEach(field => editedFieldsRef.current.add(field));
+  };
+
+  /** A form reports all its fields on every change: only the edited one loses its error, and only once it isn't blank. */
+  const clearEditedErrors = (data: Record<string, unknown>) => {
+    const edited = Object.keys(data).filter(key =>
+      data[key] !== formData[key as keyof typeof formData] && String(data[key] ?? "").trim() !== ""
+    );
+    setFieldErrors(prev => Object.fromEntries(Object.entries(prev).filter(([key]) => !edited.includes(key))));
+  };
+
   const renderStep2 = () => {
     const step2Fields: FormField[] = [
       {
@@ -1499,11 +1569,8 @@ export default function CollegeOnboarding({
           errors={fieldErrors}
           onChange={(data) => {
             setFormData(prev => ({ ...prev, ...data }));
-            // data holds every field: only the edited one loses its error, and only once it isn't blank
-            const edited = Object.keys(data).filter(key =>
-              data[key] !== formData[key as keyof typeof formData] && String(data[key] ?? "").trim() !== ""
-            );
-            setFieldErrors(prev => Object.fromEntries(Object.entries(prev).filter(([key]) => !edited.includes(key))));
+            markEdited(data);
+            clearEditedErrors(data);
             setError("");
           }}
         />
@@ -1552,7 +1619,7 @@ export default function CollegeOnboarding({
         label: "District",
         fieldtype: "Data",
         required: true,
-        placeholder: "Select District",
+        placeholder: formData.state ? "Select District" : "Select State first",
         layout: "half",
         apiEndpoint: `${BASE_URL}method/stridenex_app.api_stridenex_app.college.master.get_master_data`,
         apiParams: formData.state ? {
@@ -1573,10 +1640,10 @@ export default function CollegeOnboarding({
         label: "Taluka",
         fieldtype: "Data",
         required: true,
-        placeholder: "Select Taluka",
+        placeholder: formData.district ? "Select Taluka" : "Select District first",
         layout: "half",
         apiEndpoint: `${BASE_URL}method/stridenex_app.api_stridenex_app.college.master.get_master_data`,
-        apiParams: formData.state ? {
+        apiParams: formData.district ? {
           doctype: "Tahsil",
           fields: ["name", "tahsil_name"],
           filters: [["district", "=", formData.district]],
@@ -1586,17 +1653,18 @@ export default function CollegeOnboarding({
         mapOptions: (data) => data.map((tahsil: any) => ({
           value: tahsil.name,
           label: tahsil.name
-        }))
+        })),
+        disabled: !formData.district
       },
       {
         fieldname: "city",
         label: "City",
         fieldtype: "Data",
         required: true,
-        placeholder: "Select City",
+        placeholder: formData.tahsil ? "Select City" : "Select Taluka first",
         layout: "half",
         apiEndpoint: `${BASE_URL}method/stridenex_app.api_stridenex_app.college.master.get_master_data`,
-        apiParams: formData.state ? {
+        apiParams: formData.tahsil ? {
           doctype: "City",
           fields: ["name", "city_name"],
           filters: [["tahsil", "=", formData.tahsil]],
@@ -1606,7 +1674,8 @@ export default function CollegeOnboarding({
         mapOptions: (data) => data.map((city: any) => ({
           value: city.name,
           label: city.name
-        }))
+        })),
+        disabled: !formData.tahsil
       },
       {
         fieldname: "university",
@@ -1682,10 +1751,15 @@ export default function CollegeOnboarding({
           initialValues={formData}
           errors={fieldErrors}
           onChange={(data) => {
-            setFormData(prev => ({ ...prev, ...data }));
-            const updatedErrors = { ...fieldErrors };
-            Object.keys(data).forEach(key => delete updatedErrors[key]);
-            setFieldErrors(updatedErrors);
+            // A new parent makes the places chosen below it invalid. Compared with the values before this edit,
+            // because the form can report the same edit twice
+            const next = { ...data };
+            if (next.state !== formData.state) next.district = "";
+            if (next.district !== formData.district) next.tahsil = "";
+            if (next.tahsil !== formData.tahsil) next.city = "";
+            setFormData(prev => ({ ...prev, ...next }));
+            markEdited(next);
+            clearEditedErrors(data);
             setError("");
           }}
         />
@@ -1970,6 +2044,9 @@ export default function CollegeOnboarding({
               await fetchDesignations();
             }}
           />
+          {fieldErrors.contactPersons && (
+            <p role="alert" className="text-xs text-red-500 mt-2">{fieldErrors.contactPersons}</p>
+          )}
         </div>
 
         <div className="flex gap-3 pt-6">
@@ -1994,7 +2071,7 @@ export default function CollegeOnboarding({
       showSkip={true}
     >
       {success && <Alert variant="success" className="mb-4"><AlertDescription>{success}</AlertDescription></Alert>}
-      {error && <Alert variant="destructive" className="mb-4"><AlertDescription>{error}</AlertDescription></Alert>}
+      {error && <Alert variant="destructive" className="mb-4"><AlertDescription>{stripHtmlAndUnescape(displayMessage(error, "Something went wrong. Please try again."))}</AlertDescription></Alert>}
       <form onSubmit={handleSubmit}>
         {currentStep === 1 && renderStep1()}
         {currentStep === 2 && renderStep2()}
