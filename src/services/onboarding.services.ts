@@ -151,6 +151,42 @@ export const verifyEmailOTP = async (email: string, otp: string): Promise<any> =
     }
 };
 
+// Remembers a verified email in this browser: right after signup there are no API keys to ask the backend with
+const VERIFIED_EMAIL_KEY = "verifiedEmail";
+
+const sameEmail = (a: unknown, b: unknown) =>
+  typeof a === "string" && typeof b === "string" && a.trim() !== "" && a.trim().toLowerCase() === b.trim().toLowerCase();
+
+export const rememberEmailVerified = (email: string, verified: boolean) => {
+  if (verified) localStorage.setItem(VERIFIED_EMAIL_KEY, email);
+  else localStorage.removeItem(VERIFIED_EMAIL_KEY);
+};
+
+/** The signed-in user's saved verification progress, or null when it can't be loaded. */
+export const getContactVerificationStatus = async (): Promise<{ email?: string; emailVerified: boolean } | null> => {
+  try {
+    const res = await apiService.get(
+      `method/stridenex_app.api_stridenex_app.app.get_contact_verification_status`,
+      { timeout: 8000 }
+    );
+    const status = res?.data ?? res?.message?.data ?? res?.message;
+    if (typeof status?.email_verified !== "boolean" && typeof status?.email_verified !== "number") return null;
+    return { email: status.email, emailVerified: Boolean(status.email_verified) };
+  } catch {
+    return null;
+  }
+};
+
+/** Whether this email was verified before. The backend decides; this browser's note is for when it can't be asked. */
+export const isEmailAlreadyVerified = async (email: string, signedIn: boolean): Promise<boolean> => {
+  const status = signedIn ? await getContactVerificationStatus() : null;
+  if (status && (!status.email || sameEmail(status.email, email))) {
+    rememberEmailVerified(email, status.emailVerified);
+    return status.emailVerified;
+  }
+  return sameEmail(localStorage.getItem(VERIFIED_EMAIL_KEY), email);
+};
+
 /** Used until the backend's limits are known, and when they can't be loaded. */
 export const DEFAULT_STUDENT_LIMITS = { maxSkills: 15, maxCareerInterests: 3 };
 

@@ -9,6 +9,8 @@ interface OnboardingLayoutProps {
   children: React.ReactNode;
   currentStep: number;
   totalSteps: number;
+  /** How much of the current step is done, from 0 to 1. */
+  stepProgress?: number;
   title: string;
   description: string;
   onSkip?: () => void;
@@ -21,6 +23,7 @@ export default function OnboardingLayout({
   children,
   currentStep,
   totalSteps,
+  stepProgress = 0,
   title,
   description,
   onSkip,
@@ -32,7 +35,7 @@ export default function OnboardingLayout({
 
   const getStepCompletion = () => {
     if (totalSteps <= 0) return 0;
-    return Math.round(((currentStep - 1) / totalSteps) * 100);
+    return Math.round(((currentStep - 1 + stepProgress) / totalSteps) * 100);
   };
 
   return (

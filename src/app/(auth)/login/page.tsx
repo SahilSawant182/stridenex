@@ -3,7 +3,7 @@
 import { Suspense, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { motion, AnimatePresence } from "framer-motion";
-import { X, AlertCircle, Check, Eye, EyeOff, Mail, Lock, ArrowRight, RotateCw } from "lucide-react";
+import { X, AlertCircle, Check, Info, Eye, EyeOff, Mail, Lock, ArrowRight, RotateCw } from "lucide-react";
 import DynamicForm from "@/components/forms/DynamicForm";
 import { FormField } from "@/types/doctypes.types";
 import { useAuth } from "@/context/AuthContext";
@@ -14,7 +14,7 @@ import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
 import AuthLayout from "../AuthLayout";
 import { validateLoginForm } from "@/lib/validators";
-import { sendEmailOTP, verifyEmailOTP } from "@/services/onboarding.services";
+import { rememberEmailVerified, sendEmailOTP, verifyEmailOTP } from "@/services/onboarding.services";
 import { apiService } from "@/services/api.services";
 
 /**
@@ -53,9 +53,20 @@ export interface OperationalProfile {
   plan_message: string | null;
 }
 
-/** Onboarding sends people here with ?message=session_expired when it no longer knows who they are. */
-function SessionExpiredNotice() {
-  if (useSearchParams().get("message") !== "session_expired") return null;
+/** Onboarding sends people here with ?message=..., which says why they have to sign in. */
+function OnboardingNotice() {
+  const message = useSearchParams().get("message");
+  if (message === "verification_required") {
+    return (
+      <div role="status" className="bg-blue-50 border border-blue-200 rounded-lg p-3.5 flex items-center gap-3">
+        <Info className="w-5 h-5 flex-shrink-0 text-blue-600" aria-hidden="true" />
+        <p className="text-blue-800 text-sm font-medium">
+          Contact verification is required to activate your account. Sign in to resume where you left off.
+        </p>
+      </div>
+    );
+  }
+  if (message !== "session_expired") return null;
   return (
     <div role="alert" className="bg-amber-50 border border-amber-200 rounded-lg p-3.5 flex items-center gap-3">
       <AlertCircle className="w-5 h-5 flex-shrink-0 text-amber-600" aria-hidden="true" />
@@ -344,6 +355,8 @@ export default function LoginPage() {
             userRole = "student";
           }
         }
+
+        if (typeof data.email_verified === "boolean") rememberEmailVerified(email, data.email_verified);
 
         /**
          * Persist auth — navigation is intentionally NOT triggered here.
@@ -635,7 +648,7 @@ export default function LoginPage() {
         }}
       >
         <Suspense fallback={null}>
-          <SessionExpiredNotice />
+          <OnboardingNotice />
         </Suspense>
 
         {successBanner && (
