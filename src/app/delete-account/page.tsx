@@ -11,6 +11,7 @@ import {
   Info,
   Lock,
   Mail,
+  Phone,
   ShieldAlert,
   ShieldCheck,
   Trash2,
@@ -23,7 +24,18 @@ import {
   verifyWebDeletionOtp,
 } from "@/services/onboarding.services";
 
+type VerificationChannel = "email" | "mobile";
+
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const MOBILE_PATTERN = /^\d{10}$/;
+
+function normalizeMobileInput(raw: string): string {
+  const digits = raw.replace(/\D/g, "");
+  if (digits.length > 10 && digits.startsWith("91")) {
+    return digits.slice(-10);
+  }
+  return digits.slice(0, 10);
+}
 
 const DELETION_REASONS = [
   "No longer using StrideNex",
@@ -33,11 +45,15 @@ const DELETION_REASONS = [
   "Technical issues or missing features",
 ];
 
-function extractErrorText(error: any, fallback: string): string {
+function extractErrorText(error: unknown, fallback: string): string {
+  const errObj = error as {
+    response?: { data?: { message?: string | { message?: string } } };
+    message?: string;
+  } | null;
+  const nestedMsg = errObj?.response?.data?.message;
   const raw =
-    error?.response?.data?.message?.message ||
-    error?.response?.data?.message ||
-    error?.message ||
+    (typeof nestedMsg === "object" ? nestedMsg?.message : nestedMsg) ||
+    errObj?.message ||
     fallback;
   if (typeof raw === "string" && raw.trim()) {
     return raw.replace(/<[^>]*>/g, "").trim();
@@ -54,7 +70,7 @@ function formatNestedValue(val: unknown): string {
     return val.map(formatNestedValue).filter(Boolean).join(", ");
   }
   if (typeof val === "object") {
-    const obj = val as Record<string, any>;
+    const obj = val as Record<string, unknown>;
     const direct =
       obj.message ||
       obj.description ||
@@ -90,7 +106,7 @@ function normalizeDisplayItems(value: unknown): string[] {
     return value.map(formatNestedValue).filter(Boolean);
   }
   if (typeof value === "object") {
-    return Object.entries(value as Record<string, any>)
+    return Object.entries(value as Record<string, unknown>)
       .map(([k, v]) => {
         const label = k.replace(/_/g, " ");
         if (v == null || v === false || v === "") return "";
@@ -117,9 +133,15 @@ function formatCountdown(totalSeconds: number): string {
 }
 
 export default function DeleteAccountPage() {
+  const [channel, setChannel] = useState<VerificationChannel>("email");
+
   const [email, setEmail] = useState("");
   const [emailTouched, setEmailTouched] = useState(false);
   const [emailError, setEmailError] = useState("");
+
+  const [mobileNo, setMobileNo] = useState("");
+  const [mobileTouched, setMobileTouched] = useState(false);
+  const [mobileError, setMobileError] = useState("");
 
   const [otp, setOtp] = useState("");
   const [otpTouched, setOtpTouched] = useState(false);
@@ -150,10 +172,27 @@ export default function DeleteAccountPage() {
   const [deleting, setDeleting] = useState(false);
   const [deletionReceipt, setDeletionReceipt] = useState<{
     message: string;
-    receipt: any;
+    receipt: {
+      deleted_at?: string;
+      user_types?: string[];
+      deleted_summary?: Record<string, unknown>;
+      retained_summary?: Record<string, unknown>;
+      retention_policy_note?: string;
+      [key: string]: unknown;
+    };
   } | null>(null);
 
   const confirmDialogRef = useRef<HTMLDialogElement>(null);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    const appParam = params.get("app")?.toLowerCase();
+    const modeParam = params.get("mode")?.toLowerCase();
+    if (appParam === "blue" || modeParam === "mobile") {
+      setChannel("mobile");
+    }
+  }, []);
 
   useEffect(() => {
     if (resendCooldown <= 0) return;
@@ -188,20 +227,29 @@ export default function DeleteAccountPage() {
     return "";
   };
 
+  const validateMobileValue = (value: string): string => {
+    const cleaned = normalizeMobileInput(value);
+    if (!cleaned) return "Please enter your registered 10-digit mobile number.";
+    if (!MOBILE_PATTERN.test(cleaned)) {
+      return "Enter a valid 10-digit mobile number (for example, 9876543210).";
+    }
+    return "";
+  };
+
   const validateOtpValue = (value: string): string => {
     const trimmed = value.trim();
-    if (!trimmed) return "Please enter the 6-digit verification code sent to your email.";
+    if (!trimmed) {
+      return channel === "mobile"
+        ? "Please enter the 6-digit SMS verification code sent to your mobile number."
+        : "Please enter the 6-digit verification code sent to your email.";
+    }
     if (!/^\d{6}$/.test(trimmed)) {
       return "Enter the exact 6-digit numeric OTP.";
     }
     return "";
   };
 
-  const handleEmailChange = (value: string) => {
-    setEmail(value);
-    if (emailError && validateEmailValue(value) === "") {
-      setEmailError("");
-    }
+  const resetVerificationFlow = () => {
     if (otpSent || otpVerified || otp || deletionToken || preview || deletionReceipt) {
       setOtpSent(false);
       setOtpVerified(false);
@@ -219,6 +267,33 @@ export default function DeleteAccountPage() {
       setConfirmText("");
     }
     setStatusMessage(null);
+  };
+
+  const handleChannelChange = (nextChannel: VerificationChannel) => {
+    if (nextChannel === channel || deleting) return;
+    setChannel(nextChannel);
+    setEmailError("");
+    setEmailTouched(false);
+    setMobileError("");
+    setMobileTouched(false);
+    resetVerificationFlow();
+  };
+
+  const handleEmailChange = (value: string) => {
+    setEmail(value);
+    if (emailError && validateEmailValue(value) === "") {
+      setEmailError("");
+    }
+    resetVerificationFlow();
+  };
+
+  const handleMobileChange = (value: string) => {
+    const cleaned = normalizeMobileInput(value);
+    setMobileNo(cleaned);
+    if (mobileError && validateMobileValue(cleaned) === "") {
+      setMobileError("");
+    }
+    resetVerificationFlow();
   };
 
   const handleOtpChange = (value: string) => {
@@ -239,15 +314,27 @@ export default function DeleteAccountPage() {
 
   const handleSendOtp = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
-    setEmailTouched(true);
-    const err = validateEmailValue(email);
-    setEmailError(err);
-    if (err) {
-      setStatusMessage({ type: "error", text: err });
-      return;
+    const cleanEmail = email.trim().toLowerCase();
+    const cleanMobile = normalizeMobileInput(mobileNo);
+
+    if (channel === "email") {
+      setEmailTouched(true);
+      const err = validateEmailValue(email);
+      setEmailError(err);
+      if (err) {
+        setStatusMessage({ type: "error", text: err });
+        return;
+      }
+    } else {
+      setMobileTouched(true);
+      const err = validateMobileValue(cleanMobile);
+      setMobileError(err);
+      if (err) {
+        setStatusMessage({ type: "error", text: err });
+        return;
+      }
     }
 
-    const cleanEmail = email.trim().toLowerCase();
     setSendingOtp(true);
     setStatusMessage(null);
     setOtpVerified(false);
@@ -263,27 +350,35 @@ export default function DeleteAccountPage() {
     setDeletionReceipt(null);
 
     try {
-      const response = await requestWebDeletionOtp(cleanEmail);
+      const response = await requestWebDeletionOtp(
+        channel === "mobile"
+          ? { mobile_no: cleanMobile }
+          : { email: cleanEmail }
+      );
       const expirySeconds =
         typeof response?.expires_in_seconds === "number" && response.expires_in_seconds > 0
           ? response.expires_in_seconds
           : typeof response?.expires_in_minutes === "number" && response.expires_in_minutes > 0
             ? response.expires_in_minutes * 60
             : 600;
+      const targetDisplay =
+        channel === "mobile" ? `+91 ${cleanMobile}` : cleanEmail;
       const sentMsg =
         response?.message ||
-        `Verification OTP sent to ${cleanEmail}.`;
+        `Verification OTP sent to ${targetDisplay}.`;
       setOtpSent(true);
       setResendCooldown(60);
       setOtpExpiresSecondsLeft(expirySeconds);
       setOtpSentBanner(sentMsg);
       setStatusMessage(null);
-    } catch (error: any) {
+    } catch (error: unknown) {
       setStatusMessage({
         type: "error",
         text: extractErrorText(
           error,
-          "Failed to send verification code. Please check your email and try again."
+          channel === "mobile"
+            ? "Failed to send SMS verification code. Please check your mobile number and try again."
+            : "Failed to send verification code. Please check your email and try again."
         ),
       });
     } finally {
@@ -293,25 +388,40 @@ export default function DeleteAccountPage() {
 
   const handleVerifyOtp = async (e: React.FormEvent) => {
     e.preventDefault();
-    setEmailTouched(true);
     setOtpTouched(true);
 
-    const emailErr = validateEmailValue(email);
+    const cleanEmail = email.trim().toLowerCase();
+    const cleanMobile = normalizeMobileInput(mobileNo);
+
+    let idErr = "";
+    if (channel === "email") {
+      setEmailTouched(true);
+      idErr = validateEmailValue(email);
+      setEmailError(idErr);
+    } else {
+      setMobileTouched(true);
+      idErr = validateMobileValue(cleanMobile);
+      setMobileError(idErr);
+    }
+
     const codeErr = validateOtpValue(otp);
-    setEmailError(emailErr);
     setOtpError(codeErr);
 
-    if (emailErr || codeErr) {
-      setStatusMessage({ type: "error", text: emailErr || codeErr });
+    if (idErr || codeErr) {
+      setStatusMessage({ type: "error", text: idErr || codeErr });
       return;
     }
 
-    const cleanEmail = email.trim().toLowerCase();
     setVerifyingOtp(true);
     setStatusMessage(null);
 
     try {
-      const response = await verifyWebDeletionOtp(cleanEmail, otp.trim());
+      const response = await verifyWebDeletionOtp(
+        channel === "mobile"
+          ? { mobile_no: cleanMobile }
+          : { email: cleanEmail },
+        otp.trim()
+      );
       if (!response?.success || !response?.deletion_token) {
         throw new Error(response?.message || "Invalid or expired OTP.");
       }
@@ -343,12 +453,12 @@ export default function DeleteAccountPage() {
         setStatusMessage({
           type: "error",
           text:
-            "Email verified, but your account currently has deletion blockers that must be resolved before deleting.",
+            "Identity verified, but your account currently has deletion blockers that must be resolved before deleting.",
         });
       } else {
         setStatusMessage(null);
       }
-    } catch (error: any) {
+    } catch (error: unknown) {
       const failureMsg = extractErrorText(
         error,
         "OTP verification failed. Please check the 6-digit code and retry."
@@ -433,13 +543,22 @@ export default function DeleteAccountPage() {
     setStatusMessage(null);
 
     try {
-      const cleanEmail = email.trim().toLowerCase();
-      const res = await confirmAccountDeletion({
-        email: cleanEmail,
-        deletion_token: deletionToken,
-        confirm_text: "DELETE",
-        reason: reason || undefined,
-      });
+      const payload =
+        channel === "mobile"
+          ? {
+              mobile_no: normalizeMobileInput(mobileNo),
+              deletion_token: deletionToken,
+              confirm_text: "DELETE",
+              reason: reason || undefined,
+            }
+          : {
+              email: email.trim().toLowerCase(),
+              deletion_token: deletionToken,
+              confirm_text: "DELETE",
+              reason: reason || undefined,
+            };
+
+      const res = await confirmAccountDeletion(payload);
 
       closeConfirmDialog();
 
@@ -462,7 +581,7 @@ export default function DeleteAccountPage() {
         type: "success",
         text: successMsg,
       });
-    } catch (error: any) {
+    } catch (error: unknown) {
       closeConfirmDialog();
       setStatusMessage({
         type: "error",
@@ -475,6 +594,11 @@ export default function DeleteAccountPage() {
       setDeleting(false);
     }
   };
+
+  const activeIdentifier =
+    channel === "mobile"
+      ? `+91 ${normalizeMobileInput(mobileNo)}`
+      : email.trim().toLowerCase();
 
   const currentStep = deletionReceipt ? 3 : otpVerified ? 3 : otpSent ? 2 : 1;
 
@@ -496,9 +620,9 @@ export default function DeleteAccountPage() {
                 Delete Your StrideNex Account
               </h1>
               <p className="text-xl text-white/85 max-w-3xl leading-relaxed">
-                Verify your registered email address with a 6-digit one-time
-                password (OTP), review your personalized data removal preview,
-                and confirm permanent deletion.
+                Verify your registered email address or mobile number with a
+                6-digit OTP, review your personalized data removal preview, and
+                confirm permanent deletion.
               </p>
             </div>
             <div className="flex flex-wrap gap-3 text-xs font-semibold shrink-0">
@@ -508,7 +632,7 @@ export default function DeleteAccountPage() {
               </span>
               <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/15 border border-white/25 text-white">
                 <Mail className="w-4 h-4 text-accent-light" />
-                6-Digit Email OTP Verified
+                6-Digit Email / SMS OTP
               </span>
             </div>
           </div>
@@ -557,7 +681,9 @@ export default function DeleteAccountPage() {
                       {preview.user?.full_name || "Verified Account"}
                     </h3>
                     <p className="text-xs text-slate-600">
-                      {preview.user?.email || email.trim().toLowerCase()}
+                      {[preview.user?.email, preview.user?.mobile_no]
+                        .filter(Boolean)
+                        .join(" • ") || activeIdentifier}
                     </p>
                   </div>
                 </div>
@@ -641,9 +767,9 @@ export default function DeleteAccountPage() {
               </h3>
               <p className="text-sm md:text-base mb-3 leading-relaxed">
                 Completing account deletion scrubs and removes access across all
-                StrideNex platforms (Web Portal and Mobile App for Student,
-                College, Industry, Mentor, Entrepreneur, and Partner accounts),
-                including:
+                StrideNex platforms (StrideNex Web Portal, Mobile App, and
+                StrideNex Blue across Student, College, Industry, Mentor,
+                Entrepreneur, Partner, and Worker accounts), including:
               </p>
               <ul className="space-y-2 text-sm md:text-base list-disc pl-5 text-slate-600">
                 <li>
@@ -725,10 +851,12 @@ export default function DeleteAccountPage() {
                 5. Identity Verification &amp; Support
               </h3>
               <p className="text-sm md:text-base leading-relaxed text-slate-600">
-                You must verify ownership of your registered email address via a
-                6-digit OTP (10-minute expiry). Administrator and System Manager
-                accounts are protected against self-service deletion. Need help?
-                Contact{" "}
+                You must verify ownership of your registered email address or
+                mobile number via a 6-digit OTP (10-minute expiry). Any user
+                with a registered email can verify via Email Address, or verify
+                via Mobile Number if registered with a mobile number.
+                Administrator and System Manager accounts are protected against
+                self-service deletion. Need help? Contact{" "}
                 <a
                   href="mailto:info@stridenex.ai"
                   className="text-accent font-semibold hover:underline"
@@ -755,14 +883,16 @@ export default function DeleteAccountPage() {
                 </div>
                 <div>
                   <h2 className="text-lg font-bold">
-                    Verify Email &amp; Delete Account
+                    Verify Identity &amp; Delete Account
                   </h2>
                   <p className="text-xs text-slate-300 mt-0.5">
                     Step {currentStep} of 3:{" "}
                     {deletionReceipt
                       ? "Account Deleted"
                       : currentStep === 1
-                        ? "Enter Email ID"
+                        ? channel === "mobile"
+                          ? "Enter Mobile Number"
+                          : "Enter Email ID"
                         : currentStep === 2
                           ? "Verify 6-Digit OTP"
                           : "Confirm Account Deletion"}
@@ -781,7 +911,7 @@ export default function DeleteAccountPage() {
                       : "bg-white/10 border-white/25 text-white"
                   }`}
                 >
-                  1. Email
+                  1. {channel === "mobile" ? "Mobile" : "Email"}
                 </li>
                 <li
                   className={`rounded-lg px-2.5 py-2 text-center border ${
@@ -809,94 +939,214 @@ export default function DeleteAccountPage() {
             <div className="p-6 space-y-6">
               {!deletionReceipt ? (
                 <>
-                  {/* Step 1: Email Entry + Request OTP */}
+                  {/* Channel Selector: Email Address vs Mobile Number */}
+                  <fieldset className="space-y-2">
+                    <legend className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                      Verify Account Using
+                    </legend>
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        aria-pressed={channel === "email"}
+                        onClick={() => handleChannelChange("email")}
+                        disabled={deleting}
+                        className={`min-h-[44px] px-3 py-2 rounded-xl border text-xs font-semibold flex items-center justify-center gap-2 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-royal/40 ${
+                          channel === "email"
+                            ? "bg-navy text-white border-navy shadow-sm"
+                            : "bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100"
+                        }`}
+                      >
+                        <Mail className="w-4 h-4 shrink-0" aria-hidden="true" />
+                        <span>Email Address</span>
+                      </button>
+                      <button
+                        type="button"
+                        aria-pressed={channel === "mobile"}
+                        onClick={() => handleChannelChange("mobile")}
+                        disabled={deleting}
+                        className={`min-h-[44px] px-3 py-2 rounded-xl border text-xs font-semibold flex items-center justify-center gap-2 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-royal/40 ${
+                          channel === "mobile"
+                            ? "bg-navy text-white border-navy shadow-sm"
+                            : "bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100"
+                        }`}
+                      >
+                        <Phone className="w-4 h-4 shrink-0" aria-hidden="true" />
+                        <span>Mobile Number</span>
+                      </button>
+                    </div>
+                  </fieldset>
+
+                  {/* Step 1: Email or Mobile Entry + Request OTP */}
                   <form onSubmit={handleSendOtp} noValidate className="space-y-3">
-                    <div>
-                      <label
-                        htmlFor="delete-email"
-                        className="block text-sm font-semibold text-navy mb-1"
-                      >
-                        Registered Email ID <span className="text-red-600">*</span>
-                      </label>
-                      <p
-                        id="delete-email-hint"
-                        className="text-xs text-slate-500 mb-2"
-                      >
-                        Enter the email address linked to your StrideNex account.
-                      </p>
-                      <div className="flex flex-col sm:flex-row gap-2.5">
-                        <input
-                          id="delete-email"
-                          name="email"
-                          type="email"
-                          autoComplete="email"
-                          autoCorrect="off"
-                          autoCapitalize="none"
-                          spellCheck={false}
-                          required
-                          aria-describedby={
-                            emailError && emailTouched
-                              ? "delete-email-hint delete-email-error"
-                              : "delete-email-hint"
-                          }
-                          aria-invalid={
-                            emailTouched && Boolean(emailError) ? "true" : "false"
-                          }
-                          value={email}
-                          onChange={(e) => handleEmailChange(e.target.value)}
-                          onBlur={() => {
-                            setEmailTouched(true);
-                            setEmailError(validateEmailValue(email));
-                          }}
-                          placeholder="you@example.com"
-                          disabled={deleting}
-                          className={`flex-1 min-h-[48px] px-3.5 rounded-xl border text-sm text-slate-900 bg-white placeholder:text-slate-400 focus:outline-none focus-visible:ring-2 ${
-                            emailTouched && emailError
-                              ? "border-red-500 focus-visible:ring-red-500/40"
-                              : otpVerified
-                                ? "border-emerald-500 bg-emerald-50/40 focus-visible:ring-emerald-500/40"
-                                : "border-slate-300 focus-visible:ring-royal/40"
-                          }`}
-                        />
-                        <button
-                          type="submit"
-                          disabled={sendingOtp || deleting || resendCooldown > 0}
-                          className="min-h-[48px] px-4 rounded-xl bg-navy hover:bg-royal text-white text-sm font-semibold transition-colors disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-navy"
+                    {channel === "email" ? (
+                      <div>
+                        <label
+                          htmlFor="delete-email"
+                          className="block text-sm font-semibold text-navy mb-1"
                         >
-                          {sendingOtp
-                            ? "Sending..."
-                            : otpSent
-                              ? resendCooldown > 0
-                                ? `Resend (${resendCooldown}s)`
-                                : "Resend OTP"
-                              : "Send OTP"}
-                        </button>
-                      </div>
-                  {emailTouched && emailError ? (
-                    <p
-                      id="delete-email-error"
-                      className="text-xs font-medium text-red-600 mt-1.5"
-                    >
-                      {emailError}
-                    </p>
-                  ) : null}
-                  <div aria-live="polite">
-                    {otpSent && otpSentBanner && !otpVerified ? (
-                      <div className="mt-2.5 rounded-xl bg-emerald-50 border border-emerald-200 px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs text-emerald-900">
-                        <div className="flex items-center gap-2 min-w-0">
-                          <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" aria-hidden="true" />
-                          <span className="font-semibold">{otpSentBanner}</span>
+                          Registered Email ID <span className="text-red-600">*</span>
+                        </label>
+                        <p
+                          id="delete-email-hint"
+                          className="text-xs text-slate-500 mb-2"
+                        >
+                          Enter your registered email address (works for both
+                          StrideNex and StrideNex Blue accounts).
+                        </p>
+                        <div className="flex flex-col sm:flex-row gap-2.5">
+                          <input
+                            id="delete-email"
+                            name="email"
+                            type="email"
+                            autoComplete="email"
+                            autoCorrect="off"
+                            autoCapitalize="none"
+                            spellCheck={false}
+                            required
+                            aria-describedby={
+                              emailError && emailTouched
+                                ? "delete-email-hint delete-email-error"
+                                : "delete-email-hint"
+                            }
+                            aria-invalid={
+                              emailTouched && Boolean(emailError) ? "true" : "false"
+                            }
+                            value={email}
+                            onChange={(e) => handleEmailChange(e.target.value)}
+                            onBlur={() => {
+                              setEmailTouched(true);
+                              setEmailError(validateEmailValue(email));
+                            }}
+                            placeholder="you@example.com"
+                            disabled={deleting}
+                            className={`flex-1 min-h-[48px] px-3.5 rounded-xl border text-sm text-slate-900 bg-white placeholder:text-slate-400 focus:outline-none focus-visible:ring-2 ${
+                              emailTouched && emailError
+                                ? "border-red-500 focus-visible:ring-red-500/40"
+                                : otpVerified
+                                  ? "border-emerald-500 bg-emerald-50/40 focus-visible:ring-emerald-500/40"
+                                  : "border-slate-300 focus-visible:ring-royal/40"
+                            }`}
+                          />
+                          <button
+                            type="submit"
+                            disabled={sendingOtp || deleting || resendCooldown > 0}
+                            className="min-h-[48px] px-4 rounded-xl bg-navy hover:bg-royal text-white text-sm font-semibold transition-colors disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-navy"
+                          >
+                            {sendingOtp
+                              ? "Sending..."
+                              : otpSent
+                                ? resendCooldown > 0
+                                  ? `Resend (${resendCooldown}s)`
+                                  : "Resend OTP"
+                                : "Send OTP"}
+                          </button>
                         </div>
-                        <span className="font-mono font-bold text-emerald-800 shrink-0 bg-emerald-100 px-2 py-0.5 rounded-md">
-                          {otpExpiresSecondsLeft > 0
-                            ? `Expires ${formatCountdown(otpExpiresSecondsLeft)}`
-                            : "OTP Expired"}
-                        </span>
+                        {emailTouched && emailError ? (
+                          <p
+                            id="delete-email-error"
+                            className="text-xs font-medium text-red-600 mt-1.5"
+                          >
+                            {emailError}
+                          </p>
+                        ) : null}
                       </div>
-                    ) : null}
-                  </div>
-                </div>
-              </form>
+                    ) : (
+                      <div>
+                        <label
+                          htmlFor="delete-mobile"
+                          className="block text-sm font-semibold text-navy mb-1"
+                        >
+                          Registered Mobile Number <span className="text-red-600">*</span>
+                        </label>
+                        <p
+                          id="delete-mobile-hint"
+                          className="text-xs text-slate-500 mb-2"
+                        >
+                          Enter your registered 10-digit mobile number to
+                          receive a 6-digit SMS OTP.
+                        </p>
+                        <div className="flex flex-col sm:flex-row gap-2.5">
+                          <div
+                            className={`flex flex-1 items-center rounded-xl border bg-white overflow-hidden focus-within:ring-2 ${
+                              mobileTouched && mobileError
+                                ? "border-red-500 focus-within:ring-red-500/40"
+                                : otpVerified
+                                  ? "border-emerald-500 bg-emerald-50/40 focus-within:ring-emerald-500/40"
+                                  : "border-slate-300 focus-within:ring-royal/40"
+                            }`}
+                          >
+                            <span className="px-3 text-sm font-bold text-slate-700 bg-slate-50 border-r border-slate-200 self-stretch flex items-center select-none">
+                              +91
+                            </span>
+                            <input
+                              id="delete-mobile"
+                              name="mobile_no"
+                              type="tel"
+                              inputMode="numeric"
+                              autoComplete="tel-national"
+                              pattern="[0-9]{10}"
+                              maxLength={10}
+                              required
+                              aria-describedby={
+                                mobileError && mobileTouched
+                                  ? "delete-mobile-hint delete-mobile-error"
+                                  : "delete-mobile-hint"
+                              }
+                              aria-invalid={
+                                mobileTouched && Boolean(mobileError) ? "true" : "false"
+                              }
+                              value={mobileNo}
+                              onChange={(e) => handleMobileChange(e.target.value)}
+                              onBlur={() => {
+                                setMobileTouched(true);
+                                setMobileError(validateMobileValue(mobileNo));
+                              }}
+                              placeholder="9876543210"
+                              disabled={deleting}
+                              className="flex-1 min-h-[48px] px-3.5 text-sm font-mono tracking-wide text-slate-900 bg-transparent placeholder:font-sans placeholder:tracking-normal placeholder:text-slate-400 focus:outline-none"
+                            />
+                          </div>
+                          <button
+                            type="submit"
+                            disabled={sendingOtp || deleting || resendCooldown > 0}
+                            className="min-h-[48px] px-4 rounded-xl bg-navy hover:bg-royal text-white text-sm font-semibold transition-colors disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-navy"
+                          >
+                            {sendingOtp
+                              ? "Sending..."
+                              : otpSent
+                                ? resendCooldown > 0
+                                  ? `Resend (${resendCooldown}s)`
+                                  : "Resend OTP"
+                                : "Send OTP"}
+                          </button>
+                        </div>
+                        {mobileTouched && mobileError ? (
+                          <p
+                            id="delete-mobile-error"
+                            className="text-xs font-medium text-red-600 mt-1.5"
+                          >
+                            {mobileError}
+                          </p>
+                        ) : null}
+                      </div>
+                    )}
+
+                    <div aria-live="polite">
+                      {otpSent && otpSentBanner && !otpVerified ? (
+                        <div className="mt-2.5 rounded-xl bg-emerald-50 border border-emerald-200 px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs text-emerald-900">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" aria-hidden="true" />
+                            <span className="font-semibold">{otpSentBanner}</span>
+                          </div>
+                          <span className="font-mono font-bold text-emerald-800 shrink-0 bg-emerald-100 px-2 py-0.5 rounded-md">
+                            {otpExpiresSecondsLeft > 0
+                              ? `Expires ${formatCountdown(otpExpiresSecondsLeft)}`
+                              : "OTP Expired"}
+                          </span>
+                        </div>
+                      ) : null}
+                    </div>
+                  </form>
 
                   {/* Step 2: Single 6-Digit Numeric OTP Input */}
                   <form
@@ -929,8 +1179,12 @@ export default function DeleteAccountPage() {
                     </div>
                     <p id="delete-otp-hint" className="text-xs text-slate-500">
                       {otpSent
-                        ? "Enter the 6-digit numeric code sent to your email (expires in 10 minutes)."
-                        : "Send an OTP to your email address first to unlock verification."}
+                        ? channel === "mobile"
+                          ? "Enter the 6-digit numeric SMS OTP sent to your mobile number (expires in 10 minutes)."
+                          : "Enter the 6-digit numeric code sent to your email (expires in 10 minutes)."
+                        : channel === "mobile"
+                          ? "Send an SMS OTP to your mobile number first to unlock verification."
+                          : "Send an OTP to your email address first to unlock verification."}
                     </p>
                     <div className="flex flex-col sm:flex-row gap-2.5">
                       <input
@@ -1084,7 +1338,7 @@ export default function DeleteAccountPage() {
                       <p className="text-xs text-slate-500 text-center flex items-center justify-center gap-1.5">
                         <Clock className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                         <span>
-                          Button activates once your Email OTP is verified and
+                          Button activates once your {channel === "mobile" ? "Mobile SMS OTP" : "Email OTP"} is verified and
                           terms are checked.
                         </span>
                       </p>
@@ -1147,7 +1401,7 @@ export default function DeleteAccountPage() {
                                   {Object.entries(
                                     deletionReceipt.receipt.deleted_summary as Record<
                                       string,
-                                      any
+                                      unknown
                                     >
                                   )
                                     .filter(([, count]) => Number(count) > 0)
@@ -1162,7 +1416,7 @@ export default function DeleteAccountPage() {
                                   {Object.values(
                                     deletionReceipt.receipt.deleted_summary as Record<
                                       string,
-                                      any
+                                      unknown
                                     >
                                   ).every((count) => Number(count) === 0) && (
                                     <span className="text-slate-500">
@@ -1178,7 +1432,7 @@ export default function DeleteAccountPage() {
                             Object.values(
                               deletionReceipt.receipt.retained_summary as Record<
                                 string,
-                                any
+                                unknown
                               >
                             ).some((count) => Number(count) > 0) && (
                               <div className="pt-2 border-t border-slate-100">
@@ -1188,7 +1442,7 @@ export default function DeleteAccountPage() {
                                 <div className="flex flex-wrap gap-1.5">
                                   {Object.entries(
                                     deletionReceipt.receipt
-                                      .retained_summary as Record<string, any>
+                                      .retained_summary as Record<string, unknown>
                                   )
                                     .filter(([, count]) => Number(count) > 0)
                                     .map(([key, count]) => (
@@ -1297,7 +1551,7 @@ export default function DeleteAccountPage() {
               You are about to permanently delete the StrideNex account
               registered to{" "}
               <strong className="text-slate-900 break-all">
-                {email.trim().toLowerCase()}
+                {activeIdentifier}
               </strong>
               . Upcoming sessions will be cancelled, active billing packages will
               expire, and all sessions and API keys will be revoked immediately.

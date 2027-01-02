@@ -218,6 +218,7 @@ export const createStudent = async (payload: CreateStudentPayload) => {
 
 export interface AccountDeletionUser {
   email?: string;
+  mobile_no?: string;
   full_name?: string;
   user_types?: string[];
 }
@@ -225,10 +226,10 @@ export interface AccountDeletionUser {
 export interface AccountDeletionPreview {
   user?: AccountDeletionUser;
   can_delete: boolean;
-  blockers?: any[];
-  warnings?: any[];
-  will_be_deleted?: any;
-  will_be_retained?: any;
+  blockers?: unknown[];
+  warnings?: unknown[];
+  will_be_deleted?: unknown;
+  will_be_retained?: unknown;
 }
 
 export interface RequestWebDeletionOtpResponse {
@@ -236,6 +237,7 @@ export interface RequestWebDeletionOtpResponse {
   status?: number;
   message?: string;
   email?: string;
+  mobile_no?: string;
   expires_in_minutes?: number;
   expires_in_seconds?: number;
 }
@@ -246,6 +248,8 @@ export interface VerifyWebDeletionOtpResponse {
   deletion_token: string;
   expires_in_seconds?: number;
   expires_in_minutes?: number;
+  email?: string;
+  mobile_no?: string;
   preview: AccountDeletionPreview;
   message?: string;
 }
@@ -254,35 +258,43 @@ export interface ConfirmAccountDeletionPayload {
   confirm_text: string;
   reason?: string;
   email?: string;
+  mobile_no?: string;
   deletion_token?: string;
+}
+
+export interface AccountDeletionReceipt {
+  success?: boolean;
+  deleted_at?: string;
+  user_types?: string[];
+  deleted_summary?: Record<string, number | string>;
+  retained_summary?: Record<string, number | string>;
+  retention_policy_note?: string;
+  [key: string]: unknown;
 }
 
 export interface ConfirmAccountDeletionResponse {
   success?: boolean;
   status?: number;
   message?: string;
-  receipt?: any;
+  receipt?: AccountDeletionReceipt;
   deleted_at?: string;
-  [key: string]: any;
+  user_types?: string[];
+  deleted_summary?: Record<string, number | string>;
+  retained_summary?: Record<string, number | string>;
+  retention_policy_note?: string;
+  [key: string]: unknown;
 }
 
-const unwrapAccountDeletionPayload = (res: any) => {
+const isPlainObject = (val: unknown): val is Record<string, unknown> =>
+  Boolean(val) && typeof val === "object" && !Array.isArray(val);
+
+const unwrapAccountDeletionPayload = <T,>(res: unknown): T => {
   const level1 =
-    res &&
-    typeof res === "object" &&
-    res.message &&
-    typeof res.message === "object" &&
-    !Array.isArray(res.message)
+    isPlainObject(res) && isPlainObject(res.message)
       ? res.message
       : res;
 
-  if (
-    level1 &&
-    typeof level1 === "object" &&
-    level1.data &&
-    typeof level1.data === "object" &&
-    !Array.isArray(level1.data)
-  ) {
+  if (isPlainObject(level1) && isPlainObject(level1.data)) {
     return {
       ...level1.data,
       status: level1.status,
@@ -290,9 +302,9 @@ const unwrapAccountDeletionPayload = (res: any) => {
         typeof level1.message === "string"
           ? level1.message
           : level1.data.message,
-    };
+    } as T;
   }
-  return level1;
+  return level1 as T;
 };
 
 /** In-App Preview (Authenticated) */
@@ -304,25 +316,37 @@ export const getAccountDeletionPreview = async (): Promise<AccountDeletionPrevie
   return unwrapAccountDeletionPayload(response);
 };
 
-/** Web Link — Step 1: Request 6-digit OTP (Guest) */
+/** Web Link — Step 1: Request 6-digit OTP (Guest — Email or Mobile) */
 export const requestWebDeletionOtp = async (
-  email: string
+  target: string | { email?: string; mobile_no?: string }
 ): Promise<RequestWebDeletionOtpResponse> => {
+  const body =
+    typeof target === "string"
+      ? { email: target.trim().toLowerCase() }
+      : target.mobile_no?.trim()
+        ? { mobile_no: target.mobile_no.trim() }
+        : { email: (target.email || "").trim().toLowerCase() };
   const response = await apiService.post(
     "method/stridenex_app.api_stridenex_app.account_deletion.request_web_deletion_otp",
-    { email }
+    body
   );
   return unwrapAccountDeletionPayload(response);
 };
 
-/** Web Link — Step 2: Verify OTP & Get Preview (Guest) */
+/** Web Link — Step 2: Verify OTP & Get Preview (Guest — Email or Mobile) */
 export const verifyWebDeletionOtp = async (
-  email: string,
+  target: string | { email?: string; mobile_no?: string },
   otp: string
 ): Promise<VerifyWebDeletionOtpResponse> => {
+  const baseBody =
+    typeof target === "string"
+      ? { email: target.trim().toLowerCase() }
+      : target.mobile_no?.trim()
+        ? { mobile_no: target.mobile_no.trim() }
+        : { email: (target.email || "").trim().toLowerCase() };
   const response = await apiService.post(
     "method/stridenex_app.api_stridenex_app.account_deletion.verify_web_deletion_otp",
-    { email, otp }
+    { ...baseBody, otp: otp.trim() }
   );
   return unwrapAccountDeletionPayload(response);
 };
