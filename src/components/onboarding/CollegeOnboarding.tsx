@@ -4,6 +4,7 @@ import React, { useEffect, useState, useRef } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useAuth } from "@/context/AuthContext";
 import OnboardingLayout from "./OnboardingLayout";
+import { SessionCheck, useOnboardingSession } from "./onboardingSession";
 import { Button } from "@/components/ui/button";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import DynamicForm from "@/components/forms/DynamicForm";
@@ -73,6 +74,9 @@ type Step = 1 | 2 | 3 | 4;
 
 // Using BASE_URL from api.services
 
+// The backend refuses anything earlier as well
+const MIN_ESTABLISHMENT_YEAR = 1800;
+
 export default function CollegeOnboarding({
   onSubmit,
   onSkip
@@ -81,6 +85,7 @@ export default function CollegeOnboarding({
   const searchParams = useSearchParams();
   const isMobileSource = searchParams.get("source") === "mobile";
   const { apiKey, apiSecret, currentUser, isOnboarded, isInitialized, updateOnboardedFlag, logout } = useAuth();
+  const session = useOnboardingSession(isMobileSource ? "https://testwebstridenex.quantcloud.in/login" : "/login");
   const [currentStep, setCurrentStep] = useState<Step>(1);
   const [loading, setLoading] = useState(false);
   const [hasCreatedRecord, setHasCreatedRecord] = useState(false);
@@ -669,16 +674,33 @@ export default function CollegeOnboarding({
     return Object.keys(errors).length === 0;
   };
 
+  /** Step 2's text fields without surrounding spaces: what is validated is also what gets saved. */
+  const trimmedBasicInfo = () => {
+    const trim = (value: unknown) => String(value ?? "").trim();
+    return {
+      college_name: trim(formData.college_name),
+      trust__governing_body: trim(formData.trust__governing_body),
+      college_code: trim(formData.college_code),
+      email: trim(formData.email)
+    };
+  };
+
   const validateStep2 = (): boolean => {
     const errors: Record<string, string> = {};
+    const basicInfo = trimmedBasicInfo();
 
-    if (!formData.college_name) errors.college_name = "College name is required";
-    if (!formData.trust__governing_body) errors.trust__governing_body = "Trust / Governing body is required";
+    if (!basicInfo.college_name) errors.college_name = "College name is required";
+    if (!basicInfo.trust__governing_body) errors.trust__governing_body = "Trust / Governing body is required";
 
-    if (!formData.year_of_establishment) {
+    const establishedIn = String(formData.year_of_establishment ?? "").trim();
+    if (!establishedIn) {
       errors.year_of_establishment = "Year of establishment is required";
-    } else if (!/^\d{4}$/.test(formData.year_of_establishment)) {
+    } else if (!/^\d{4}$/.test(establishedIn)) {
       errors.year_of_establishment = "Please enter a valid 4-digit year";
+    } else if (Number(establishedIn) > new Date().getFullYear()) {
+      errors.year_of_establishment = "Year of establishment cannot be in the future";
+    } else if (Number(establishedIn) < MIN_ESTABLISHMENT_YEAR) {
+      errors.year_of_establishment = `Year of establishment cannot be earlier than ${MIN_ESTABLISHMENT_YEAR}`;
     }
 
     if (!formData.intake_capacity) {
@@ -687,12 +709,12 @@ export default function CollegeOnboarding({
       errors.intake_capacity = "Please enter a valid number";
     }
 
-    if (!formData.email) {
+    if (!basicInfo.email) {
       errors.email = "Email is required";
-    } else if (!/\S+@\S+\.\S+/.test(formData.email)) {
+    } else if (!/\S+@\S+\.\S+/.test(basicInfo.email)) {
       errors.email = "Please enter a valid email address";
     }
-    if (!formData.college_code) errors.college_code = "College code is required";
+    if (!basicInfo.college_code) errors.college_code = "College code is required";
 
     setFieldErrors(errors);
     return Object.keys(errors).length === 0;
@@ -770,14 +792,15 @@ export default function CollegeOnboarding({
       }
     });
     const formattedCourses = Array.from(mergedCoursesMap.values());
-    const userEmail = localStorage.getItem("userEmail") || formData.email;
+    const basicInfo = trimmedBasicInfo();
+    const userEmail = localStorage.getItem("userEmail")?.trim() || basicInfo.email;
 
     return {
-      college_name: formData.college_name,
+      college_name: basicInfo.college_name,
       email: userEmail,
-      college_code: formData.college_code || undefined,
+      college_code: basicInfo.college_code || undefined,
       year_of_establishment: formData.year_of_establishment ? parseInt(formData.year_of_establishment) : undefined,
-      trust__governing_body: formData.trust__governing_body,
+      trust__governing_body: basicInfo.trust__governing_body,
       intake_capacity: formData.intake_capacity ? parseInt(formData.intake_capacity) : undefined,
       country: formData.country || "India",
       state: formData.state || undefined,
@@ -810,8 +833,20 @@ export default function CollegeOnboarding({
     }
   };
 
+  /** Step 2 save errors: the backend's year check is shown under its field, anything else above the form. */
+  const showBasicInfoError = (message: unknown) => {
+    if (typeof message === "string" && /year of establishment/i.test(message)) {
+      setFieldErrors(prev => ({ ...prev, year_of_establishment: message }));
+      document.querySelector('[data-field="year_of_establishment"]')?.scrollIntoView({ behavior: "smooth", block: "center" });
+      return;
+    }
+    setError(message as string);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
   const handleContinueToStep3 = async () => {
     if (!validateStep2()) return;
+    const basicInfo = trimmedBasicInfo();
 
     setLoading(true);
     setError("");
@@ -826,11 +861,11 @@ export default function CollegeOnboarding({
         response = await axios.put(url, updateData, { headers: { 'Content-Type': 'application/json' } });
       } else {
         const payload = {
-          college_name: formData.college_name,
-          email: formData.email,
-          college_code: formData.college_code || undefined,
+          college_name: basicInfo.college_name,
+          email: basicInfo.email,
+          college_code: basicInfo.college_code || undefined,
           year_of_establishment: formData.year_of_establishment ? parseInt(formData.year_of_establishment) : undefined,
-          trust__governing_body: formData.trust__governing_body,
+          trust__governing_body: basicInfo.trust__governing_body,
           intake_capacity: formData.intake_capacity ? parseInt(formData.intake_capacity) : undefined,
           address_line_1: undefined,
           address_line_2: undefined
@@ -857,7 +892,7 @@ export default function CollegeOnboarding({
       if (isSuccess) {
         if (!hasCreatedRecord) {
           setHasCreatedRecord(true);
-          const returnedName = response.data?.message?.name || response.data?.name || formData.college_name;
+          const returnedName = response.data?.message?.name || response.data?.name || basicInfo.college_name;
           setCreatedCollegeName(returnedName);
         }
         if (typeof updateOnboardedFlag === "function") {
@@ -880,8 +915,7 @@ export default function CollegeOnboarding({
         } else {
           errorMsg = response.data?.message?.message || response.data?.message || errorMsg;
         }
-        setError(errorMsg);
-        window.scrollTo({ top: 0, behavior: 'smooth' });
+        showBasicInfoError(errorMsg);
       }
     } catch (err: any) {
       console.error("Error saving college data:", err);
@@ -904,8 +938,7 @@ export default function CollegeOnboarding({
           errorMessage = err?.message || errorMessage;
         }
       }
-      setError(errorMessage);
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      showBasicInfoError(errorMessage);
     } finally {
       setLoading(false);
     }
@@ -1052,8 +1085,8 @@ export default function CollegeOnboarding({
             data: {
               account_type: "Organization",
               role_type: "College Base",
-              company_name: formData.college_name,
-              abbr: formData.college_name ? formData.college_name.substring(0, 3).toUpperCase() : "CO",
+              company_name: updateData.college_name,
+              abbr: updateData.college_name ? updateData.college_name.substring(0, 3).toUpperCase() : "CO",
               gstin: formData.gst_number || "",
               email: userEmail,
               user_password: localStorage.getItem("userPassword") || "",
@@ -1466,9 +1499,11 @@ export default function CollegeOnboarding({
           errors={fieldErrors}
           onChange={(data) => {
             setFormData(prev => ({ ...prev, ...data }));
-            const updatedErrors = { ...fieldErrors };
-            Object.keys(data).forEach(key => delete updatedErrors[key]);
-            setFieldErrors(updatedErrors);
+            // data holds every field: only the edited one loses its error, and only once it isn't blank
+            const edited = Object.keys(data).filter(key =>
+              data[key] !== formData[key as keyof typeof formData] && String(data[key] ?? "").trim() !== ""
+            );
+            setFieldErrors(prev => Object.fromEntries(Object.entries(prev).filter(([key]) => !edited.includes(key))));
             setError("");
           }}
         />
@@ -1946,6 +1981,8 @@ export default function CollegeOnboarding({
       </div>
     );
   };
+
+  if (session !== "ready") return <SessionCheck session={session} />;
 
   return (
     <OnboardingLayout

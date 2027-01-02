@@ -4,6 +4,7 @@ import React, { useEffect, useState, useRef } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useAuth } from "@/context/AuthContext";
 import OnboardingLayout from "./OnboardingLayout";
+import { SessionCheck, useOnboardingSession } from "./onboardingSession";
 import { Button } from "@/components/ui/button";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { INVALID_MOBILE_MESSAGE, isValidMobile, validateEmail, validateRequired, withMobileError } from "@/lib/validators";
@@ -96,6 +97,7 @@ export default function MentorOnboarding({
   const searchParams = useSearchParams();
   const isMobileSource = searchParams.get("source") === "mobile";
   const { isOnboarded, isInitialized, currentUser, updateOnboardedFlag, logout } = useAuth();
+  const session = useOnboardingSession(isMobileSource ? "https://testwebstridenex.quantcloud.in/login" : "/login");
 
   // ── UI state ────────────────────────────────────────────────────────────────
   const [currentStep, setCurrentStep] = useState<Step>(1);
@@ -1964,6 +1966,8 @@ export default function MentorOnboarding({
     );
   };
 
+
+  if (session !== "ready") return <SessionCheck session={session} />;
 
   return (
     <OnboardingLayout

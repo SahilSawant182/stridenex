@@ -4,7 +4,9 @@ import React, { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/context/AuthContext";
 import OnboardingLayout from "./OnboardingLayout";
+import { SessionCheck, useOnboardingSession } from "./onboardingSession";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { INVALID_MOBILE_MESSAGE, isValidMobile, validateEmail, validateRequired, withMobileError } from "@/lib/validators";
 import {
@@ -17,6 +19,8 @@ import {
   createStudent,
   createSkill,
   getStudentLimits,
+  isEmailAlreadyVerified,
+  rememberEmailVerified,
   DEFAULT_STUDENT_LIMITS
 } from "@/services/onboarding.services";
 import DynamicForm from "@/components/forms/DynamicForm";
@@ -88,7 +92,11 @@ export default function StudentOnboarding({
   onSkip
 }: StudentOnboardingProps) {
   const router = useRouter();
-  const { apiKey, apiSecret, isOnboarded, currentUser, fullName, updateOnboardedFlag } = useAuth();
+  const { apiKey, apiSecret, isOnboarded, currentUser, fullName, updateOnboardedFlag, logout } = useAuth();
+  const session = useOnboardingSession();
+  const [progressLoaded, setProgressLoaded] = useState(false);
+  const [showSkipDialog, setShowSkipDialog] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
   const [hasCreatedRecord, setHasCreatedRecord] = useState(false);
   const [currentStep, setCurrentStep] = useState<Step>(1);
   const [loading, setLoading] = useState(false);
@@ -176,6 +184,24 @@ export default function StudentOnboarding({
       setCurrentStep(1);
     }
   }, [isOnboarded]);
+
+  // Resume at mobile verification when the email was verified before a refresh or an earlier sign-in
+  useEffect(() => {
+    if (session !== "ready") return;
+    let active = true;
+    const restoreProgress = async () => {
+      const email = currentUser || localStorage.getItem("userEmail") || "";
+      const contactDone = parseInt(isOnboarded || "0", 10) >= 1;
+      const verified = !contactDone && await isEmailAlreadyVerified(email, !!(apiKey && apiSecret));
+      if (!active) return;
+      if (verified) setFormData(prev => ({ ...prev, emailVerified: true }));
+      setProgressLoaded(true);
+    };
+    restoreProgress();
+    return () => { active = false; };
+    // Only once, when the page opens: afterwards the form itself knows what is verified
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [session]);
 
   useEffect(() => {
     let active = true;
@@ -608,12 +634,16 @@ export default function StudentOnboarding({
     try {
       const response = await verifyEmailOTP(formData.email, emailVerificationCode);
 
-      if (response?.message === "Email verified successfully") {
+      const message = typeof response?.message === "string" ? response.message : response?.message?.message;
+      const verified = [response, response?.data, response?.message].some(part => part?.email_verified === true);
+
+      if (verified || message === "Email verified successfully") {
         setFormData(prev => ({ ...prev, emailVerified: true }));
-        setSuccess(response.message);
+        rememberEmailVerified(formData.email, true);
+        setSuccess("Email verified successfully");
         setError("");
       } else {
-        setError(response?.message || "Invalid verification code");
+        setError(message || "Invalid verification code");
       }
     } catch (err: any) {
       console.error("Error verifying email OTP:", err);
@@ -1081,14 +1111,20 @@ export default function StudentOnboarding({
     }
   };
 
-  const handleSkip = () => {
+  const handleFinishLater = () => {
     if (onSkip) {
       onSkip();
-    } else {
-      localStorage.clear();
-      window.location.href = "/login";
+      return;
     }
+    setSigningOut(true);
+    logout(currentStep === 1 ? "/login?message=verification_required" : "/login");
   };
+
+  const skipExplanation = currentStep === 2
+    ? "Your profile isn't complete yet. If you leave now, the details on this page won't be saved, and you'll need to verify your mobile number again when you sign back in."
+    : formData.emailVerified
+      ? "Contact verification is required to activate your account and protect your profile. If you leave now, your email verification progress is saved and you can sign back in anytime to finish Mobile Verification."
+      : "Contact verification is required to activate your account and protect your profile. If you leave now, you can sign back in anytime to finish it.";
 
   const goToStep1 = () => {
     setCurrentStep(1);
@@ -1107,7 +1143,9 @@ export default function StudentOnboarding({
 
   const getStepDescription = () => {
     switch (currentStep) {
-      case 1: return "Please verify your email address and mobile number to get started.";
+      case 1: return formData.emailVerified && !formData.mobileVerified
+        ? "Your email is verified. Verify your mobile number to continue."
+        : "Please verify your email address and mobile number to get started.";
       case 2: return "Tell us about your academic background.";
       default: return "";
     }
@@ -1515,13 +1553,16 @@ export default function StudentOnboarding({
     );
   };
 
+  if (session !== "ready" || !progressLoaded) return <SessionCheck session={session} />;
+
   return (
     <OnboardingLayout
       currentStep={currentStep}
       totalSteps={2}
+      stepProgress={currentStep === 1 ? (Number(formData.emailVerified) + Number(formData.mobileVerified)) / 2 : 0}
       title={getStepTitle()}
       description={getStepDescription()}
-      onSkip={handleSkip}
+      onSkip={() => setShowSkipDialog(true)}
       showSkip={true}
     >
       {/* Success Message */}
@@ -1542,6 +1583,23 @@ export default function StudentOnboarding({
         {currentStep === 1 && renderStep1()}
         {currentStep === 2 && renderStep2()}
       </form>
+
+      <Dialog open={showSkipDialog} onOpenChange={open => !signingOut && setShowSkipDialog(open)}>
+        <DialogContent className="w-[calc(100%-2rem)] max-w-md rounded-xl bg-white [&>button]:!bg-transparent">
+          <DialogTitle className="pr-6 leading-snug text-navy">
+            {currentStep === 1 ? "Finish verification later?" : "Finish your profile later?"}
+          </DialogTitle>
+          <DialogDescription className="leading-relaxed text-slate-600">{skipExplanation}</DialogDescription>
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+            <Button type="button" variant="accent" className="h-10 w-full" disabled={signingOut} onClick={() => setShowSkipDialog(false)}>
+              {currentStep === 1 ? "Continue Verification" : "Continue Profile"}
+            </Button>
+            <Button type="button" variant="outline" className="h-10 w-full" disabled={signingOut} onClick={handleFinishLater}>
+              {signingOut ? <Busy>Signing out...</Busy> : "Sign out & Finish Later"}
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
     </OnboardingLayout>
   );
 }
